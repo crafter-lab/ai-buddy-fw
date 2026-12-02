@@ -22,7 +22,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("Display ESP-Brookesia phone demo");
+    ESP_UTILS_LOGI("ai-buddy launcher (factory): Asistente + agentes");
 
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push

@@ -2,7 +2,7 @@ dependencies:
   brookesia_core:
     dependencies: []
     source:
-      path: /w/work/launcher-175c/components/brookesia_core
+      path: /w/work/launcher-175c-q-min/components/brookesia_core
       type: local
     version: 0.6.0-beta2
   espressif/button:
@@ -402,6 +402,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_amoled_1_75c
-manifest_hash: c7b12c7931f5a8319b9605578144273e6fa8b270589fcb5a76b496e0c678fb5d
+manifest_hash: f9049fe6e03d78bcaab75e7ec4e952f926745b0e9dc0bfe1d19e0a980ae445f4
 target: esp32s3
 version: 2.0.0

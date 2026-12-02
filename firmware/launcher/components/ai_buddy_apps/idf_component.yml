@@ -1,0 +1,5 @@
+version: 0.1.0
+description: ai-buddy launcher apps (Asistente -> xiaozhi en ota_0, agentes placeholder)
+dependencies:
+  brookesia_core:
+    public: true
