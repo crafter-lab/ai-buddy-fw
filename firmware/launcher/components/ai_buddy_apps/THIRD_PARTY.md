@@ -29,3 +29,27 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+## Waveshare ESP32-S3-Touch-AMOLED-1.75 Brookesia firmware (Apache License 2.0)
+
+Source: https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75 , `firmware/brookesia` (commit 5481619, 2026-11-20).
+Copyright (c) Waveshare. Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files
+except in compliance with the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0 .
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+Used in ai-buddy launcher 0.3.0-base (modified works, changes stated per Apache-2.0 §4(b)):
+- `main/main.cpp`: `make_round_display_stylesheet()` adapted (round status bar inset/height, 2x2 launcher grid);
+  CHANGED: gesture "back" enabled, stylesheet name.
+- `components/ai_buddy_apps/ab_system.cpp` and `ab_settings.cpp`: page set (Wi-Fi, display, sound, about), Wi-Fi
+  scan/connect/forget flow and status-bar update approach modelled on `components/Settings` (WlanPage) and
+  `components/system_status`; CHANGED: rewritten for the 1.75C (no SD card, no TCA9554), Spanish UI with Hanken Grotesk,
+  Wi-Fi list stored in xiaozhi's NVS format (namespace "wifi") instead of Waveshare's "storage" namespace,
+  esp_wifi NVS disabled, AXP2101 read-only battery readout.
+
+## Espressif ESP-Brookesia (Apache License 2.0)
+
+`components/brookesia_core` (esp-brookesia 0.6.x) and the default dark stylesheet: Copyright (c) Espressif Systems
+(Shanghai) CO LTD, Apache-2.0 (same terms as above).

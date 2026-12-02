@@ -47,6 +47,32 @@ private:
     int _state = 0;
 };
 
+/* Ajustes (0.3.0-base): Wi-Fi, Pantalla, Sonido, Acerca de */
+class SettingsApp: public esp_brookesia::systems::phone::App {
+public:
+    static SettingsApp *requestInstance();
+    bool run(void) override;
+    bool back(void) override;
+    bool close(void) override;
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, SOUND, ABOUT };
+    void show(Page p);
+private:
+    SettingsApp();
+    static SettingsApp *_instance;
+    static void pollCb(lv_timer_t *t);
+    void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
+    void buildDisplay(); void buildSound(); void buildAbout();
+    void refreshWifiList(); void refreshWifiStatus();
+    lv_obj_t *_page = nullptr;
+    lv_obj_t *_status = nullptr;     /* per-page status label (may be null) */
+    lv_obj_t *_list = nullptr;
+    lv_obj_t *_ta = nullptr;
+    lv_obj_t *_sw = nullptr;
+    Page _cur = Page::MENU;
+    uint32_t _seen_gen = 0;
+    char _target[33] = {};
+};
+
 #define AB_DECLARE_AGENT(Cls) \
     class Cls: public AgentApp { public: static Cls *requestInstance(); private: Cls(); static Cls *_instance; };
 AB_DECLARE_AGENT(PanaApp)

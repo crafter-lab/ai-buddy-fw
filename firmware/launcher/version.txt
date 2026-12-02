@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.2.1-q
+ai-buddy-launcher-0.3.0-base

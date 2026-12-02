@@ -12,17 +12,49 @@
 #endif
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
+#include "ab_system.hpp"
 
 using namespace esp_brookesia;
 using namespace esp_brookesia::gui;
 using namespace esp_brookesia::systems::phone;
 
 constexpr bool EXAMPLE_SHOW_MEM_INFO = false;
+
+/* Round 466x466 stylesheet, adapted from Waveshare ESP32-S3-Touch-AMOLED-1.75 firmware/brookesia main.cpp
+ * (make_round_display_stylesheet, Apache-2.0): status bar widgets inside the visible chord, 2x2 launcher grid
+ * of 112 px icons. ai-buddy changes: gesture "back" from the left edge enabled. */
+constexpr int ROUND_STATUS_BAR_HEIGHT = 80;
+constexpr int ROUND_STATUS_BAR_CONTENT_INSET = 126;
+static Stylesheet make_round_display_stylesheet()
+{
+    Stylesheet stylesheet = STYLESHEET_DEFAULT_DARK;
+    stylesheet.core.name = "466 Round Dark (ai-buddy)";
+    auto &status_bar = stylesheet.display.status_bar.data;
+    status_bar.main.size = StyleSize::RECT_W_PERCENT(100, ROUND_STATUS_BAR_HEIGHT);
+    status_bar.main.background_color = StyleColor::COLOR(0x1A1A1A);
+    status_bar.main.text_font = StyleFont::SIZE(18);
+    status_bar.flags.enable_main_size_min = 0;
+    status_bar.flags.enable_main_size_max = 0;
+    status_bar.flags.enable_battery_label = 1;
+    status_bar.icon_common_size = StyleSize::SQUARE(24);
+    for (int i = 0; i < status_bar.area.num; ++i) {
+        status_bar.area.data[i].layout_column_start_offset = ROUND_STATUS_BAR_CONTENT_INSET;
+        status_bar.area.data[i].layout_column_pad = 4;
+    }
+    auto &launcher = stylesheet.display.app_launcher.data;
+    launcher.table.size = StyleSize::RECT(360, 300);
+    launcher.icon.main.size = StyleSize::SQUARE(140);
+    launcher.icon.image.default_size = StyleSize::SQUARE(112);
+    launcher.icon.image.press_size = StyleSize::SQUARE(100);
+    stylesheet.manager.flags.enable_gesture = 1;
+    stylesheet.manager.flags.enable_gesture_navigation_back = 1;
+    return stylesheet;
+}
 constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher (factory): Asistente + agentes");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base (factory): Ajustes + Asistente");
 
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push
@@ -59,11 +91,17 @@ extern "C" void app_main(void)
     Phone *phone = new (std::nothrow) Phone();
     ESP_UTILS_CHECK_NULL_EXIT(phone, "Create phone failed");
 
+    /* System services on app_main's internal stack, outside the LVGL lock (COUNCIL-B1 #8) */
+    ai_buddy::sys::init_services();
+
     {
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL
         LvLockGuard gui_guard;
 
-        /* Begin the phone */
+        /* Round stylesheet, then begin the phone */
+        const Stylesheet round_stylesheet = make_round_display_stylesheet();
+        ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(round_stylesheet), "Add round stylesheet failed");
+        ESP_UTILS_CHECK_FALSE_EXIT(phone->activateStylesheet(round_stylesheet), "Activate round stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Begin failed");
         // assert(phone->getDisplay().showContainerBorder() && "Show container border failed");
 
@@ -71,6 +109,9 @@ extern "C" void app_main(void)
         std::vector<systems::base::Manager::RegistryAppInfo> inited_apps;
         ESP_UTILS_CHECK_FALSE_EXIT(phone->initAppFromRegistry(inited_apps), "Init app registry failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->installAppFromRegistry(inited_apps), "Install app registry failed");
+
+        /* System base: shared-NVS Wi-Fi (xiaozhi list), SNTP (Lima), battery, BOOT short press = Home */
+        ai_buddy::sys::attach_ui(phone);
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {

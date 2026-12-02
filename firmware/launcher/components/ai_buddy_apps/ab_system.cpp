@@ -1,0 +1,673 @@
+/* ai-buddy launcher 0.3.0-base: system services. See ab_system.hpp.
+ *
+ * SHARED NVS CONTRACT (partition "nvs", owned by xiaozhi 2.5.2 in ota_0):
+ *  - Wi-Fi list: namespace "wifi", keys ssid/password/channel, ssid1..ssid9 / password1..9 / channel1..9
+ *    (str, str, u8), exactly as 78/esp-wifi-connect 3.3.x SsidManager (MAX 10, newest first). No other key of
+ *    namespace "wifi" (max_tx_power, remember_bssid, ota_url, sleep_*) is read or written here.
+ *  - Volume: namespace "audio", key "output_volume" (i32), as xiaozhi AudioCodec.
+ *  - The launcher NEVER erases or formats "nvs". If it cannot be opened, saving is disabled.
+ *  - esp_wifi runs with nvs_enable = 0 and WIFI_STORAGE_RAM, PHY calibration storage is disabled in sdkconfig,
+ *    so the Wi-Fi/PHY stacks themselves write nothing to "nvs".
+ * Launcher-only preferences (wifi_en, bright) live in partition "nvs_ext", namespace "ai_buddy". */
+#include <cstring>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <ctime>
+#include "esp_wifi.h"
+#include "esp_netif.h"
+#include "esp_event.h"
+#include "esp_sntp.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_ota_ops.h"
+#include <functional>
+#include "bsp/esp-bsp.h"
+#include "esp_brookesia.hpp"
+#ifdef ESP_UTILS_LOG_TAG
+#   undef ESP_UTILS_LOG_TAG
+#endif
+#define ESP_UTILS_LOG_TAG "AbSys"
+#include "esp_lib_utils.h"
+#include "ab_system.hpp"
+
+using namespace esp_brookesia;
+using esp_brookesia::systems::phone::Phone;
+using esp_brookesia::systems::phone::StatusBar;
+
+namespace ai_buddy::sys {
+
+static constexpr const char *kExtPart = "nvs_ext";
+static constexpr const char *kExtNs = "ai_buddy";
+static constexpr int kMaxSsid = 10;          /* esp-wifi-connect MAX_WIFI_SSID_COUNT */
+static constexpr gpio_num_t kBootGpio = GPIO_NUM_0;
+
+/* ------------------------------------------------------------------ flash worker (COUNCIL-B1 #1/#3/#4)
+ * The LVGL task stack lives in PSRAM, and SPI flash ops (NVS, partition reads) disable the cache, which asserts on a
+ * PSRAM stack. Every NVS / partition access therefore runs on this one task with a static internal-DRAM stack.
+ * It also serialises all read-modify-write of the shared "wifi" list (LVGL task vs sys_evt). */
+struct Job { void (*fn)(void *); void *arg; SemaphoreHandle_t done; };
+static QueueHandle_t s_jobq = nullptr;
+static TaskHandle_t s_worker = nullptr;
+static SemaphoreHandle_t s_call_mx = nullptr, s_call_done = nullptr;
+static StaticTask_t s_worker_tcb;
+static StackType_t s_worker_stack[6144 / sizeof(StackType_t)];   /* .bss = internal DRAM */
+
+static void worker_task(void *)
+{
+    Job j;
+    for (;;) {
+        if (xQueueReceive(s_jobq, &j, portMAX_DELAY) == pdTRUE) {
+            j.fn(j.arg);
+            if (j.done) { xSemaphoreGive(j.done); }
+        }
+    }
+}
+static void call_tramp(void *p) { (*static_cast<const std::function<void()> *>(p))(); }
+static void worker_start()
+{
+    if (s_worker) { return; }
+    s_jobq = xQueueCreate(8, sizeof(Job));
+    s_call_mx = xSemaphoreCreateMutex();
+    s_call_done = xSemaphoreCreateBinary();
+    if (!s_jobq || !s_call_mx || !s_call_done) { ESP_UTILS_LOGE("flash worker: no memory"); abort(); }
+    s_worker = xTaskCreateStaticPinnedToCore(worker_task, "ab_flash", sizeof(s_worker_stack) / sizeof(StackType_t),
+                                             nullptr, 5, s_worker_stack, &s_worker_tcb, tskNO_AFFINITY);
+}
+void flash_call(const std::function<void()> &fn)
+{
+    if (!s_worker || xTaskGetCurrentTaskHandle() == s_worker) { fn(); return; }   /* nested or pre-init: inline */
+    xSemaphoreTake(s_call_mx, portMAX_DELAY);
+    Job j = {call_tramp, const_cast<std::function<void()> *>(&fn), s_call_done};
+    xQueueSend(s_jobq, &j, portMAX_DELAY);
+    xSemaphoreTake(s_call_done, portMAX_DELAY);
+    xSemaphoreGive(s_call_mx);
+}
+bool flash_post(void (*fn)(void *), void *arg)
+{
+    if (!s_worker) { return false; }
+    Job j = {fn, arg, nullptr};
+    return xQueueSend(s_jobq, &j, 0) == pdTRUE;
+}
+
+/* ------------------------------------------------------------------ nvs_ext (launcher only) */
+static bool ext_init()
+{
+    static bool done = false, ok = false;
+    if (done) { return ok; }
+    esp_err_t err = nvs_flash_init_partition(kExtPart);
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_UTILS_LOGW("nvs_ext needs format: erasing ONLY nvs_ext");
+        nvs_flash_erase_partition(kExtPart);
+        err = nvs_flash_init_partition(kExtPart);
+    }
+    done = true; ok = (err == ESP_OK);
+    return ok;
+}
+static int32_t ext_get_i32(const char *key, int32_t def)
+{
+    int32_t v = def;
+    flash_call([&] {
+        if (!ext_init()) { return; }
+        nvs_handle_t h;
+        if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, key, &v); nvs_close(h); }
+    });
+    return v;
+}
+static void ext_set_i32(const char *key, int32_t v)
+{
+    flash_call([&] {
+        if (!ext_init()) { return; }
+        nvs_handle_t h;
+        if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READWRITE, &h) == ESP_OK) {
+            if (nvs_set_i32(h, key, v) == ESP_OK) { nvs_commit(h); }
+            nvs_close(h);
+        }
+    });
+}
+
+/* ------------------------------------------------------------------ shared "nvs" (xiaozhi) */
+static bool s_nvs_ok = false;
+bool nvs_ok() { return s_nvs_ok; }
+
+static void nvs_shared_init()
+{
+    esp_err_t err = ESP_FAIL;
+    flash_call([&] { err = nvs_flash_init(); });   /* default partition "nvs" */
+    if (err != ESP_OK) {
+        /* Never erase: that would wipe xiaozhi's activation and settings. */
+        ESP_UTILS_LOGE("shared nvs unavailable (%s): Wi-Fi saving disabled, nothing erased", esp_err_to_name(err));
+        s_nvs_ok = false;
+        return;
+    }
+    s_nvs_ok = true;
+}
+
+struct XzEntry { std::string ssid, password; uint8_t channel; };
+static std::string xz_key(const char *prefix, int i) { return i <= 0 ? std::string(prefix) : std::string(prefix) + std::to_string(i); }
+
+/* Mirror of SsidManager::LoadFromNvs */
+static std::vector<XzEntry> xz_load_raw()
+{
+    std::vector<XzEntry> list;
+    if (!s_nvs_ok) { return list; }
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READONLY, &h) != ESP_OK) { return list; }
+    for (int i = 0; i < kMaxSsid; i++) {
+        char ssid[33]; char pass[65]; size_t len = sizeof(ssid);
+        if (nvs_get_str(h, xz_key("ssid", i).c_str(), ssid, &len) != ESP_OK) { continue; }
+        len = sizeof(pass);
+        if (nvs_get_str(h, xz_key("password", i).c_str(), pass, &len) != ESP_OK) { continue; }
+        uint8_t ch = 0; nvs_get_u8(h, xz_key("channel", i).c_str(), &ch);
+        list.push_back({ssid, pass, ch});
+        memset(pass, 0, sizeof(pass));
+    }
+    nvs_close(h);
+    return list;
+}
+/* Mirror of SsidManager::SaveToNvs: touches only ssid*, password*, channel* */
+static bool xz_save_raw(const std::vector<XzEntry> &list)
+{
+    if (!s_nvs_ok) { return false; }
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) { return false; }
+    esp_err_t err = ESP_OK;
+    for (int i = 0; i < kMaxSsid && err == ESP_OK; i++) {
+        auto ks = xz_key("ssid", i), kp = xz_key("password", i), kc = xz_key("channel", i);
+        if (i < (int)list.size()) {      /* unchanged values are not rewritten by NVS */
+            err = nvs_set_str(h, ks.c_str(), list[i].ssid.c_str());
+            if (err == ESP_OK) { err = nvs_set_str(h, kp.c_str(), list[i].password.c_str()); }
+            if (err == ESP_OK) { err = nvs_set_u8(h, kc.c_str(), list[i].channel); }
+            if (err != ESP_OK) {         /* never leave a mismatched ssidN/passwordN pair (B2 #3) */
+                nvs_erase_key(h, ks.c_str()); nvs_erase_key(h, kp.c_str()); nvs_erase_key(h, kc.c_str());
+            }
+        } else {
+            for (const auto &k : {ks, kp, kc}) {
+                esp_err_t e = nvs_erase_key(h, k.c_str());
+                if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) { err = e; }
+            }
+        }
+    }
+    if (err == ESP_OK) { err = nvs_commit(h); }
+    else { ESP_UTILS_LOGE("shared wifi list write failed (%s): stopped; earlier slots already written, failed slot erased", esp_err_to_name(err)); }
+    nvs_close(h);
+    return err == ESP_OK;
+}
+static std::vector<XzEntry> xz_load() { std::vector<XzEntry> r; flash_call([&] { r = xz_load_raw(); }); return r; }
+
+/* Headroom for xiaozhi (COUNCIL-B1 #4): the 16 KB "nvs" is shared with its activation/settings. Refuse to add a NEW
+ * network unless plenty of free entries remain; overwriting an existing one is always allowed. */
+static constexpr size_t kMinFreeEntries = 64;   /* COUNCIL-B2 #3: covers a full 10-entry shift */
+static bool shared_nvs_has_room()
+{
+    nvs_stats_t st = {};
+    if (nvs_get_stats(nullptr, &st) != ESP_OK) { return false; }
+    return st.free_entries >= kMinFreeEntries;
+}
+/* Mirror of SsidManager::AddSsid */
+static bool xz_add(const char *ssid, const char *password, uint8_t channel)
+{
+    bool ok = false;
+    flash_call([&] {                     /* whole read-modify-write on the flash worker */
+        auto list = xz_load_raw();
+        for (auto &it : list) {
+            if (it.ssid == ssid) {
+                it.password = password;
+                if (channel != 0) { it.channel = channel; }
+                ok = xz_save_raw(list);
+                return;
+            }
+        }
+        if (!shared_nvs_has_room()) {
+            ESP_UTILS_LOGW("shared nvs nearly full: new network not saved (xiaozhi keeps its space)");
+            return;
+        }
+        if ((int)list.size() >= kMaxSsid) { list.pop_back(); }
+        list.insert(list.begin(), {ssid, password, channel});
+        ok = xz_save_raw(list);
+    });
+    return ok;
+}
+
+/* ------------------------------------------------------------------ Wi-Fi */
+static SemaphoreHandle_t s_mx;
+static volatile WifiState s_state = WifiState::OFF;
+static volatile bool s_scanning = false;
+static volatile bool s_enabled = false;
+static volatile bool s_autoconnect = false;
+static volatile uint32_t s_scan_gen = 0;
+static std::vector<ApInfo> s_aps;
+static char s_cur_ssid[33];
+static char s_pending_ssid[33];
+static char s_pending_pass[65];
+static volatile bool s_pending_save = false;
+static int s_retries = 0;
+static char s_fail[48];
+static char s_ip[16];
+static volatile bool s_synced = false;
+static volatile bool s_manual_disc = false;   /* our own esp_wifi_disconnect() is pending */
+static bool s_save_failed = false;
+static bool s_sntp_started = false;
+static esp_netif_t *s_netif = nullptr;
+
+struct Lock { Lock() { xSemaphoreTake(s_mx, portMAX_DELAY); } ~Lock() { xSemaphoreGive(s_mx); } };
+
+bool wifi_enabled() { return s_enabled; }
+WifiState wifi_state()
+{
+    WifiState s = s_state;
+    if (s_scanning && (s == WifiState::IDLE || s == WifiState::FAILED)) { return WifiState::SCANNING; }
+    return s;
+}
+void wifi_fail_reason(char *out, size_t len) { Lock l; strlcpy(out, s_fail, len); }
+bool wifi_save_failed() { return s_save_failed; }
+uint32_t wifi_scan_generation() { return s_scan_gen; }
+bool time_synced() { return s_synced; }
+
+bool wifi_connected_ssid(char *out, size_t len)
+{
+    if (s_state != WifiState::CONNECTED) { return false; }
+    Lock l; strlcpy(out, s_cur_ssid, len); return true;
+}
+int wifi_rssi()
+{
+    wifi_ap_record_t ap = {};
+    if (s_state == WifiState::CONNECTED && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) { return ap.rssi; }
+    return -127;
+}
+bool wifi_ip(char *out, size_t len)
+{
+    if (s_state != WifiState::CONNECTED) { return false; }
+    Lock l; strlcpy(out, s_ip, len); return true;
+}
+
+static void sntp_cb(struct timeval *) { s_synced = true; }
+static void start_sntp()
+{
+    if (s_sntp_started) { return; }
+    s_sntp_started = true;
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.google.com");
+    sntp_set_time_sync_notification_cb(sntp_cb);
+    esp_sntp_init();
+}
+
+static bool begin_connect(const char *ssid, const char *password, bool save)
+{
+    wifi_config_t cfg = {};
+    strlcpy(reinterpret_cast<char *>(cfg.sta.ssid), ssid, sizeof(cfg.sta.ssid));
+    if (password) { strlcpy(reinterpret_cast<char *>(cfg.sta.password), password, sizeof(cfg.sta.password)); }
+    cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    cfg.sta.pmf_cfg.capable = true;
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    {
+        Lock l;
+        strlcpy(s_pending_ssid, ssid, sizeof(s_pending_ssid));
+        memset(s_pending_pass, 0, sizeof(s_pending_pass));
+        if (password) { strlcpy(s_pending_pass, password, sizeof(s_pending_pass)); }
+        s_pending_save = save;
+        s_fail[0] = 0;
+    }
+    s_retries = 0;
+    s_save_failed = false;
+    if (s_scanning) { esp_wifi_scan_stop(); s_scanning = false; }   /* connect fails while a scan runs */
+    WifiState prev = s_state;
+    s_state = WifiState::CONNECTING;
+    s_manual_disc = (prev == WifiState::CONNECTED);   /* only an associated STA emits our ASSOC_LEAVE */
+    if (esp_wifi_disconnect() != ESP_OK) { s_manual_disc = false; }
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    memset(&cfg, 0, sizeof(cfg));
+    if (err == ESP_OK) { err = esp_wifi_connect(); }
+    if (err != ESP_OK) {
+        { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo iniciar (%s)", esp_err_to_name(err)); }
+        s_manual_disc = false;
+        s_state = WifiState::FAILED;
+        return false;
+    }
+    return true;
+}
+
+static void autoconnect_from_scan()
+{
+    s_autoconnect = false;
+    auto saved = xz_load();
+    for (const auto &e : saved) {
+        bool seen = false;
+        { Lock l; for (const auto &ap : s_aps) { if (e.ssid == ap.ssid) { seen = true; break; } } }
+        if (seen) { begin_connect(e.ssid.c_str(), e.password.c_str(), false); return; }
+    }
+    if (s_state == WifiState::OFF || s_state == WifiState::SCANNING) { s_state = WifiState::IDLE; }
+}
+
+static void on_scan_done()
+{
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n > 24) { n = 24; }
+    std::vector<wifi_ap_record_t> rec(n);
+    if (n) { esp_wifi_scan_get_ap_records(&n, rec.data()); } else { esp_wifi_clear_ap_list(); }
+    auto saved = xz_load();
+    std::vector<ApInfo> aps;
+    for (int i = 0; i < n; i++) {
+        const char *ss = reinterpret_cast<const char *>(rec[i].ssid);
+        if (!ss[0]) { continue; }
+        auto it = std::find_if(aps.begin(), aps.end(), [&](const ApInfo &a) { return strcmp(a.ssid, ss) == 0; });
+        if (it != aps.end()) { if (rec[i].rssi > it->rssi) { it->rssi = rec[i].rssi; } continue; }
+        ApInfo a = {};
+        strlcpy(a.ssid, ss, sizeof(a.ssid));
+        a.rssi = rec[i].rssi; a.channel = rec[i].primary; a.secure = rec[i].authmode != WIFI_AUTH_OPEN;
+        a.saved = std::any_of(saved.begin(), saved.end(), [&](const XzEntry &e) { return e.ssid == ss; });
+        aps.push_back(a);
+    }
+    std::sort(aps.begin(), aps.end(), [](const ApInfo &a, const ApInfo &b) { return a.rssi > b.rssi; });
+    { Lock l; s_aps.swap(aps); }
+    s_scanning = false;
+    s_scan_gen++;
+    if (s_autoconnect && s_state != WifiState::CONNECTING && s_state != WifiState::CONNECTED) { autoconnect_from_scan(); }
+}
+
+static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT) {
+        switch (id) {
+        case WIFI_EVENT_STA_START:
+            s_state = WifiState::IDLE;
+            s_autoconnect = true;
+            wifi_scan_start();
+            break;
+        case WIFI_EVENT_SCAN_DONE:
+            on_scan_done();
+            break;
+        case WIFI_EVENT_STA_DISCONNECTED: {
+            auto *d = static_cast<wifi_event_sta_disconnected_t *>(data);
+            if (!s_enabled) { break; }
+            if (d->reason == WIFI_REASON_ASSOC_LEAVE && s_manual_disc) { s_manual_disc = false; break; }   /* ours */
+            if (s_state == WifiState::IDLE || s_state == WifiState::OFF) { s_manual_disc = false; break; }
+            if (s_state == WifiState::CONNECTING) {
+                if (++s_retries < 3) { esp_wifi_connect(); break; }
+                switch (d->reason) {
+                case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+                case WIFI_REASON_HANDSHAKE_TIMEOUT:
+                case WIFI_REASON_AUTH_FAIL:
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Contraseña incorrecta"); } break;
+                case WIFI_REASON_NO_AP_FOUND:
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Red no encontrada"); } break;
+                default:
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo conectar (código %d)", d->reason); } break;
+                }
+                { Lock l; memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false; }
+                s_state = WifiState::FAILED;
+            } else if (s_state == WifiState::CONNECTED) {
+                s_state = WifiState::CONNECTING;          /* lost link: reconnect to the same AP */
+                s_retries = 0;
+                esp_wifi_connect();
+            }
+            break;
+        }
+        default: break;
+        }
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        auto *e = static_cast<ip_event_got_ip_t *>(data);
+        wifi_ap_record_t ap = {};
+        esp_wifi_sta_get_ap_info(&ap);
+        bool save; char ss[33]; char pw[65];
+        {
+            Lock l;
+            snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&e->ip_info.ip));
+            strlcpy(s_cur_ssid, reinterpret_cast<const char *>(ap.ssid), sizeof(s_cur_ssid));
+            save = s_pending_save && strcmp(s_pending_ssid, s_cur_ssid) == 0;
+            strlcpy(ss, s_pending_ssid, sizeof(ss)); strlcpy(pw, s_pending_pass, sizeof(pw));
+            memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false;
+        }
+        s_manual_disc = false;
+        if (save) { s_save_failed = !xz_add(ss, pw, ap.primary); }   /* same list xiaozhi reads at its next boot */
+        memset(pw, 0, sizeof(pw));
+        s_state = WifiState::CONNECTED;
+        ESP_UTILS_LOGI("Wi-Fi connected, IP obtained (rssi %d)", ap.rssi);
+        start_sntp();
+    }
+}
+
+bool wifi_scan_start()
+{
+    if (!s_enabled || s_scanning || s_state == WifiState::CONNECTING) { return false; }
+    wifi_scan_config_t sc = {};
+    sc.show_hidden = false;
+    if (esp_wifi_scan_start(&sc, false) != ESP_OK) { return false; }
+    s_scanning = true;
+    return true;
+}
+
+int wifi_scan_results(ApInfo *out, int max)
+{
+    Lock l;
+    int n = std::min<int>(max, s_aps.size());
+    for (int i = 0; i < n; i++) { out[i] = s_aps[i]; }
+    return n;
+}
+
+bool wifi_connect(const char *ssid, const char *password)
+{
+    if (!s_enabled || !ssid || !ssid[0]) { return false; }
+    return begin_connect(ssid, password ? password : "", true);
+}
+
+bool wifi_connect_saved(const char *ssid)
+{
+    if (!s_enabled) { return false; }
+    for (const auto &e : xz_load()) {
+        if (e.ssid == ssid) { return begin_connect(e.ssid.c_str(), e.password.c_str(), false); }
+    }
+    return false;
+}
+
+int wifi_saved(SavedAp *out, int max)
+{
+    auto list = xz_load();
+    int n = std::min<int>(max, list.size());
+    for (int i = 0; i < n; i++) { strlcpy(out[i].ssid, list[i].ssid.c_str(), sizeof(out[i].ssid)); out[i].channel = list[i].channel; }
+    return n;
+}
+
+bool wifi_forget(const char *ssid)
+{
+    bool found = false, ok = false;
+    flash_call([&] {
+        auto list = xz_load_raw();
+        auto it = std::find_if(list.begin(), list.end(), [&](const XzEntry &e) { return e.ssid == ssid; });
+        if (it == list.end()) { return; }
+        found = true;
+        list.erase(it);   /* SsidManager::RemoveSsid semantics: remaining entries shift up */
+        ok = xz_save_raw(list);
+    });
+    if (!found) { return false; }
+    char cur[33];
+    if (wifi_connected_ssid(cur, sizeof(cur)) && strcmp(cur, ssid) == 0) {
+        s_state = WifiState::IDLE;
+        s_manual_disc = true;
+        esp_wifi_disconnect();
+    }
+    { Lock l; for (auto &a : s_aps) { if (strcmp(a.ssid, ssid) == 0) { a.saved = false; } } }
+    return ok;
+}
+
+void wifi_set_enabled(bool en)
+{
+    if (en == s_enabled) { return; }
+    s_enabled = en;
+    ext_set_i32("wifi_en", en ? 1 : 0);
+    if (en) {
+        esp_wifi_start();                 /* STA_START -> scan -> autoconnect */
+    } else {
+        s_state = WifiState::OFF;
+        s_scanning = false;
+        s_manual_disc = false;
+        esp_wifi_stop();
+        Lock l; s_aps.clear();
+    }
+}
+
+static void wifi_init()
+{
+    s_mx = xSemaphoreCreateMutex();
+    esp_err_t err = esp_netif_init();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { ESP_UTILS_LOGE("netif init: %s", esp_err_to_name(err)); return; }
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { ESP_UTILS_LOGE("event loop: %s", esp_err_to_name(err)); return; }
+    s_netif = esp_netif_create_default_wifi_sta();
+    esp_netif_set_hostname(s_netif, "ai-buddy-launcher");
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    cfg.nvs_enable = 0;                   /* esp_wifi never touches the shared "nvs" */
+    if ((err = esp_wifi_init(&cfg)) != ESP_OK) { ESP_UTILS_LOGE("wifi init: %s", esp_err_to_name(err)); return; }
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr);
+    s_enabled = ext_get_i32("wifi_en", 1) != 0;
+    if (s_enabled) { esp_wifi_start(); }
+}
+
+/* ------------------------------------------------------------------ battery (AXP2101, read-only) */
+static i2c_master_dev_handle_t s_pmu = nullptr;
+static bool pmu_read(uint8_t reg, uint8_t &val)
+{
+    if (!s_pmu) { return false; }
+    return i2c_master_transmit_receive(s_pmu, &reg, 1, &val, 1, 50) == ESP_OK;
+}
+bool battery(int &percent, bool &charging)
+{
+    uint8_t st1 = 0, st2 = 0, pct = 0;
+    if (!pmu_read(0x00, st1) || !(st1 & 0x08)) { return false; }    /* bit3: battery present */
+    if (!pmu_read(0xA4, pct) || pct > 100) { return false; }        /* fuel gauge percentage */
+    pmu_read(0x01, st2);
+    charging = ((st2 >> 5) & 0x03) == 0x01;
+    percent = pct;
+    return true;
+}
+static void pmu_init()
+{
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    if (!bus) { return; }
+    if (i2c_master_probe(bus, 0x34, 50) != ESP_OK) { ESP_UTILS_LOGW("AXP2101 not found: battery hidden"); return; }
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address = 0x34;
+    dc.scl_speed_hz = 400000;
+    if (i2c_master_bus_add_device(bus, &dc, &s_pmu) != ESP_OK) { s_pmu = nullptr; }
+}
+
+/* ------------------------------------------------------------------ brightness / volume */
+int brightness() { int v = ext_get_i32("bright", 80); return std::clamp(v, 10, 100); }
+void set_brightness(int pct)
+{
+    pct = std::clamp(pct, 10, 100);
+    bsp_display_brightness_set(pct);
+    ext_set_i32("bright", pct);
+}
+int volume()
+{
+    int32_t v = 70;
+    if (!s_nvs_ok) { return v; }
+    flash_call([&] {
+        nvs_handle_t h;
+        if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, "output_volume", &v); nvs_close(h); }
+    });
+    return std::clamp<int>(v, 10, 100);   /* xiaozhi turns <= 0 into 10 */
+}
+bool set_volume(int pct)
+{
+    if (!s_nvs_ok) { return false; }
+    esp_err_t err = ESP_FAIL;
+    flash_call([&] {
+        nvs_handle_t h;
+        if ((err = nvs_open("audio", NVS_READWRITE, &h)) != ESP_OK) { return; }
+        err = nvs_set_i32(h, "output_volume", std::clamp(pct, 10, 100));   /* same key and type (i32) as xiaozhi */
+        if (err == ESP_OK) { err = nvs_commit(h); }
+        nvs_close(h);
+    });
+    return err == ESP_OK;
+}
+
+/* ------------------------------------------------------------------ status bar + BOOT button (LVGL task) */
+static Phone *s_phone = nullptr;
+static void status_timer_cb(lv_timer_t *)
+{
+    StatusBar *sb = s_phone->getDisplay().getStatusBar();
+    if (!sb) { return; }
+    StatusBar::WifiState ws = StatusBar::WifiState::DISCONNECTED;
+    if (s_state == WifiState::CONNECTED) {
+        int r = wifi_rssi();
+        ws = r > -60 ? StatusBar::WifiState::SIGNAL_3 : (r > -72 ? StatusBar::WifiState::SIGNAL_2 : StatusBar::WifiState::SIGNAL_1);
+    }
+    sb->setWifiIconState(ws);
+    static int tick = 0;
+    if ((tick++ % 5) == 0) {
+        int pct; bool chg;
+        if (battery(pct, chg)) { sb->setBatteryPercent(chg, pct); }
+    }
+}
+
+static void boot_btn_cb(lv_timer_t *)
+{
+    static int64_t down_at = 0;
+    static bool down = false;
+    bool pressed = gpio_get_level(kBootGpio) == 0;
+    int64_t now = esp_timer_get_time();
+    if (pressed && !down) { down = true; down_at = now; }
+    else if (!pressed && down) {
+        down = false;
+        int64_t ms = (now - down_at) / 1000;
+        if (ms >= 30 && ms < 800) {
+            ESP_UTILS_LOGI("BOOT short press -> Home");
+            s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
+        }
+    }
+}
+
+static char s_xz_ver[80] = "no instalado";
+const char *xiaozhi_version() { return s_xz_ver; }
+
+void init_services()
+{
+    setenv("TZ", "<-05>5", 1);            /* America/Lima, no DST */
+    tzset();
+    worker_start();
+    nvs_shared_init();
+    flash_call([] {
+        ext_init();
+        const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+        esp_app_desc_t d = {};
+        if (ota0 && esp_ota_get_partition_description(ota0, &d) == ESP_OK) {
+            snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
+        }
+    });
+    bsp_display_brightness_set(brightness());
+    pmu_init();
+    wifi_init();
+}
+
+void attach_ui(Phone *phone)
+{
+    s_phone = phone;
+
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << kBootGpio;
+    io.mode = GPIO_MODE_INPUT;
+    io.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&io);
+    lv_timer_create(boot_btn_cb, 25, nullptr);
+    lv_timer_create(status_timer_cb, 2000, nullptr);
+}
+
+} // namespace ai_buddy::sys

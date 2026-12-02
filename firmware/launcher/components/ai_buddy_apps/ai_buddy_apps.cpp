@@ -18,6 +18,7 @@
 #define ESP_UTILS_LOG_TAG "AiBuddy"
 #include "esp_lib_utils.h"
 #include "ai_buddy_apps.hpp"
+#include "ab_system.hpp"
 
 extern "C" {
 extern const lv_image_dsc_t ab_icon_asistente_112, ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
@@ -49,8 +50,8 @@ static const uint32_t kStateColor[16] = {0x50E4D2, 0xFF5A78, 0xA88BFA, 0x50E4D2,
 struct HandoffReq { char agent[16]; char msg[112]; volatile bool done; volatile bool failed; };
 static HandoffReq s_req;
 static volatile bool s_busy = false;
-static StaticTask_t s_task_tcb;
-static StackType_t s_task_stack[4096 / sizeof(StackType_t)];   /* .bss = internal DRAM (flash ops need it) */
+static portMUX_TYPE s_req_mux = portMUX_INITIALIZER_UNLOCKED;   /* COUNCIL-B2 #6: s_req/s_busy publication */
+/* COUNCIL-B1 #1/#7: the job runs on ab_system's flash worker (internal-DRAM stack) and clears s_busy itself. */
 
 static esp_err_t store_agent(const char *agent)
 {
@@ -74,7 +75,7 @@ static esp_err_t store_agent(const char *agent)
     return err;
 }
 
-static void handoff_task(void *)
+static void handoff_job(void *)
 {
     HandoffReq *r = &s_req;
     const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
@@ -97,36 +98,47 @@ static void handoff_task(void *)
         snprintf(r->msg, sizeof(r->msg), "No se pudo cambiar el arranque (%s)", esp_err_to_name(err));
     }
     ESP_UTILS_LOGE("%s", r->msg);
+    taskENTER_CRITICAL(&s_req_mux);
     r->failed = true;
     r->done = true;
-    vTaskDelete(nullptr);
+    s_busy = false;
+    taskEXIT_CRITICAL(&s_req_mux);
 }
 
 void handoff_to_xiaozhi(const char *agent_id)
 {
-    if (s_busy) { return; }
+    taskENTER_CRITICAL(&s_req_mux);
+    if (s_busy) { taskEXIT_CRITICAL(&s_req_mux); return; }
     s_busy = true;
     memset(&s_req, 0, sizeof(s_req));
     strlcpy(s_req.agent, agent_id ? agent_id : "", sizeof(s_req.agent));
-    if (xTaskCreateStatic(handoff_task, "ab_handoff", sizeof(s_task_stack) / sizeof(StackType_t), nullptr, 5,
-                          s_task_stack, &s_task_tcb) == nullptr) {
-        snprintf(s_req.msg, sizeof(s_req.msg), "No se pudo crear la tarea");
+    taskEXIT_CRITICAL(&s_req_mux);
+    if (!ai_buddy::sys::flash_post(handoff_job, nullptr)) {
+        taskENTER_CRITICAL(&s_req_mux);
+        strlcpy(s_req.msg, "Sistema ocupado, intenta otra vez", sizeof(s_req.msg));
         s_req.failed = true;
         s_req.done = true;
+        s_busy = false;
+        taskEXIT_CRITICAL(&s_req_mux);
     }
 }
 
 /* Poll timer (one per screen, created in run()): shows the error and re-enables retries. */
 static void handoff_poll_cb(lv_timer_t *t)
 {
-    if (!s_req.done) { return; }
+    char msg[sizeof(s_req.msg)];
+    bool failed;
+    taskENTER_CRITICAL(&s_req_mux);
+    if (!s_req.done) { taskEXIT_CRITICAL(&s_req_mux); return; }
+    memcpy(msg, s_req.msg, sizeof(msg)); msg[sizeof(msg) - 1] = 0;
+    failed = s_req.failed;
+    s_req.done = false;
+    taskEXIT_CRITICAL(&s_req_mux);
     auto *label = static_cast<lv_obj_t *>(lv_timer_get_user_data(t));
-    if (s_req.failed && label) {
-        lv_label_set_text_fmt(label, "%s", s_req.msg);
+    if (failed && label) {
+        lv_label_set_text_fmt(label, "%s", msg);
         lv_obj_set_style_text_color(label, lv_color_hex(0xF87171), 0);
     }
-    s_req.done = false;
-    s_busy = false;
 }
 
 static lv_obj_t *mk_label(lv_obj_t *parent, const char *txt, const lv_font_t *font, uint32_t color, int y)
@@ -263,6 +275,7 @@ bool AgentApp::close(void)
 ESP_UTILS_REGISTER_PLUGIN_WITH_CONSTRUCTOR(systems::base::App, AsistenteApp, "Asistente", []() {
     return std::shared_ptr<AsistenteApp>(AsistenteApp::requestInstance(), [](AsistenteApp *) {});
 })
+#if AB_SHOW_AGENTS   /* 0.3.0-base: agents hidden until the base is validated (LAUNCHER-PLAN-v3) */
 AB_DEFINE_AGENT(PanaApp,     "pana",     "Pana",     "Compañero · Hermes",       ab_icon_pana_112,     0x50E4D2, true)
 AB_DEFINE_AGENT(GrokBotApp,  "grokbot",  "Grok Bot", "Director de la flota",     ab_icon_grokbot_112,  0x22D3EE, false)
 AB_DEFINE_AGENT(CueApp,      "cue",      "Cue",      "Agente Manus",             ab_icon_cue_112,      0xF97316, false)
@@ -270,5 +283,7 @@ AB_DEFINE_AGENT(InstinctApp, "instinct", "Instinct", "Vía WhatsApp · Hermes", 
 AB_DEFINE_AGENT(OpenBotApp,  "openbot",  "OpenBot",  "Agente OpenBot",           ab_icon_openbot_112,  0x60A5FA, false)
 AB_DEFINE_AGENT(OrcaApp,     "orca",     "Orca",     "Orquestador de agentes",   ab_icon_orca_112,     0x38BDF8, false)
 AB_DEFINE_AGENT(T3CodeApp,   "t3code",   "T3 Code",  "Agente de código",         ab_icon_t3code_112,   0xA855F7, false)
+
+#endif
 
 } // namespace ai_buddy

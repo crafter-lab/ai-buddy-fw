@@ -3,3 +3,5 @@ description: ai-buddy launcher apps (Asistente -> xiaozhi en ota_0, agentes plac
 dependencies:
   brookesia_core:
     public: true
+  waveshare/esp32_s3_touch_amoled_1_75c:
+    version: "^3.0.0"
