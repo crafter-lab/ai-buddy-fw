@@ -28,6 +28,9 @@ idf_component_register(
     WHOLE_ARCHIVE
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_SHOW_AGENTS=${AB_SHOW_AGENTS} AB_ENABLE_ASSISTANT=${AB_ENABLE_ASSISTANT})
+if(AB_QEMU)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_QEMU=1)
+endif()
 if(AB_BOOT_YLITE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_BOOT_YLITE=1)
 endif()

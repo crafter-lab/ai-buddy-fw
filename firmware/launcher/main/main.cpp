@@ -13,6 +13,10 @@
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_lockscreen.hpp"
+#ifdef AB_QEMU
+#include "qemu/ab_qemu.h"
+#endif
 #include "ab_icons.h"
 #include "ab_stylesheet/stylesheet.hpp"
 #include "freertos/FreeRTOS.h"
@@ -58,8 +62,20 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock2.1 (factory): Ajustes + Reloj (Asistente oculto hasta tener salida segura)");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock3 (factory): pantalla de bloqueo + Ajustes (Asistente oculto hasta tener salida segura)");
 
+#ifdef AB_QEMU
+    /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */
+    ab_qemu_display_start();
+    LvLock::registerCallbacks([](int timeout_ms) {
+        bool ret = ab_qemu_lock(timeout_ms);
+        ESP_UTILS_CHECK_FALSE_RETURN(ret, false, "Lock failed (timeout_ms: %d)", timeout_ms);
+        return true;
+    }, []() {
+        ab_qemu_unlock();
+        return true;
+    });
+#else
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -90,6 +106,7 @@ extern "C" void app_main(void)
         bsp_display_unlock();
         return true;
     });
+#endif
 
     /* Create a phone object */
     Phone *phone = new (std::nothrow) Phone();
@@ -118,6 +135,9 @@ extern "C" void app_main(void)
         /* System base: shared-NVS Wi-Fi (xiaozhi list), SNTP (Lima), battery, BOOT short press = Home */
         ai_buddy::sys::attach_ui(phone);
 
+        /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
+        ai_buddy::lock::init(phone);
+
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {
             time_t now;
@@ -136,6 +156,10 @@ extern "C" void app_main(void)
             );
         }, 1000, phone);
     }
+
+#ifdef AB_QEMU
+    ab_scenario_start();
+#endif
 
     /* base2: report the main-task stack margin once (CONFIG_ESP_MAIN_TASK_STACK_SIZE is 12288 B) */
     ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));

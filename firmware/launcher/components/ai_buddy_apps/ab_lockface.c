@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ab_lockface.h"
+#include "ab_face_backend.h"
 #if defined(ESP_PLATFORM)
 #include "esp_log.h"
 #define AB_WARN(...) ESP_LOGW("ab_lockface", __VA_ARGS__)
@@ -354,9 +355,15 @@ static void one_eye(lv_layer_t *layer, int i, float x, float y0, float w, float 
     }
 }
 
+static const ab_face_backend_t *s_be;   /* optional replacement for the built-in eye canvas (private art, see ab_face_backend.h) */
+void ab_lockface_set_backend(const ab_face_backend_t *be) { s_be = be; }
+static uint32_t s_accent = 0x2EE6A6;
+void ab_lockface_set_accent(uint32_t rgb) { s_accent = rgb; }
+uint32_t ab_lockface_accent(void) { return s_accent; }
+
 static void draw_eyes(void)
 {
-    if (!s_canvas) { return; }
+    if (!s_canvas || s_be) { return; }
     lv_canvas_fill_bg(s_canvas, lv_color_black(), LV_OPA_COVER);
     lv_layer_t layer;
     lv_canvas_init_layer(s_canvas, &layer);
@@ -427,6 +434,11 @@ static void eyes_stop(bool delete_canvas)
 static void eyes_start(void)
 {
     if (s_canvas || !s_face) { return; }
+    if (s_be) {   /* backend face: its own widgets and timer, no eye canvas buffer */
+        s_canvas = s_be->create(s_face, S);
+        if (s_canvas) { s_be->set_mood(s_canvas, s_base); }
+        return;
+    }
     const uint32_t stride = lv_draw_buf_width_to_stride(EYE_CW, LV_COLOR_FORMAT_RGB565);
     s_buf = AB_PSRAM_ALLOC(stride * EYE_CH);
     if (!s_buf) { AB_WARN("eye canvas alloc failed (%u B), face stays black", (unsigned)(stride * EYE_CH)); return; }
@@ -560,19 +572,27 @@ void ab_lockface_set_weather(ab_weather_t kind, int temp_c)
 
 void ab_lockface_set_mood(ab_mood_t m)
 {
+    if (!s_be && m == AB_MOOD_LISTENING) { m = AB_MOOD_NEUTRAL; }
     s_base = m;
+    if (s_be) { if (s_canvas) { s_be->set_mood(s_canvas, m); } return; }
     if (!s_cur) { s_pose = rest_pose(); draw_eyes(); }
 }
 
 void ab_lockface_play(ab_anim_t a)
 {
     if (!s_canvas) { return; }   /* only while the face view is shown */
+    if (s_be) { s_be->play(s_canvas, a, s_base); return; }
     if (a <= AB_ANIM_IDLE || a >= AB_ANIM_COUNT) { s_cur = NULL; s_hold_ms = 0; }
     else { start_seq(&k_seq[a]); }
     if (s_timer) { s_last_tick = lv_tick_get(); lv_timer_set_period(s_timer, (uint32_t)(s_cur ? s_frame_left_ms : 15)); lv_timer_reset(s_timer); lv_timer_resume(s_timer); }
 }
 
-void ab_lockface_set_look(int dx, int dy) { s_ulx = dx; s_uly = dy; draw_eyes(); }
+void ab_lockface_set_look(int dx, int dy)
+{
+    s_ulx = dx; s_uly = dy;
+    if (s_be) { if (s_canvas) { s_be->look(s_canvas, dx, dy); } return; }
+    draw_eyes();
+}
 
 void ab_lockface_destroy(void)
 {

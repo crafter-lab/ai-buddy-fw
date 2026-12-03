@@ -18,6 +18,7 @@ typedef enum {
     AB_MOOD_SURPRISED,
     AB_MOOD_TIRED,        /* secondary */
     AB_MOOD_ANGRY,        /* secondary */
+    AB_MOOD_LISTENING,    /* lock3: listening (built-in canvas draws it as NEUTRAL) */
 } ab_mood_t;
 
 typedef enum {
@@ -50,6 +51,10 @@ void ab_lockface_set_weather(ab_weather_t kind, int temp_c);   /* from the bridg
 void ab_lockface_set_mood(ab_mood_t mood);           /* base mood used by the idle loop */
 void ab_lockface_play(ab_anim_t anim);               /* one-shot, then back to IDLE */
 void ab_lockface_set_look(int dx, int dy);
+
+/* UI accent (Ajustes > Color, 0xRRGGBB). Only face extras may use it; eyes stay white. */
+void ab_lockface_set_accent(uint32_t rgb);
+uint32_t ab_lockface_accent(void);
 
 #ifdef __cplusplus
 }

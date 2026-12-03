@@ -39,6 +39,7 @@
 #define ESP_UTILS_LOG_TAG "AbSys"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_lockscreen.hpp"
 
 using namespace esp_brookesia;
 using esp_brookesia::systems::phone::Phone;
@@ -578,15 +579,31 @@ int brightness() { int v = ext_get_i32("bright", 80); return std::clamp(v, 10, 1
 void set_brightness(int pct)
 {
     pct = std::clamp(pct, 10, 100);
+#ifndef AB_QEMU
     bsp_display_brightness_set(pct);
+#endif
     ext_set_i32("bright", pct);
 }
 /* RAM cache: the choice applies at once even if nvs_ext cannot be written */
-static int s_clk_style = -1, s_clk_sec = -1;
-int clock_style() { if (s_clk_style < 0) { s_clk_style = ext_get_i32("clk_style", 0) == 1 ? 1 : 0; } return s_clk_style; }
-bool set_clock_style(int style) { int v = style == 1 ? 1 : 0; s_clk_style = v; return ext_set_i32("clk_style", v); }
+static int s_lk_def = -1, s_clk_sec = -1, s_lk_aod = -1;
+int lock_default() { if (s_lk_def < 0) { int v = ext_get_i32("lk_def", LOCK_FACE); s_lk_def = (v >= 0 && v < LOCK_COUNT) ? v : LOCK_FACE; } return s_lk_def; }
+bool set_lock_default(int screen) { int v = (screen >= 0 && screen < LOCK_COUNT) ? screen : LOCK_FACE; s_lk_def = v; return ext_set_i32("lk_def", v); }
 bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0) != 0 ? 1 : 0; } return s_clk_sec != 0; }
 bool set_clock_seconds(bool on) { int v = on ? 1 : 0; s_clk_sec = v; return ext_set_i32("clk_sec", v); }
+bool lock_aod() { if (s_lk_aod < 0) { s_lk_aod = ext_get_i32("lk_aod", 0) != 0 ? 1 : 0; } return s_lk_aod != 0; }
+static const Accent kAccents[kAccentCount] = {   /* flow sheet v4 */
+    {"Lima", 0x2EE6A6}, {"Amarillo", 0xFFD60A}, {"Blanco", 0xF5F5F7}, {"\xC3\x81rtico", 0x38BDF8}, {"Lavanda", 0xA78BFA},
+    {"Fucsia", 0xFF4D8D}, {"Coral", 0xFF6B6B}, {"Mandarina", 0xFF9F43}, {"Ne\xC3\xB3n", 0xC6F432},
+};
+static int s_accent = -1;
+const Accent &accent_info(int idx) { return kAccents[(idx >= 0 && idx < kAccentCount) ? idx : 0]; }
+int accent_index() { if (s_accent < 0) { int v = ext_get_i32("accent", 0); s_accent = (v >= 0 && v < kAccentCount) ? v : 0; } return s_accent; }
+uint32_t accent() { return kAccents[accent_index()].rgb; }
+bool set_accent_index(int idx) { int v = (idx >= 0 && idx < kAccentCount) ? idx : 0; s_accent = v; return ext_set_i32("accent", v); }
+static int s_gyro = -1;
+bool gyro_enabled() { if (s_gyro < 0) { s_gyro = ext_get_i32("gyro", 1) != 0 ? 1 : 0; } return s_gyro != 0; }
+bool set_gyro_enabled(bool on) { int v = on ? 1 : 0; s_gyro = v; return ext_set_i32("gyro", v); }
+bool set_lock_aod(bool on) { int v = on ? 1 : 0; s_lk_aod = v; return ext_set_i32("lk_aod", v); }
 int volume()
 {
     int32_t v = 70;
@@ -633,14 +650,21 @@ static void status_timer_cb(lv_timer_t *)
 static void boot_btn_cb(lv_timer_t *)
 {
     static int64_t down_at = 0;
-    static bool down = false;
+    static bool down = false, long_sent = false, armed = false;
     bool pressed = gpio_get_level(kBootGpio) == 0;
     int64_t now = esp_timer_get_time();
-    if (pressed && !down) { down = true; down_at = now; }
+    if (!armed) { armed = !pressed; return; }   /* held (or read low) since boot: ignore until a first release */
+    if (pressed && !down) { down = true; long_sent = false; down_at = now; }
+    else if (pressed && down && !long_sent && (now - down_at) / 1000 >= 800) {
+        long_sent = true;   /* flow sheet v3: BOOT hold = Home from anywhere (also leaves the lock screen) */
+        ESP_UTILS_LOGI("BOOT hold -> Home");
+        if (lock::locked()) { lock::unlock(); }
+        s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
+    }
     else if (!pressed && down) {
         down = false;
         int64_t ms = (now - down_at) / 1000;
-        if (ms >= 30 && ms < 800) {
+        if (ms >= 30 && ms < 800 && !lock::locked()) {   /* short: per-app action later; Home as in lock2.1 for now */
             ESP_UTILS_LOGI("BOOT short press -> Home");
             s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
         }
@@ -664,9 +688,13 @@ void init_services()
             snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
         }
     });
+#ifdef AB_QEMU
+    (void)&pmu_init; (void)&wifi_init;   /* QEMU has no display/PMU/Wi-Fi model */
+#else
     bsp_display_brightness_set(brightness());
     pmu_init();
     wifi_init();
+#endif
 }
 
 void attach_ui(Phone *phone)

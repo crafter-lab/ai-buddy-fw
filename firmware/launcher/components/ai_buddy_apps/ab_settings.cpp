@@ -29,7 +29,8 @@ namespace ai_buddy {
 static lv_obj_t *s_confirm = nullptr;   /* armed "Olvidar" button on the Guardadas page */
 
 static constexpr uint32_t kBg = 0x000000, kRow = 0x1A2230, kRowPr = 0x2A3446, kText = 0xFFFFFF, kDim = 0x9CA3AF,
-                          kAccent = 0x38BDF8, kOk = 0x5CF08A, kWarn = 0xFFB020, kErr = 0xF87171;
+                          kOk = 0x5CF08A, kWarn = 0xFFB020, kErr = 0xFF453A;
+static uint32_t kAccent = 0x2EE6A6;   /* Ajustes > Color (default Lima), refreshed in show() */
 
 static lv_obj_t *label(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c)
 {
@@ -81,8 +82,8 @@ static lv_obj_t *column(lv_obj_t *p, int w, int h, int y)
     return c;
 }
 
-static lv_obj_t *s_clk_btn[2];
-static lv_obj_t *s_clk_err;       /* "No se pudo guardar" notice on Page::CLOCK */   /* Ajustes > Reloj choice buttons (valid only on Page::CLOCK) */
+static lv_obj_t *s_lk_btn[4];     /* Ajustes > Pantalla de bloqueo: default-screen rows (valid only on Page::LOCK) */
+static lv_obj_t *s_lk_err;        /* "No se pudo guardar" notice on Page::LOCK */
 
 /* ---------------------------------------------------------------- app */
 SettingsApp *SettingsApp::_instance = nullptr;
@@ -122,7 +123,7 @@ bool SettingsApp::close(void)
     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
     _page = _status = _list = _ta = _sw = nullptr;
     s_confirm = nullptr;
-    s_clk_btn[0] = s_clk_btn[1] = s_clk_err = nullptr;
+    s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = Page::MENU;
     return true;
 }
@@ -153,16 +154,18 @@ void SettingsApp::show(Page p)
     if (!_page) { return; }
     lv_obj_clean(_page);
     _status = _list = _ta = _sw = nullptr;
-    s_clk_btn[0] = s_clk_btn[1] = s_clk_err = nullptr;
+    s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = p;
+    kAccent = sys::accent();
     switch (p) {
     case Page::MENU:     buildMenu(); break;
     case Page::WIFI:     buildWifi(); break;
     case Page::PASSWORD: buildPassword(); break;
     case Page::SAVED:    buildSaved(); break;
     case Page::DISPLAY:  buildDisplay(); break;
-    case Page::CLOCK:    buildClock(); break;
+    case Page::LOCK:     buildLock(); break;
     case Page::SOUND:    buildSound(); break;
+    case Page::COLOR:    buildColor(); break;
     case Page::ABOUT:    buildAbout(); break;
     }
 }
@@ -172,8 +175,10 @@ struct MenuItem { const char *symbol; const char *text; SettingsApp::Page page; 
 static const MenuItem kMenu[] = {
     {LV_SYMBOL_WIFI, "Wi-Fi", SettingsApp::Page::WIFI},
     {LV_SYMBOL_EYE_OPEN, "Pantalla", SettingsApp::Page::DISPLAY},
-    {LV_SYMBOL_BELL, "Reloj", SettingsApp::Page::CLOCK},
+    {LV_SYMBOL_IMAGE, "Pantalla de bloqueo", SettingsApp::Page::LOCK},
     {LV_SYMBOL_VOLUME_MAX, "Sonido", SettingsApp::Page::SOUND},
+    {LV_SYMBOL_REFRESH, "Giroscopio", SettingsApp::Page::MENU},   /* switch row, no page */
+    {LV_SYMBOL_TINT, "Color", SettingsApp::Page::COLOR},
     {LV_SYMBOL_LIST, "Acerca de", SettingsApp::Page::ABOUT},
 };
 
@@ -193,6 +198,23 @@ void SettingsApp::buildMenu()
             lv_label_set_long_mode(_status, LV_LABEL_LONG_DOT);
             lv_obj_set_style_text_align(_status, LV_TEXT_ALIGN_RIGHT, 0);
             lv_obj_align(_status, LV_ALIGN_RIGHT_MID, -18, 0);
+        }
+        if (m.page == Page::MENU) {   /* Giroscopio: on/off switch in the list itself (flow sheet v3, nvs_ext "gyro") */
+            lv_obj_t *sw = lv_switch_create(r);
+            lv_obj_set_size(sw, 56, 30);
+            lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -18, 0);
+            lv_obj_set_style_bg_color(sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+            if (sys::gyro_enabled()) { lv_obj_add_state(sw, LV_STATE_CHECKED); }
+            lv_obj_add_event_cb(sw, [](lv_event_t *e) {
+                sys::set_gyro_enabled(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
+            }, LV_EVENT_VALUE_CHANGED, nullptr);
+            lv_obj_add_event_cb(r, [](lv_event_t *e) {   /* tapping the row toggles too */
+                lv_obj_t *sw2 = lv_obj_get_child((lv_obj_t *)lv_event_get_current_target(e), -1);
+                if (!sw2) { return; }
+                if (lv_obj_has_state(sw2, LV_STATE_CHECKED)) { lv_obj_remove_state(sw2, LV_STATE_CHECKED); } else { lv_obj_add_state(sw2, LV_STATE_CHECKED); }
+                lv_obj_send_event(sw2, LV_EVENT_VALUE_CHANGED, nullptr);
+            }, LV_EVENT_CLICKED, nullptr);
+            continue;
         }
         lv_obj_add_event_cb(r, [](lv_event_t *e) {
             auto *self = SettingsApp::requestInstance();
@@ -428,71 +450,108 @@ void SettingsApp::buildDisplay()
         int val = lv_slider_get_value(sl);
         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
         if (code == LV_EVENT_RELEASED) { sys::set_brightness(val); }
-        else { bsp_display_brightness_set(val); }
+        else {
+#ifndef AB_QEMU
+            bsp_display_brightness_set(val);
+#endif
+        }
     }, LV_EVENT_ALL, v);
     lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
     lv_obj_align(n, LV_ALIGN_CENTER, 0, 90);
 }
 
-/* ---------------------------------------------------------------- reloj (0.4.0-lock1, refs #12) */
-static void paint_clock_choice(int style)
+/* ---------------------------------------------------------------- pantalla de bloqueo (0.4.0-lock3) */
+static void paint_lock_choice(int sel)
 {
-    for (int i = 0; i < 2; i++) {
-        if (!s_clk_btn[i]) { continue; }
-        lv_obj_set_style_bg_color(s_clk_btn[i], lv_color_hex(i == style ? kAccent : kRow), 0);
-        lv_obj_t *l = lv_obj_get_child(s_clk_btn[i], 0);
-        if (l) { lv_obj_set_style_text_color(l, lv_color_hex(i == style ? 0x001018 : kText), 0); }
+    for (int i = 0; i < 4; i++) {
+        if (!s_lk_btn[i]) { continue; }
+        lv_obj_set_style_bg_color(s_lk_btn[i], lv_color_hex(i == sel ? kAccent : kRow), 0);
+        lv_obj_t *l = lv_obj_get_child(s_lk_btn[i], 0);
+        if (l) { lv_obj_set_style_text_color(l, lv_color_hex(i == sel ? 0x001018 : kText), 0); }
     }
 }
 
-static void clock_saved(bool ok)
+static void lock_saved(bool ok)
 {
-    if (!s_clk_err) { return; }
-    if (ok) { lv_obj_add_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN); }
+    if (!s_lk_err) { return; }
+    if (ok) { lv_obj_add_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN); }
 }
 
-void SettingsApp::buildClock()
+static lv_obj_t *switch_row(lv_obj_t *page, const char *text, int y, bool on, lv_event_cb_t cb)
 {
-    title(_page, "Reloj", this, true);
-    lv_obj_t *cap = label(_page, "Esfera", &ab_font_hanken_16, kDim);
-    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 110);
-    static const char *const kNames[2] = {"Anal\xC3\xB3gico", "Digital"};
-    for (int i = 0; i < 2; i++) {
-        s_clk_btn[i] = button(_page, kNames[i], 140, 56, kRow, kText);
-        lv_obj_align(s_clk_btn[i], LV_ALIGN_TOP_MID, i == 0 ? -76 : 76, 140);
-        lv_obj_add_event_cb(s_clk_btn[i], [](lv_event_t *e) {
-            int style = (int)(intptr_t)lv_event_get_user_data(e);
-            clock_saved(sys::set_clock_style(style));
-            paint_clock_choice(style);
+    lv_obj_t *r = row(page, 300, 52);
+    lv_obj_align(r, LV_ALIGN_TOP_MID, 0, y);
+    lv_obj_t *l = label(r, text, &ab_font_hanken_22, kText);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 24, 0);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 60, 32);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (on) { lv_obj_add_state(sw, LV_STATE_CHECKED); }
+    lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return sw;
+}
+
+void SettingsApp::buildLock()
+{
+    title(_page, "Bloqueo", this, true);
+    lv_obj_t *cap = label(_page, "Pantalla al bloquear", &ab_font_hanken_14, kDim);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 86);
+    static const char *const kNames[4] = {"Cara", "Anal\xC3\xB3gico", "Digital", "Uso"};
+    for (int i = 0; i < 4; i++) {
+        s_lk_btn[i] = button(_page, kNames[i], 146, 46, kRow, kText);
+        lv_obj_align(s_lk_btn[i], LV_ALIGN_TOP_MID, (i % 2) ? 77 : -77, 110 + (i / 2) * 54);
+        lv_obj_add_event_cb(s_lk_btn[i], [](lv_event_t *e) {
+            int sel = (int)(intptr_t)lv_event_get_user_data(e);
+            lock_saved(sys::set_lock_default(sel));
+            paint_lock_choice(sel);
         }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    paint_clock_choice(sys::clock_style());
+    paint_lock_choice(sys::lock_default());
+    _sw = switch_row(_page, "Segundos", 226, sys::clock_seconds(), [](lv_event_t *e) {
+        lock_saved(sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
+    });
+    switch_row(_page, "Siempre activa", 284, sys::lock_aod(), [](lv_event_t *e) {
+        lock_saved(sys::set_lock_aod(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
+    });
 
-    lv_obj_t *r = row(_page, 300, 64);
-    lv_obj_align(r, LV_ALIGN_TOP_MID, 0, 222);
-    lv_obj_t *l = label(r, "Segundos", &ab_font_hanken_22, kText);
-    lv_obj_align(l, LV_ALIGN_LEFT_MID, 24, 0);
-    _sw = lv_switch_create(r);
-    lv_obj_set_size(_sw, 64, 34);
-    lv_obj_align(_sw, LV_ALIGN_RIGHT_MID, -20, 0);
-    lv_obj_set_style_bg_color(_sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
-    if (sys::clock_seconds()) { lv_obj_add_state(_sw, LV_STATE_CHECKED); }
-    lv_obj_add_event_cb(_sw, [](lv_event_t *e) {
-        clock_saved(sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
-    }, LV_EVENT_VALUE_CHANGED, nullptr);
-
-    lv_obj_t *n = label(_page, "Se ve en la app Reloj (y en el bloqueo, fase 2)", &ab_font_hanken_14, kDim);
+    lv_obj_t *n = label(_page, "Toca o desliza arriba para abrir; a los lados cambia de pantalla", &ab_font_hanken_14, kDim);
     lv_obj_set_width(n, 260);
     lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 310);
+    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 346);
 
-    s_clk_err = label(_page, "No se pudo guardar (se aplica hasta reiniciar)", &ab_font_hanken_14, 0xFF6B6B);
-    lv_obj_set_width(s_clk_err, 260);
-    lv_label_set_long_mode(s_clk_err, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(s_clk_err, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_clk_err, LV_ALIGN_TOP_MID, 0, 352);
-    lv_obj_add_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN);
+    s_lk_err = label(_page, "No se pudo guardar (se aplica hasta reiniciar)", &ab_font_hanken_14, 0xFF6B6B);
+    lv_obj_set_width(s_lk_err, 260);
+    lv_label_set_long_mode(s_lk_err, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_lk_err, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_lk_err, LV_ALIGN_TOP_MID, 0, 388);
+    lv_obj_add_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---------------------------------------------------------------- color (flow sheet v4: 9 accents, nvs_ext "accent") */
+void SettingsApp::buildColor()
+{
+    title(_page, "Color", this, true);
+    const int sel = sys::accent_index();
+    for (int i = 0; i < sys::kAccentCount; i++) {
+        const sys::Accent &a = sys::accent_info(i);
+        const int x = (i % 3 - 1) * 96, y = 98 + (i / 3) * 92;
+        lv_obj_t *b = lv_button_create(_page);
+        lv_obj_set_size(b, 52, 52);
+        lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(a.rgb), 0);
+        lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_set_style_border_color(b, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_border_width(b, i == sel ? 4 : 0, 0);
+        lv_obj_align(b, LV_ALIGN_TOP_MID, x, y);
+        lv_obj_t *l = label(_page, a.name, &ab_font_hanken_14, i == sel ? kText : kDim);
+        lv_obj_align_to(l, b, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+        lv_obj_add_event_cb(b, [](lv_event_t *e) {
+            sys::set_accent_index((int)(intptr_t)lv_event_get_user_data(e));
+            SettingsApp::requestInstance()->show(Page::COLOR);   /* repaint with the new accent */
+        }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
 }
 
 void SettingsApp::buildSound()

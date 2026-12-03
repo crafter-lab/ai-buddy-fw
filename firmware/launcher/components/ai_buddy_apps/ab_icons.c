@@ -102,7 +102,7 @@ static void icon_ajustes(void)     /* dark tile, grey 8-tooth gear, blue hub */
     }
     disc(&p, 56, 56, 31, 0x9CA3AF, LV_OPA_COVER);
     disc(&p, 56, 56, 15, 0x1F2937, LV_OPA_COVER);
-    disc(&p, 56, 56, 8, 0x38BDF8, LV_OPA_COVER);
+    disc(&p, 56, 56, 8, 0x2EE6A6, LV_OPA_COVER);
     end(&p);
 }
 

@@ -51,10 +51,24 @@ int  volume();                                /* xiaozhi's audio/output_volume (
 bool set_volume(int pct);
 bool time_synced();
 
-/* ---- Ajustes > Reloj (nvs_ext, launcher only) ---- */
-int  clock_style();                           /* 0 analógico, 1 digital */
-bool set_clock_style(int style);          /* false: applied in RAM only, nvs_ext write failed */
-bool clock_seconds();
+/* ---- Ajustes > Pantalla de bloqueo (nvs_ext, launcher only; keys lk_def, clk_sec, lk_aod) ---- */
+enum LockScreen : int { LOCK_FACE = 0, LOCK_ANALOG = 1, LOCK_DIGITAL = 2, LOCK_USAGE = 3, LOCK_COUNT = 4 };
+int  lock_default();                          /* LockScreen shown first (default LOCK_FACE) */
+bool set_lock_default(int screen);            /* false: applied in RAM only, nvs_ext write failed */
+bool clock_seconds();                         /* seconds hand / digits on the clock screens (default off) */
 bool set_clock_seconds(bool on);
+bool lock_aod();                              /* always-on look: dim, no colour, no seconds (default off) */
+bool set_lock_aod(bool on);
+
+/* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
+bool gyro_enabled();
+/* ---- Ajustes > Color (nvs_ext key "accent", index 0..8, default 0 = Lima) ---- */
+struct Accent { const char *name; uint32_t rgb; };
+constexpr int kAccentCount = 9;
+const Accent &accent_info(int idx);
+int  accent_index();
+uint32_t accent();
+bool set_accent_index(int idx);
+bool set_gyro_enabled(bool on);
 
 } // namespace ai_buddy::sys

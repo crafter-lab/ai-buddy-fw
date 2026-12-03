@@ -12,3 +12,7 @@ Before any flash: `shasum -a 256 -c SHA256SUMS` in `~/build/ai-buddy-fw-backup/p
 Note: tags `checkpoint-20261203-lock2.1` and `checkpoint-20261203-ylite-bl` mark the source commits, whose `dist/*.bin` were still git-ignored (fixed later: `!dist/*.bin`). The tag `checkpoint-20261203-baseline-lock2.1-ylite` marks the first commit that contains every image needed to restore the current device (lock2.1 + Y-lite bootloader + lock2 + ALT bootloader).
 
 Private overlay builds (not part of this repo) are checkpointed in a separate local-only repository on the Mac with the same rules (tag `checkpoint-<date>-<name>`, exact image + sha256, one-line restore). Their restore target is always the public row above.
+
+| 2026-12-03 18:4x | lock3 (private face overlay build) | `checkpoint-20261203-lock3` | factory 0x410000 | image is PRIVATE (contains the private face): see the private checkpoints repo | `1910676…e548d7` | previous image: lock2.1 + private face, restore from the private repo; public base: `es write-flash 0x410000 dist/factory-launcher-ai-buddy-0.4.0-lock2.1.bin` |
+
+The tag `checkpoint-20261203-lock3` marks the public source commit of lock3 (lock screen layer, PWR GPIO3 sensing, Ajustes > Pantalla de bloqueo / Giroscopio / Color, QEMU partial-render harness).
