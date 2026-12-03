@@ -1,0 +1,212 @@
+--- /tmp/ab_system.cpp.preB2	2026-12-02 12:51:14
++++ ../work/launcher-175c-q-min/components/ai_buddy_apps/ab_system.cpp	2026-12-02 12:51:42
+@@ -79,6 +79,7 @@
+     s_jobq = xQueueCreate(8, sizeof(Job));
+     s_call_mx = xSemaphoreCreateMutex();
+     s_call_done = xSemaphoreCreateBinary();
++    if (!s_jobq || !s_call_mx || !s_call_done) { ESP_UTILS_LOGE("flash worker: no memory"); abort(); }
+     s_worker = xTaskCreateStaticPinnedToCore(worker_task, "ab_flash", sizeof(s_worker_stack) / sizeof(StackType_t),
+                                              nullptr, 5, s_worker_stack, &s_worker_tcb, tskNO_AFFINITY);
+ }
+@@ -186,6 +187,9 @@
+             err = nvs_set_str(h, ks.c_str(), list[i].ssid.c_str());
+             if (err == ESP_OK) { err = nvs_set_str(h, kp.c_str(), list[i].password.c_str()); }
+             if (err == ESP_OK) { err = nvs_set_u8(h, kc.c_str(), list[i].channel); }
++            if (err != ESP_OK) {         /* never leave a mismatched ssidN/passwordN pair (B2 #3) */
++                nvs_erase_key(h, ks.c_str()); nvs_erase_key(h, kp.c_str()); nvs_erase_key(h, kc.c_str());
++            }
+         } else {
+             for (const auto &k : {ks, kp, kc}) {
+                 esp_err_t e = nvs_erase_key(h, k.c_str());
+@@ -194,7 +198,7 @@
+         }
+     }
+     if (err == ESP_OK) { err = nvs_commit(h); }
+-    else { ESP_UTILS_LOGE("shared wifi list write failed (%s): stopped, not committed", esp_err_to_name(err)); }
++    else { ESP_UTILS_LOGE("shared wifi list write failed (%s): stopped; earlier slots already written, failed slot erased", esp_err_to_name(err)); }
+     nvs_close(h);
+     return err == ESP_OK;
+ }
+@@ -202,7 +206,7 @@
+ 
+ /* Headroom for xiaozhi (COUNCIL-B1 #4): the 16 KB "nvs" is shared with its activation/settings. Refuse to add a NEW
+  * network unless plenty of free entries remain; overwriting an existing one is always allowed. */
+-static constexpr size_t kMinFreeEntries = 48;
++static constexpr size_t kMinFreeEntries = 64;   /* COUNCIL-B2 #3: covers a full 10-entry shift */
+ static bool shared_nvs_has_room()
+ {
+     nvs_stats_t st = {};
+@@ -223,7 +227,7 @@
+                 return;
+             }
+         }
+-        if ((int)list.size() < kMaxSsid && !shared_nvs_has_room()) {
++        if (!shared_nvs_has_room()) {
+             ESP_UTILS_LOGW("shared nvs nearly full: new network not saved (xiaozhi keeps its space)");
+             return;
+         }
+@@ -316,16 +320,18 @@
+         s_fail[0] = 0;
+     }
+     s_retries = 0;
++    s_save_failed = false;
+     if (s_scanning) { esp_wifi_scan_stop(); s_scanning = false; }   /* connect fails while a scan runs */
+     WifiState prev = s_state;
+     s_state = WifiState::CONNECTING;
+-    if (prev == WifiState::CONNECTED || prev == WifiState::CONNECTING) { s_manual_disc = true; }
+-    esp_wifi_disconnect();                       /* that ASSOC_LEAVE is ignored once by the handler */
++    s_manual_disc = (prev == WifiState::CONNECTED);   /* only an associated STA emits our ASSOC_LEAVE */
++    if (esp_wifi_disconnect() != ESP_OK) { s_manual_disc = false; }
+     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+     memset(&cfg, 0, sizeof(cfg));
+     if (err == ESP_OK) { err = esp_wifi_connect(); }
+     if (err != ESP_OK) {
+         { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo iniciar (%s)", esp_err_to_name(err)); }
++        s_manual_disc = false;
+         s_state = WifiState::FAILED;
+         return false;
+     }
+@@ -387,6 +393,7 @@
+             auto *d = static_cast<wifi_event_sta_disconnected_t *>(data);
+             if (!s_enabled) { break; }
+             if (d->reason == WIFI_REASON_ASSOC_LEAVE && s_manual_disc) { s_manual_disc = false; break; }   /* ours */
++            if (s_state == WifiState::IDLE || s_state == WifiState::OFF) { s_manual_disc = false; break; }
+             if (s_state == WifiState::CONNECTING) {
+                 if (++s_retries < 3) { esp_wifi_connect(); break; }
+                 switch (d->reason) {
+@@ -505,6 +512,7 @@
+     } else {
+         s_state = WifiState::OFF;
+         s_scanning = false;
++        s_manual_disc = false;
+         esp_wifi_stop();
+         Lock l; s_aps.clear();
+     }
+--- /tmp/ab_settings.cpp.preB2	2026-12-02 12:51:14
++++ ../work/launcher-175c-q-min/components/ai_buddy_apps/ab_settings.cpp	2026-12-02 12:51:56
+@@ -4,8 +4,6 @@
+ #include <cstdio>
+ #include <cstring>
+ #include "esp_app_desc.h"
+-#include "esp_ota_ops.h"
+-#include "esp_partition.h"
+ #include "esp_mac.h"
+ #include "esp_heap_caps.h"
+ #include "esp_idf_version.h"
+@@ -28,6 +26,8 @@
+ using namespace esp_brookesia;
+ namespace ai_buddy {
+ 
++static lv_obj_t *s_confirm = nullptr;   /* armed "Olvidar" button on the Guardadas page */
++
+ static constexpr uint32_t kBg = 0x000000, kRow = 0x1A2230, kRowPr = 0x2A3446, kText = 0xFFFFFF, kDim = 0x9CA3AF,
+                           kAccent = 0x38BDF8, kOk = 0x5CF08A, kWarn = 0xFFB020, kErr = 0xF87171;
+ 
+@@ -118,6 +118,7 @@
+ {
+     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
+     _page = _status = _list = _ta = _sw = nullptr;
++    s_confirm = nullptr;
+     _cur = Page::MENU;
+     return true;
+ }
+@@ -204,7 +205,8 @@
+     char ss[33], ip[16];
+     uint32_t c = kDim;
+     char txt[96];
+-    switch (sys::wifi_state()) {
++    const WifiState st = sys::wifi_state();
++    switch (st) {
+     case WifiState::OFF:        snprintf(txt, sizeof(txt), "Apagado"); break;
+     case WifiState::SCANNING:   snprintf(txt, sizeof(txt), "Buscando redes…"); c = kAccent; break;
+     case WifiState::CONNECTING: snprintf(txt, sizeof(txt), "Conectando…"); c = kWarn; break;
+@@ -219,6 +221,7 @@
+     default:                    snprintf(txt, sizeof(txt), "Sin conexión"); break;
+     }
+     if (!sys::nvs_ok() && _cur == Page::WIFI) { strlcat(txt, " · no se puede guardar", sizeof(txt)); }
++    else if (st == WifiState::CONNECTED && sys::wifi_save_failed()) { strlcat(txt, " · no guardada", sizeof(txt)); }
+     lv_label_set_text(_status, txt);
+     lv_obj_set_style_text_color(_status, lv_color_hex(c), 0);
+ }
+@@ -352,7 +355,6 @@
+ }
+ 
+ static sys::SavedAp s_saved[10];
+-static lv_obj_t *s_confirm = nullptr;
+ 
+ void SettingsApp::buildSaved()
+ {
+@@ -377,7 +379,7 @@
+             lv_obj_t *btn = lv_event_get_target_obj(e);
+             auto *ap = static_cast<sys::SavedAp *>(lv_event_get_user_data(e));
+             if (s_confirm != btn) {             /* first tap arms, second tap forgets */
+-                if (s_confirm) { lv_label_set_text(lv_obj_get_child(s_confirm, 0), "Olvidar"); }
++                if (s_confirm && lv_obj_is_valid(s_confirm)) { lv_label_set_text(lv_obj_get_child(s_confirm, 0), "Olvidar"); }
+                 s_confirm = btn;
+                 lv_label_set_text(lv_obj_get_child(btn, 0), "¿Seguro?");
+                 return;
+--- /tmp/ai_buddy_apps.cpp.preB2	2026-12-02 12:51:14
++++ ../work/launcher-175c-q-min/components/ai_buddy_apps/ai_buddy_apps.cpp	2026-12-02 12:51:42
+@@ -50,6 +50,7 @@
+ struct HandoffReq { char agent[16]; char msg[112]; volatile bool done; volatile bool failed; };
+ static HandoffReq s_req;
+ static volatile bool s_busy = false;
++static portMUX_TYPE s_req_mux = portMUX_INITIALIZER_UNLOCKED;   /* COUNCIL-B2 #6: s_req/s_busy publication */
+ /* COUNCIL-B1 #1/#7: the job runs on ab_system's flash worker (internal-DRAM stack) and clears s_busy itself. */
+ 
+ static esp_err_t store_agent(const char *agent)
+@@ -97,36 +98,47 @@
+         snprintf(r->msg, sizeof(r->msg), "No se pudo cambiar el arranque (%s)", esp_err_to_name(err));
+     }
+     ESP_UTILS_LOGE("%s", r->msg);
++    taskENTER_CRITICAL(&s_req_mux);
+     r->failed = true;
+     r->done = true;
+     s_busy = false;
++    taskEXIT_CRITICAL(&s_req_mux);
+ }
+ 
+ void handoff_to_xiaozhi(const char *agent_id)
+ {
+-    if (s_busy) { return; }
++    taskENTER_CRITICAL(&s_req_mux);
++    if (s_busy) { taskEXIT_CRITICAL(&s_req_mux); return; }
+     s_busy = true;
+     memset(&s_req, 0, sizeof(s_req));
+     strlcpy(s_req.agent, agent_id ? agent_id : "", sizeof(s_req.agent));
++    taskEXIT_CRITICAL(&s_req_mux);
+     if (!ai_buddy::sys::flash_post(handoff_job, nullptr)) {
+-        snprintf(s_req.msg, sizeof(s_req.msg), "Sistema ocupado, intenta otra vez");
++        taskENTER_CRITICAL(&s_req_mux);
++        strlcpy(s_req.msg, "Sistema ocupado, intenta otra vez", sizeof(s_req.msg));
+         s_req.failed = true;
+         s_req.done = true;
+         s_busy = false;
++        taskEXIT_CRITICAL(&s_req_mux);
+     }
+ }
+ 
+ /* Poll timer (one per screen, created in run()): shows the error and re-enables retries. */
+ static void handoff_poll_cb(lv_timer_t *t)
+ {
+-    if (!s_req.done) { return; }
++    char msg[sizeof(s_req.msg)];
++    bool failed;
++    taskENTER_CRITICAL(&s_req_mux);
++    if (!s_req.done) { taskEXIT_CRITICAL(&s_req_mux); return; }
++    memcpy(msg, s_req.msg, sizeof(msg)); msg[sizeof(msg) - 1] = 0;
++    failed = s_req.failed;
++    s_req.done = false;
++    taskEXIT_CRITICAL(&s_req_mux);
+     auto *label = static_cast<lv_obj_t *>(lv_timer_get_user_data(t));
+-    if (s_req.failed && label) {
+-        lv_label_set_text_fmt(label, "%s", s_req.msg);
++    if (failed && label) {
++        lv_label_set_text_fmt(label, "%s", msg);
+         lv_obj_set_style_text_color(label, lv_color_hex(0xF87171), 0);
+     }
+-    s_req.done = false;
+-    s_busy = false;
+ }
+ 
+ static lv_obj_t *mk_label(lv_obj_t *parent, const char *txt, const lv_font_t *font, uint32_t color, int y)

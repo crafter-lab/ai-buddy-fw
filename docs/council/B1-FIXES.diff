@@ -1,0 +1,507 @@
+--- /tmp/ab_system.cpp.preB1	2026-12-02 12:33:00
++++ components/ai_buddy_apps/ab_system.cpp	2026-12-02 12:34:04
+@@ -27,6 +27,10 @@
+ #include "driver/i2c_master.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/semphr.h"
++#include "freertos/queue.h"
++#include "freertos/task.h"
++#include "esp_ota_ops.h"
++#include <functional>
+ #include "bsp/esp-bsp.h"
+ #include "esp_brookesia.hpp"
+ #ifdef ESP_UTILS_LOG_TAG
+@@ -47,6 +51,53 @@
+ static constexpr int kMaxSsid = 10;          /* esp-wifi-connect MAX_WIFI_SSID_COUNT */
+ static constexpr gpio_num_t kBootGpio = GPIO_NUM_0;
+ 
++/* ------------------------------------------------------------------ flash worker (COUNCIL-B1 #1/#3/#4)
++ * The LVGL task stack lives in PSRAM, and SPI flash ops (NVS, partition reads) disable the cache, which asserts on a
++ * PSRAM stack. Every NVS / partition access therefore runs on this one task with a static internal-DRAM stack.
++ * It also serialises all read-modify-write of the shared "wifi" list (LVGL task vs sys_evt). */
++struct Job { void (*fn)(void *); void *arg; SemaphoreHandle_t done; };
++static QueueHandle_t s_jobq = nullptr;
++static TaskHandle_t s_worker = nullptr;
++static SemaphoreHandle_t s_call_mx = nullptr, s_call_done = nullptr;
++static StaticTask_t s_worker_tcb;
++static StackType_t s_worker_stack[6144 / sizeof(StackType_t)];   /* .bss = internal DRAM */
++
++static void worker_task(void *)
++{
++    Job j;
++    for (;;) {
++        if (xQueueReceive(s_jobq, &j, portMAX_DELAY) == pdTRUE) {
++            j.fn(j.arg);
++            if (j.done) { xSemaphoreGive(j.done); }
++        }
++    }
++}
++static void call_tramp(void *p) { (*static_cast<const std::function<void()> *>(p))(); }
++static void worker_start()
++{
++    if (s_worker) { return; }
++    s_jobq = xQueueCreate(8, sizeof(Job));
++    s_call_mx = xSemaphoreCreateMutex();
++    s_call_done = xSemaphoreCreateBinary();
++    s_worker = xTaskCreateStaticPinnedToCore(worker_task, "ab_flash", sizeof(s_worker_stack) / sizeof(StackType_t),
++                                             nullptr, 5, s_worker_stack, &s_worker_tcb, tskNO_AFFINITY);
++}
++void flash_call(const std::function<void()> &fn)
++{
++    if (!s_worker || xTaskGetCurrentTaskHandle() == s_worker) { fn(); return; }   /* nested or pre-init: inline */
++    xSemaphoreTake(s_call_mx, portMAX_DELAY);
++    Job j = {call_tramp, const_cast<std::function<void()> *>(&fn), s_call_done};
++    xQueueSend(s_jobq, &j, portMAX_DELAY);
++    xSemaphoreTake(s_call_done, portMAX_DELAY);
++    xSemaphoreGive(s_call_mx);
++}
++bool flash_post(void (*fn)(void *), void *arg)
++{
++    if (!s_worker) { return false; }
++    Job j = {fn, arg, nullptr};
++    return xQueueSend(s_jobq, &j, 0) == pdTRUE;
++}
++
+ /* ------------------------------------------------------------------ nvs_ext (launcher only) */
+ static bool ext_init()
+ {
+@@ -63,18 +114,24 @@
+ }
+ static int32_t ext_get_i32(const char *key, int32_t def)
+ {
+-    if (!ext_init()) { return def; }
+-    nvs_handle_t h; int32_t v = def;
+-    if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, key, &v); nvs_close(h); }
++    int32_t v = def;
++    flash_call([&] {
++        if (!ext_init()) { return; }
++        nvs_handle_t h;
++        if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, key, &v); nvs_close(h); }
++    });
+     return v;
+ }
+ static void ext_set_i32(const char *key, int32_t v)
+ {
+-    if (!ext_init()) { return; }
+-    nvs_handle_t h;
+-    if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READWRITE, &h) == ESP_OK) {
+-        nvs_set_i32(h, key, v); nvs_commit(h); nvs_close(h);
+-    }
++    flash_call([&] {
++        if (!ext_init()) { return; }
++        nvs_handle_t h;
++        if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READWRITE, &h) == ESP_OK) {
++            if (nvs_set_i32(h, key, v) == ESP_OK) { nvs_commit(h); }
++            nvs_close(h);
++        }
++    });
+ }
+ 
+ /* ------------------------------------------------------------------ shared "nvs" (xiaozhi) */
+@@ -83,7 +140,8 @@
+ 
+ static void nvs_shared_init()
+ {
+-    esp_err_t err = nvs_flash_init();          /* default partition "nvs" */
++    esp_err_t err = ESP_FAIL;
++    flash_call([&] { err = nvs_flash_init(); });   /* default partition "nvs" */
+     if (err != ESP_OK) {
+         /* Never erase: that would wipe xiaozhi's activation and settings. */
+         ESP_UTILS_LOGE("shared nvs unavailable (%s): Wi-Fi saving disabled, nothing erased", esp_err_to_name(err));
+@@ -97,7 +155,7 @@
+ static std::string xz_key(const char *prefix, int i) { return i <= 0 ? std::string(prefix) : std::string(prefix) + std::to_string(i); }
+ 
+ /* Mirror of SsidManager::LoadFromNvs */
+-static std::vector<XzEntry> xz_load()
++static std::vector<XzEntry> xz_load_raw()
+ {
+     std::vector<XzEntry> list;
+     if (!s_nvs_ok) { return list; }
+@@ -116,40 +174,64 @@
+     return list;
+ }
+ /* Mirror of SsidManager::SaveToNvs: touches only ssid*, password*, channel* */
+-static bool xz_save(const std::vector<XzEntry> &list)
++static bool xz_save_raw(const std::vector<XzEntry> &list)
+ {
+     if (!s_nvs_ok) { return false; }
+     nvs_handle_t h;
+     if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) { return false; }
+-    for (int i = 0; i < kMaxSsid; i++) {
++    esp_err_t err = ESP_OK;
++    for (int i = 0; i < kMaxSsid && err == ESP_OK; i++) {
+         auto ks = xz_key("ssid", i), kp = xz_key("password", i), kc = xz_key("channel", i);
+-        if (i < (int)list.size()) {
+-            nvs_set_str(h, ks.c_str(), list[i].ssid.c_str());
+-            nvs_set_str(h, kp.c_str(), list[i].password.c_str());
+-            nvs_set_u8(h, kc.c_str(), list[i].channel);
++        if (i < (int)list.size()) {      /* unchanged values are not rewritten by NVS */
++            err = nvs_set_str(h, ks.c_str(), list[i].ssid.c_str());
++            if (err == ESP_OK) { err = nvs_set_str(h, kp.c_str(), list[i].password.c_str()); }
++            if (err == ESP_OK) { err = nvs_set_u8(h, kc.c_str(), list[i].channel); }
+         } else {
+-            nvs_erase_key(h, ks.c_str()); nvs_erase_key(h, kp.c_str()); nvs_erase_key(h, kc.c_str());
++            for (const auto &k : {ks, kp, kc}) {
++                esp_err_t e = nvs_erase_key(h, k.c_str());
++                if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) { err = e; }
++            }
+         }
+     }
+-    esp_err_t err = nvs_commit(h);
++    if (err == ESP_OK) { err = nvs_commit(h); }
++    else { ESP_UTILS_LOGE("shared wifi list write failed (%s): stopped, not committed", esp_err_to_name(err)); }
+     nvs_close(h);
+     return err == ESP_OK;
+ }
++static std::vector<XzEntry> xz_load() { std::vector<XzEntry> r; flash_call([&] { r = xz_load_raw(); }); return r; }
++
++/* Headroom for xiaozhi (COUNCIL-B1 #4): the 16 KB "nvs" is shared with its activation/settings. Refuse to add a NEW
++ * network unless plenty of free entries remain; overwriting an existing one is always allowed. */
++static constexpr size_t kMinFreeEntries = 48;
++static bool shared_nvs_has_room()
++{
++    nvs_stats_t st = {};
++    if (nvs_get_stats(nullptr, &st) != ESP_OK) { return false; }
++    return st.free_entries >= kMinFreeEntries;
++}
+ /* Mirror of SsidManager::AddSsid */
+-static void xz_add(const char *ssid, const char *password, uint8_t channel)
++static bool xz_add(const char *ssid, const char *password, uint8_t channel)
+ {
+-    auto list = xz_load();
+-    for (auto &it : list) {
+-        if (it.ssid == ssid) {
+-            it.password = password;
+-            if (channel != 0) { it.channel = channel; }
+-            xz_save(list);
++    bool ok = false;
++    flash_call([&] {                     /* whole read-modify-write on the flash worker */
++        auto list = xz_load_raw();
++        for (auto &it : list) {
++            if (it.ssid == ssid) {
++                it.password = password;
++                if (channel != 0) { it.channel = channel; }
++                ok = xz_save_raw(list);
++                return;
++            }
++        }
++        if ((int)list.size() < kMaxSsid && !shared_nvs_has_room()) {
++            ESP_UTILS_LOGW("shared nvs nearly full: new network not saved (xiaozhi keeps its space)");
+             return;
+         }
+-    }
+-    if ((int)list.size() >= kMaxSsid) { list.pop_back(); }
+-    list.insert(list.begin(), {ssid, password, channel});
+-    xz_save(list);
++        if ((int)list.size() >= kMaxSsid) { list.pop_back(); }
++        list.insert(list.begin(), {ssid, password, channel});
++        ok = xz_save_raw(list);
++    });
++    return ok;
+ }
+ 
+ /* ------------------------------------------------------------------ Wi-Fi */
+@@ -168,6 +250,8 @@
+ static char s_fail[48];
+ static char s_ip[16];
+ static volatile bool s_synced = false;
++static volatile bool s_manual_disc = false;   /* our own esp_wifi_disconnect() is pending */
++static bool s_save_failed = false;
+ static bool s_sntp_started = false;
+ static esp_netif_t *s_netif = nullptr;
+ 
+@@ -180,7 +264,8 @@
+     if (s_scanning && (s == WifiState::IDLE || s == WifiState::FAILED)) { return WifiState::SCANNING; }
+     return s;
+ }
+-const char *wifi_fail_reason() { return s_fail; }
++void wifi_fail_reason(char *out, size_t len) { Lock l; strlcpy(out, s_fail, len); }
++bool wifi_save_failed() { return s_save_failed; }
+ uint32_t wifi_scan_generation() { return s_scan_gen; }
+ bool time_synced() { return s_synced; }
+ 
+@@ -231,13 +316,16 @@
+         s_fail[0] = 0;
+     }
+     s_retries = 0;
++    if (s_scanning) { esp_wifi_scan_stop(); s_scanning = false; }   /* connect fails while a scan runs */
++    WifiState prev = s_state;
+     s_state = WifiState::CONNECTING;
+-    esp_wifi_disconnect();                       /* reason ASSOC_LEAVE is ignored by the handler */
++    if (prev == WifiState::CONNECTED || prev == WifiState::CONNECTING) { s_manual_disc = true; }
++    esp_wifi_disconnect();                       /* that ASSOC_LEAVE is ignored once by the handler */
+     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+     memset(&cfg, 0, sizeof(cfg));
+     if (err == ESP_OK) { err = esp_wifi_connect(); }
+     if (err != ESP_OK) {
+-        snprintf(s_fail, sizeof(s_fail), "No se pudo iniciar (%s)", esp_err_to_name(err));
++        { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo iniciar (%s)", esp_err_to_name(err)); }
+         s_state = WifiState::FAILED;
+         return false;
+     }
+@@ -297,18 +385,19 @@
+             break;
+         case WIFI_EVENT_STA_DISCONNECTED: {
+             auto *d = static_cast<wifi_event_sta_disconnected_t *>(data);
+-            if (d->reason == WIFI_REASON_ASSOC_LEAVE || !s_enabled) { break; }   /* our own disconnect */
++            if (!s_enabled) { break; }
++            if (d->reason == WIFI_REASON_ASSOC_LEAVE && s_manual_disc) { s_manual_disc = false; break; }   /* ours */
+             if (s_state == WifiState::CONNECTING) {
+                 if (++s_retries < 3) { esp_wifi_connect(); break; }
+                 switch (d->reason) {
+                 case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+                 case WIFI_REASON_HANDSHAKE_TIMEOUT:
+                 case WIFI_REASON_AUTH_FAIL:
+-                    snprintf(s_fail, sizeof(s_fail), "Contraseña incorrecta"); break;
++                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Contraseña incorrecta"); } break;
+                 case WIFI_REASON_NO_AP_FOUND:
+-                    snprintf(s_fail, sizeof(s_fail), "Red no encontrada"); break;
++                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Red no encontrada"); } break;
+                 default:
+-                    snprintf(s_fail, sizeof(s_fail), "No se pudo conectar (código %d)", d->reason); break;
++                    { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo conectar (código %d)", d->reason); } break;
+                 }
+                 { Lock l; memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false; }
+                 s_state = WifiState::FAILED;
+@@ -334,7 +423,8 @@
+             strlcpy(ss, s_pending_ssid, sizeof(ss)); strlcpy(pw, s_pending_pass, sizeof(pw));
+             memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false;
+         }
+-        if (save) { xz_add(ss, pw, ap.primary); }   /* same list xiaozhi reads at its next boot */
++        s_manual_disc = false;
++        if (save) { s_save_failed = !xz_add(ss, pw, ap.primary); }   /* same list xiaozhi reads at its next boot */
+         memset(pw, 0, sizeof(pw));
+         s_state = WifiState::CONNECTED;
+         ESP_UTILS_LOGI("Wi-Fi connected, IP obtained (rssi %d)", ap.rssi);
+@@ -385,14 +475,20 @@
+ 
+ bool wifi_forget(const char *ssid)
+ {
+-    auto list = xz_load();
+-    auto it = std::find_if(list.begin(), list.end(), [&](const XzEntry &e) { return e.ssid == ssid; });
+-    if (it == list.end()) { return false; }
+-    list.erase(it);   /* SsidManager::RemoveSsid semantics: remaining entries shift up */
+-    bool ok = xz_save(list);
++    bool found = false, ok = false;
++    flash_call([&] {
++        auto list = xz_load_raw();
++        auto it = std::find_if(list.begin(), list.end(), [&](const XzEntry &e) { return e.ssid == ssid; });
++        if (it == list.end()) { return; }
++        found = true;
++        list.erase(it);   /* SsidManager::RemoveSsid semantics: remaining entries shift up */
++        ok = xz_save_raw(list);
++    });
++    if (!found) { return false; }
+     char cur[33];
+     if (wifi_connected_ssid(cur, sizeof(cur)) && strcmp(cur, ssid) == 0) {
+         s_state = WifiState::IDLE;
++        s_manual_disc = true;
+         esp_wifi_disconnect();
+     }
+     { Lock l; for (auto &a : s_aps) { if (strcmp(a.ssid, ssid) == 0) { a.saved = false; } } }
+@@ -475,18 +571,23 @@
+ {
+     int32_t v = 70;
+     if (!s_nvs_ok) { return v; }
+-    nvs_handle_t h;
+-    if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, "output_volume", &v); nvs_close(h); }
+-    return std::clamp<int>(v, 0, 100);
++    flash_call([&] {
++        nvs_handle_t h;
++        if (nvs_open("audio", NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, "output_volume", &v); nvs_close(h); }
++    });
++    return std::clamp<int>(v, 10, 100);   /* xiaozhi turns <= 0 into 10 */
+ }
+ bool set_volume(int pct)
+ {
+     if (!s_nvs_ok) { return false; }
+-    nvs_handle_t h;
+-    if (nvs_open("audio", NVS_READWRITE, &h) != ESP_OK) { return false; }
+-    esp_err_t err = nvs_set_i32(h, "output_volume", std::clamp(pct, 0, 100));   /* same type as xiaozhi */
+-    if (err == ESP_OK) { err = nvs_commit(h); }
+-    nvs_close(h);
++    esp_err_t err = ESP_FAIL;
++    flash_call([&] {
++        nvs_handle_t h;
++        if ((err = nvs_open("audio", NVS_READWRITE, &h)) != ESP_OK) { return; }
++        err = nvs_set_i32(h, "output_volume", std::clamp(pct, 10, 100));   /* same key and type (i32) as xiaozhi */
++        if (err == ESP_OK) { err = nvs_commit(h); }
++        nvs_close(h);
++    });
+     return err == ESP_OK;
+ }
+ 
+@@ -526,17 +627,32 @@
+     }
+ }
+ 
+-void init(Phone *phone)
++static char s_xz_ver[80] = "no instalado";
++const char *xiaozhi_version() { return s_xz_ver; }
++
++void init_services()
+ {
+-    s_phone = phone;
+     setenv("TZ", "<-05>5", 1);            /* America/Lima, no DST */
+     tzset();
++    worker_start();
+     nvs_shared_init();
+-    ext_init();
++    flash_call([] {
++        ext_init();
++        const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
++        esp_app_desc_t d = {};
++        if (ota0 && esp_ota_get_partition_description(ota0, &d) == ESP_OK) {
++            snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
++        }
++    });
+     bsp_display_brightness_set(brightness());
+     pmu_init();
+     wifi_init();
++}
+ 
++void attach_ui(Phone *phone)
++{
++    s_phone = phone;
++
+     gpio_config_t io = {};
+     io.pin_bit_mask = 1ULL << kBootGpio;
+     io.mode = GPIO_MODE_INPUT;
+--- /tmp/ab_settings.cpp.preB1	2026-12-02 12:33:00
++++ components/ai_buddy_apps/ab_settings.cpp	2026-12-02 12:34:44
+@@ -116,6 +116,7 @@
+ 
+ bool SettingsApp::close(void)
+ {
++    if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
+     _page = _status = _list = _ta = _sw = nullptr;
+     _cur = Page::MENU;
+     return true;
+@@ -207,7 +208,7 @@
+     case WifiState::OFF:        snprintf(txt, sizeof(txt), "Apagado"); break;
+     case WifiState::SCANNING:   snprintf(txt, sizeof(txt), "Buscando redes…"); c = kAccent; break;
+     case WifiState::CONNECTING: snprintf(txt, sizeof(txt), "Conectando…"); c = kWarn; break;
+-    case WifiState::FAILED:     snprintf(txt, sizeof(txt), "%s", sys::wifi_fail_reason()); c = kErr; break;
++    case WifiState::FAILED:     sys::wifi_fail_reason(txt, sizeof(txt)); c = kErr; break;
+     case WifiState::CONNECTED:
+         if (sys::wifi_connected_ssid(ss, sizeof(ss))) {
+             if (_cur == Page::MENU) { snprintf(txt, sizeof(txt), "%s", ss); }
+@@ -342,7 +343,9 @@
+         }
+     }, LV_EVENT_READY, this);
+     lv_obj_add_event_cb(kb, [](lv_event_t *e) {
+-        static_cast<SettingsApp *>(lv_event_get_user_data(e))->show(Page::WIFI);
++        auto *self = static_cast<SettingsApp *>(lv_event_get_user_data(e));
++        if (self->_ta) { lv_textarea_set_text(self->_ta, ""); }
++        self->show(Page::WIFI);
+     }, LV_EVENT_CANCEL, this);
+     lv_obj_t *ok = label(_page, "Pulsa  " LV_SYMBOL_OK "  para conectar", &lv_font_montserrat_14, kDim);
+     lv_obj_align(ok, LV_ALIGN_TOP_MID, 0, 392);
+@@ -374,6 +377,7 @@
+             lv_obj_t *btn = lv_event_get_target_obj(e);
+             auto *ap = static_cast<sys::SavedAp *>(lv_event_get_user_data(e));
+             if (s_confirm != btn) {             /* first tap arms, second tap forgets */
++                if (s_confirm) { lv_label_set_text(lv_obj_get_child(s_confirm, 0), "Olvidar"); }
+                 s_confirm = btn;
+                 lv_label_set_text(lv_obj_get_child(btn, 0), "¿Seguro?");
+                 return;
+@@ -409,10 +413,12 @@
+     lv_obj_t *v;
+     lv_obj_t *s = slider_page(_page, "Brillo", 10, 100, sys::brightness(), &v);
+     lv_obj_add_event_cb(s, [](lv_event_t *e) {
++        lv_event_code_t code = lv_event_get_code(e);   /* COUNCIL-B1 #2: never LV_EVENT_DELETE / draw events */
++        if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) { return; }
+         lv_obj_t *sl = lv_event_get_target_obj(e);
+         int val = lv_slider_get_value(sl);
+         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
+-        if (lv_event_get_code(e) == LV_EVENT_RELEASED) { sys::set_brightness(val); }
++        if (code == LV_EVENT_RELEASED) { sys::set_brightness(val); }
+         else { bsp_display_brightness_set(val); }
+     }, LV_EVENT_ALL, v);
+     lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
+@@ -423,16 +429,18 @@
+ {
+     title(_page, "Sonido", this, true);
+     lv_obj_t *v;
+-    lv_obj_t *s = slider_page(_page, "Volumen", 0, 100, sys::volume(), &v);
++    lv_obj_t *s = slider_page(_page, "Volumen", 10, 100, sys::volume(), &v);   /* xiaozhi treats 0 as 10 */
+     _status = label(_page, sys::nvs_ok() ? "Se aplica al asistente (xiaozhi)" : "No se puede guardar", &ab_font_hanken_14,
+                     sys::nvs_ok() ? kDim : kErr);
+     lv_obj_align(_status, LV_ALIGN_CENTER, 0, 90);
+     if (!sys::nvs_ok()) { lv_obj_add_state(s, LV_STATE_DISABLED); }
+     lv_obj_add_event_cb(s, [](lv_event_t *e) {
++        lv_event_code_t code = lv_event_get_code(e);
++        if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) { return; }
+         lv_obj_t *sl = lv_event_get_target_obj(e);
+         int val = lv_slider_get_value(sl);
+         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
+-        if (lv_event_get_code(e) == LV_EVENT_RELEASED && !sys::set_volume(val)) {
++        if (code == LV_EVENT_RELEASED && !sys::set_volume(val)) {
+             ESP_UTILS_LOGW("volume not saved");
+         }
+     }, LV_EVENT_ALL, v);
+@@ -450,10 +458,7 @@
+     lv_obj_align(_status, LV_ALIGN_TOP_MID, 0, 100);
+ 
+     const esp_app_desc_t *me = esp_app_get_description();
+-    char xz[80] = "no instalado";
+-    const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+-    esp_app_desc_t d = {};
+-    if (ota0 && esp_ota_get_partition_description(ota0, &d) == ESP_OK) { snprintf(xz, sizeof(xz), "%s %s", d.project_name, d.version); }
++    const char *xz = sys::xiaozhi_version();   /* cached at boot: no flash reads on the PSRAM LVGL stack */
+     uint8_t mac[6] = {};
+     esp_read_mac(mac, ESP_MAC_WIFI_STA);
+     char ip[16] = "sin red";
+--- /tmp/ai_buddy_apps.cpp.preB1	2026-12-02 12:33:00
++++ components/ai_buddy_apps/ai_buddy_apps.cpp	2026-12-02 12:34:30
+@@ -18,6 +18,7 @@
+ #define ESP_UTILS_LOG_TAG "AiBuddy"
+ #include "esp_lib_utils.h"
+ #include "ai_buddy_apps.hpp"
++#include "ab_system.hpp"
+ 
+ extern "C" {
+ extern const lv_image_dsc_t ab_icon_asistente_112, ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
+@@ -49,8 +50,7 @@
+ struct HandoffReq { char agent[16]; char msg[112]; volatile bool done; volatile bool failed; };
+ static HandoffReq s_req;
+ static volatile bool s_busy = false;
+-static StaticTask_t s_task_tcb;
+-static StackType_t s_task_stack[4096 / sizeof(StackType_t)];   /* .bss = internal DRAM (flash ops need it) */
++/* COUNCIL-B1 #1/#7: the job runs on ab_system's flash worker (internal-DRAM stack) and clears s_busy itself. */
+ 
+ static esp_err_t store_agent(const char *agent)
+ {
+@@ -74,7 +74,7 @@
+     return err;
+ }
+ 
+-static void handoff_task(void *)
++static void handoff_job(void *)
+ {
+     HandoffReq *r = &s_req;
+     const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+@@ -99,7 +99,7 @@
+     ESP_UTILS_LOGE("%s", r->msg);
+     r->failed = true;
+     r->done = true;
+-    vTaskDelete(nullptr);
++    s_busy = false;
+ }
+ 
+ void handoff_to_xiaozhi(const char *agent_id)
+@@ -108,11 +108,11 @@
+     s_busy = true;
+     memset(&s_req, 0, sizeof(s_req));
+     strlcpy(s_req.agent, agent_id ? agent_id : "", sizeof(s_req.agent));
+-    if (xTaskCreateStatic(handoff_task, "ab_handoff", sizeof(s_task_stack) / sizeof(StackType_t), nullptr, 5,
+-                          s_task_stack, &s_task_tcb) == nullptr) {
+-        snprintf(s_req.msg, sizeof(s_req.msg), "No se pudo crear la tarea");
++    if (!ai_buddy::sys::flash_post(handoff_job, nullptr)) {
++        snprintf(s_req.msg, sizeof(s_req.msg), "Sistema ocupado, intenta otra vez");
+         s_req.failed = true;
+         s_req.done = true;
++        s_busy = false;
+     }
+ }
+ 
