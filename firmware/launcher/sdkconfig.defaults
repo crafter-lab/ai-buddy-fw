@@ -65,3 +65,5 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # CONFIG_ESP_WIFI_NVS_ENABLED is not set
 # COUNCIL-B1 #3: sys_evt runs scan/connect handlers
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+# base2: app_main frame is 0x920 B (Stylesheet on the stack); the default 3584 B main stack overflowed into the heap; 12288 B gives margin for phone->begin() (B4 review). Stack is returned to the heap when app_main returns.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288

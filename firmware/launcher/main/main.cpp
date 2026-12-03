@@ -13,6 +13,8 @@
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 using namespace esp_brookesia;
 using namespace esp_brookesia::gui;
@@ -54,7 +56,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base (factory): Ajustes + Asistente");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base2 (factory): Ajustes + Asistente");
 
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push
@@ -130,6 +132,9 @@ extern "C" void app_main(void)
             );
         }, 1000, phone);
     }
+
+    /* base2: report the main-task stack margin once (stack is 8192 B; app_main frame is 0x920 B) */
+    ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO) {
         esp_utils::thread_config_guard thread_config({
