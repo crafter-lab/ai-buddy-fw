@@ -136,3 +136,6 @@ Validation hash: 47a6dfe97d56c880d8d2ea87486fe10d5b128aa99df48baa889882ea9407408
 Project name: esp-brookesia
 App version: ai-buddy-launcher-0.4.0-lock2
 ESP-IDF: v5.5.5
+
+factory-launcher-ai-buddy-0.4.0-lock2.1.bin  1,345,728 B  sha256 8fb222cf70ba300c22eadc8b8ec07d5f9990a6ea40f71bd7550e148d1305adbb
+  Asistente hidden (AB_ENABLE_ASSISTANT=0), no Y-lite token path active. Flashed to factory 0x410000 on 2026-12-03 (America/Lima); verify-flash OK; boot: App version ai-buddy-launcher-0.4.0-lock2.1, 0 E lines, no panic.

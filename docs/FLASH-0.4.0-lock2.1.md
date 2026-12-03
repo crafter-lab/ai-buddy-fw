@@ -19,3 +19,6 @@ es verify-flash --flash-mode keep --flash-freq keep --flash-size keep 0x410000 <
 Rollback for the launcher: write the previous image back at 0x410000 (`dist/factory-launcher-ai-buddy-0.4.0-lock2.bin`, sha256 `7c8160619e1d1e5096d44d621a2472b2712c2b256215dee232790cb15b75ac92`, or `pre-lock1/factory-base2-0x410000.bin`).
 
 Y-lite bootloader: NOT flashed. It still needs Ignacio's OK for 0x0 (see `docs/REVIEW-Y-lite-bootloader.md`, `docs/QEMU-X9-RESULTS.md`).
+
+## Flashed (2026-12-03 10:28 America/Lima)
+Backups verified first (pre-lock1, pre-recovery, pre-watt `ea43d8af`), previous factory (lock2) dumped to `pre-lock21/` (local, not in git), otadata read back blank (0 non-FF bytes). `write-flash` 0x410000 (837,625 B compressed), `verify-flash` digest matched, hard reset: `Defaulting to factory image`, `App version: ai-buddy-launcher-0.4.0-lock2.1`, 0 `E (` lines, no panic. Wi-Fi reconnected, Reloj app ran. Bootloader and table untouched.
