@@ -15,6 +15,27 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 - Este repo no lleva secretos, respaldos de flash, registros serie ni binarios de terceros.
 - Watt es solo referencia. Ver la nota más abajo.
 
+## Reglas del proyecto
+
+Regla de Ignacio (2026-12-03): **todo lo que se pueda es código procedural en vez de assets, y tanto el código como los assets que queden se optimizan por tamaño.** Detalle y cómo contribuir en [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+1. **Procedural primero.** Caras, íconos, reloj y el cromo de la UI se dibujan en tiempo de ejecución con primitivas de LVGL (rectángulo, arco, línea, triángulo), a veces en un buffer chico de PSRAM. No se agregan PNG ni arreglos C de bitmaps nuevos. `scripts/check-size.sh --sources` falla si aparece uno.
+2. **Solo se quedan los assets inevitables**: fuentes (subconjunto de glifos, 4 bpp sin compresión RLE (con 2 unidades de dibujo de LVGL la descompresión corrompe glifos), regenerables con `firmware/launcher/tools/gen_fonts.sh`) y contenido de terceros que no se puede dibujar (por ejemplo los modelos de palabra de activación de xiaozhi en `assets`).
+3. **Tamaño con presupuesto por partición** (tabla Q, sin cambiar particiones). El límite duro es el tamaño de la partición; el presupuesto es el objetivo del proyecto y deja aire para Wi-Fi, audio y Fase 3.
+4. **Cada cambio informa el tamaño antes y después** de la imagen. `scripts/check-size.sh <imagen.bin> factory` compara contra el presupuesto.
+5. **Compilación de tamaño**: `-Os`, aserciones silenciosas, solo los widgets y fuentes de LVGL que se usan, sin SquareLine, sin demos, logs de LVGL apagados.
+
+| Partición | Tamaño | Presupuesto | Hoy |
+|---|---|---|---|
+| bootloader (0x0 a 0x8000) | 32 KiB | 28 KiB | 22.4 KiB |
+| `nvs` 0x9000 / `nvs_ext` 0x10000 | 16 KiB / 64 KiB | nvs_ext: 32 KiB | pocos bytes |
+| `factory` 0x410000 (launcher) | 4,128,768 B | **1.75 MiB (1,835,008 B)** | ver CHANGELOG (0.4.0-lock2: 1.29 MiB, 1,355,008 B) |
+| `ota_0` 0x20000 (agentes de terceros) | 4,128,768 B | 3.6 MiB (90 %) | xiaozhi ab1: 2.84 MiB |
+| `assets` 0x800000 | 8 MiB | 4 MiB en total, 256 KiB nuestros | 2.85 MiB (xiaozhi: fuente CJK 2.49 MiB, modelos de voz 0.28 MiB, emoji 0.08 MiB) |
+| `storage` 0x1000000 | 16 MiB | paquetes del Store y datos de usuario | vacía |
+
+Estado de la regla en el launcher 0.4.0-lock2: los íconos de Asistente, Ajustes y Reloj, los de Wi-Fi y batería de la barra de estado y toda la cara de bloqueo (reloj y ojos) son procedurales. Quedan como bitmaps solo los íconos de agentes y los sprites de Pana, que ya no se compilan en el build base (`AB_SHOW_AGENTS=0`) y se pasan a código en la Fase 3.
+
 ## Watt: solo referencia
 
 [Watt, the puck](https://watt.sourabhdaroji.com/) corre en la misma placa y sirve como inspiración de uso (caras, gestos, aprobar en el aparato, emparejar girando). El repo [gizmofalcon/watt-puck](https://github.com/gizmofalcon/watt-puck) no tiene LICENSE: todos los derechos reservados.
