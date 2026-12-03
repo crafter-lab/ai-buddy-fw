@@ -1,0 +1,289 @@
+diff -ruN a/components/ai_buddy_apps/ab_settings.cpp b/components/ai_buddy_apps/ab_settings.cpp
+--- a/components/ai_buddy_apps/ab_settings.cpp	2026-12-02 20:22:26
++++ b/components/ai_buddy_apps/ab_settings.cpp	2026-12-02 20:22:26
+@@ -421,7 +421,7 @@
+         int val = lv_slider_get_value(sl);
+         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
+         if (code == LV_EVENT_RELEASED) { sys::set_brightness(val); }
+-        else { bsp_display_brightness_set(val); }
++        else { (void)(val); }
+     }, LV_EVENT_ALL, v);
+     lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
+     lv_obj_align(n, LV_ALIGN_CENTER, 0, 90);
+diff -ruN a/components/ai_buddy_apps/ab_system.cpp b/components/ai_buddy_apps/ab_system.cpp
+--- a/components/ai_buddy_apps/ab_system.cpp	2026-12-02 20:22:26
++++ b/components/ai_buddy_apps/ab_system.cpp	2026-12-02 20:22:26
+@@ -39,6 +39,7 @@
+ #define ESP_UTILS_LOG_TAG "AbSys"
+ #include "esp_lib_utils.h"
+ #include "ab_system.hpp"
++static inline void ab_qemu_noop_brightness(int) {}
+ 
+ using namespace esp_brookesia;
+ using esp_brookesia::systems::phone::Phone;
+@@ -572,7 +573,7 @@
+ void set_brightness(int pct)
+ {
+     pct = std::clamp(pct, 10, 100);
+-    bsp_display_brightness_set(pct);
++    ab_qemu_noop_brightness(pct);
+     ext_set_i32("bright", pct);
+ }
+ int volume()
+@@ -652,9 +653,8 @@
+             snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
+         }
+     });
+-    bsp_display_brightness_set(brightness());
+-    pmu_init();
+-    wifi_init();
++    ab_qemu_noop_brightness(brightness());
++    /* QEMU: no PMU / Wi-Fi model */ (void)&pmu_init; (void)&wifi_init;
+ }
+ 
+ void attach_ui(Phone *phone)
+diff -ruN a/main/CMakeLists.txt b/main/CMakeLists.txt
+--- a/main/CMakeLists.txt	2026-12-02 20:22:26
++++ b/main/CMakeLists.txt	2026-12-02 20:22:26
+@@ -1,5 +1,5 @@
+ idf_component_register(
+-    SRCS "main.cpp"
++    SRCS "main.cpp" "ab_qemu.cpp"
+     INCLUDE_DIRS ".")
+ 
+ target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)
+diff -ruN a/main/ab_qemu.cpp b/main/ab_qemu.cpp
+--- a/main/ab_qemu.cpp	1969-12-31 19:00:00
++++ b/main/ab_qemu.cpp	2026-12-02 20:22:26
+@@ -0,0 +1,93 @@
++/* QEMU-ONLY test harness (tree launcher-qemu, never part of the production image).
++ * QEMU's ESP32-S3 has no model of the CO5300 QSPI panel, CST9217 touch, AXP2101 or Wi-Fi, so the real BSP init hangs there.
++ * This replaces ONLY the display/touch front end with a virtual 466x466 RGB565 LVGL display (frame dumped over UART) and
++ * a scripted touch device; everything above it (Brookesia phone, Ajustes, ab_system flash worker + NVS, BOOT timer) is the real code. */
++#include <cstdio>
++#include <cstring>
++#include "esp_timer.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "freertos/semphr.h"
++#include "lvgl.h"
++#include "mbedtls/base64.h"
++#include "ab_qemu.h"
++
++static const char *TAG = "QEMU";
++static SemaphoreHandle_t s_lv_mx;
++static uint16_t *s_fb;
++static const int W = 466, H = 466;
++static volatile int s_tx, s_ty, s_down;
++
++bool ab_qemu_lock(int ms) { return xSemaphoreTakeRecursive(s_lv_mx, ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(ms)) == pdTRUE; }
++void ab_qemu_unlock() { xSemaphoreGiveRecursive(s_lv_mx); }
++
++static void flush_cb(lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); }
++static void touch_cb(lv_indev_t *, lv_indev_data_t *data)
++{
++    data->point.x = s_tx; data->point.y = s_ty;
++    data->state = s_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
++}
++static uint32_t tick_cb() { return (uint32_t)(esp_timer_get_time() / 1000); }
++
++static void lv_task(void *)
++{
++    for (;;) {
++        ab_qemu_lock(-1);
++        uint32_t d = lv_timer_handler();
++        ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(d < 5 ? 5 : (d > 30 ? 30 : d)));
++    }
++}
++
++void ab_qemu_dump(const char *name)
++{
++    ab_qemu_lock(-1);
++    lv_obj_invalidate(lv_screen_active());
++    lv_refr_now(nullptr);
++    size_t n = (size_t)W * H * 2;
++    printf("\nFBBEGIN %s %d %d\n", name, W, H);
++    const size_t chunk = 1440;           /* multiple of 3 */
++    static unsigned char out[2048];
++    for (size_t off = 0; off < n; off += chunk) {
++        size_t l = (n - off) < chunk ? (n - off) : chunk, ol = 0;
++        mbedtls_base64_encode(out, sizeof(out), &ol, (const unsigned char *)s_fb + off, l);
++        out[ol] = 0;
++        printf("FB:%s\n", out);
++        if ((off / chunk) % 32 == 0) vTaskDelay(1);
++    }
++    printf("FBEND %s\n", name);
++    ab_qemu_unlock();
++}
++
++void ab_qemu_touch(int x, int y, bool down) { s_tx = x; s_ty = y; s_down = down; }
++void ab_qemu_tap(int x, int y, int hold_ms)
++{
++    ab_qemu_touch(x, y, true); vTaskDelay(pdMS_TO_TICKS(hold_ms)); ab_qemu_touch(x, y, false); vTaskDelay(pdMS_TO_TICKS(400));
++}
++void ab_qemu_swipe(int x0, int y0, int x1, int y1, int ms)
++{
++    const int steps = 12;
++    ab_qemu_touch(x0, y0, true); vTaskDelay(pdMS_TO_TICKS(120));
++    for (int i = 1; i <= steps; i++) { ab_qemu_touch(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, true); vTaskDelay(pdMS_TO_TICKS(ms / steps)); }
++    ab_qemu_touch(x1, y1, false); vTaskDelay(pdMS_TO_TICKS(500));
++}
++
++void ab_qemu_display_start()
++{
++    s_lv_mx = xSemaphoreCreateRecursiveMutex();
++    s_fb = (uint16_t *)heap_caps_calloc(1, (size_t)W * H * 2, MALLOC_CAP_SPIRAM);
++    lv_init();
++    lv_tick_set_cb(tick_cb);
++    lv_display_t *d = lv_display_create(W, H);
++    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
++    lv_display_set_buffers(d, s_fb, nullptr, (uint32_t)W * H * 2, LV_DISPLAY_RENDER_MODE_FULL);
++    lv_display_set_flush_cb(d, flush_cb);
++    lv_indev_t *in = lv_indev_create();
++    lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
++    lv_indev_set_read_cb(in, touch_cb);
++    lv_indev_set_display(in, d);
++    xTaskCreate(lv_task, "qemu_lv", 40960, nullptr, 5, nullptr);
++    ESP_LOGW(TAG, "virtual display %dx%d RGB565 + scripted touch (QEMU harness)", W, H);
++}
+diff -ruN a/main/ab_qemu.h b/main/ab_qemu.h
+--- a/main/ab_qemu.h	1969-12-31 19:00:00
++++ b/main/ab_qemu.h	2026-12-02 20:22:26
+@@ -0,0 +1,8 @@
++#pragma once
++bool ab_qemu_lock(int ms);
++void ab_qemu_unlock();
++void ab_qemu_display_start();
++void ab_qemu_dump(const char *name);
++void ab_qemu_touch(int x, int y, bool down);
++void ab_qemu_tap(int x, int y, int hold_ms = 120);
++void ab_qemu_swipe(int x0, int y0, int x1, int y1, int ms = 300);
+diff -ruN a/main/main.cpp b/main/main.cpp
+--- a/main/main.cpp	2026-12-02 20:22:26
++++ b/main/main.cpp	2026-12-02 20:22:26
+@@ -13,6 +13,7 @@
+ #define ESP_UTILS_LOG_TAG "Main"
+ #include "esp_lib_utils.h"
+ #include "ab_system.hpp"
++#include "ab_qemu.h"
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+ 
+@@ -20,6 +21,8 @@
+ using namespace esp_brookesia::gui;
+ using namespace esp_brookesia::systems::phone;
+ 
++#define SCEN_AJUSTES_X 307
++#define SCEN_AJUSTES_Y 216
+ constexpr bool EXAMPLE_SHOW_MEM_INFO = false;
+ 
+ /* Round 466x466 stylesheet, adapted from Waveshare ESP32-S3-Touch-AMOLED-1.75 firmware/brookesia main.cpp
+@@ -56,36 +59,18 @@
+ 
+ extern "C" void app_main(void)
+ {
+-    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base2 (factory): Ajustes + Asistente");
++    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base (factory): Ajustes + Asistente");
+ 
+-    /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
+-#pragma GCC diagnostic push
+-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+-    esp_lv_adapter_config_t lv_adapter_config = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+-#pragma GCC diagnostic pop
+-    lv_adapter_config.task_stack_size = LVGL_TASK_STACK_SIZE;
+-    lv_adapter_config.stack_in_psram = true;
++    ab_qemu_display_start();
+ 
+-    bsp_display_cfg_t display_config = {};
+-    display_config.lv_adapter_cfg = lv_adapter_config;
+-    display_config.rotation = ESP_LV_ADAPTER_ROTATE_0;
+-    display_config.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
+-    display_config.touch_flags.mirror_x = 1;
+-    display_config.touch_flags.mirror_y = 1;
+-
+-    ESP_UTILS_CHECK_NULL_EXIT(
+-        bsp_display_start_with_config(&display_config), "Start display failed"
+-    );
+-    ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_backlight_on(), "Turn on display backlight failed");
+-
+     /* Configure GUI lock */
+     LvLock::registerCallbacks([](int timeout_ms) {
+-        esp_err_t ret = bsp_display_lock(timeout_ms);
+-        ESP_UTILS_CHECK_FALSE_RETURN(ret == ESP_OK, false, "Lock failed (timeout_ms: %d)", timeout_ms);
++        bool ret = ab_qemu_lock(timeout_ms);
++        ESP_UTILS_CHECK_FALSE_RETURN(ret, false, "Lock failed (timeout_ms: %d)", timeout_ms);
+ 
+         return true;
+     }, []() {
+-        bsp_display_unlock();
++        ab_qemu_unlock();
+         return true;
+     });
+ 
+@@ -133,7 +118,31 @@
+         }, 1000, phone);
+     }
+ 
+-    /* base2: report the main-task stack margin once (stack is 8192 B; app_main frame is 0x920 B) */
++
++    /* QEMU scenario: dump frames while driving the UI through the scripted touch device */
++    xTaskCreate([](void *) {
++        vTaskDelay(pdMS_TO_TICKS(8000));
++        ab_qemu_dump("01-home");
++        ab_qemu_tap(313, 125); vTaskDelay(pdMS_TO_TICKS(3000));
++        ab_qemu_dump("02-ajustes");
++        ab_qemu_tap(233, 132); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("03-wifi");
++        ab_qemu_tap(105, 57); vTaskDelay(pdMS_TO_TICKS(1500));
++        ab_qemu_tap(233, 204); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("04-pantalla");
++        ab_qemu_tap(105, 57); vTaskDelay(pdMS_TO_TICKS(1500));
++        ab_qemu_tap(233, 276); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("05-sonido");
++        ab_qemu_tap(105, 57); vTaskDelay(pdMS_TO_TICKS(1500));
++        ab_qemu_tap(233, 348); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("06-acerca");
++        ab_qemu_tap(105, 57); vTaskDelay(pdMS_TO_TICKS(1500));
++        ab_qemu_swipe(233, 460, 233, 250, 300); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("07-gesto-arriba");
++        ESP_LOGW("QEMU", "scenario done; idling (watching for panics)");
++        vTaskDelete(nullptr);
++    }, "scen", 40960, nullptr, 4, nullptr);
++
+     ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+ 
+     if constexpr (EXAMPLE_SHOW_MEM_INFO) {
+diff -ruN a/sdkconfig.defaults b/sdkconfig.defaults
+--- a/sdkconfig.defaults	2026-12-02 20:22:26
++++ b/sdkconfig.defaults	2026-12-02 20:22:26
+@@ -5,8 +5,8 @@
+ CONFIG_COMPILER_OPTIMIZATION_PERF=y
+ CONFIG_SPIRAM=y
+ CONFIG_SPIRAM_MODE_OCT=y
+-CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+-CONFIG_SPIRAM_RODATA=y
++# CONFIG_SPIRAM_FETCH_INSTRUCTIONS is not set
++# CONFIG_SPIRAM_RODATA is not set
+ CONFIG_SPIRAM_SPEED_80M=y
+ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+@@ -14,7 +14,7 @@
+ CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+ CONFIG_ESP_CONSOLE_UART_BAUDRATE=2000000
+ CONFIG_FREERTOS_HZ=1000
+-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
++# CONFIG_SPIRAM_XIP_FROM_PSRAM is not set
+ CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+ CONFIG_ESP32S3_DATA_CACHE_64KB=y
+ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+@@ -65,5 +65,6 @@
+ # CONFIG_ESP_WIFI_NVS_ENABLED is not set
+ # COUNCIL-B1 #3: sys_evt runs scan/connect handlers
+ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+-# base2: app_main frame is 0x920 B (Stylesheet on the stack); the default 3584 B main stack overflowed into the heap; 12288 B gives margin for phone->begin() (B4 review). Stack is returned to the heap when app_main returns.
++# base2: app_main frame is 0x920 B (Stylesheet on the stack); the default 3584 B main stack overflowed into the heap
+ CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
++CONFIG_HEAP_POISONING_COMPREHENSIVE=y
