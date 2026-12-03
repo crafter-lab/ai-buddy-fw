@@ -69,6 +69,7 @@ scripts/               backup-commit.sh, sync-from-workspace.sh
 
 ## Docs
 
+- [docs/ROADMAP.md](docs/ROADMAP.md) approved phase plan (base OS, lock/power, apps, store, games)
 - [docs/BUILD.md](docs/BUILD.md) build with Docker `espressif/idf:v5.5.5` (launcher) and `v6.1.1` (xiaozhi)
 - [docs/QEMU.md](docs/QEMU.md) QEMU harness
 - [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) flash and rollback procedures (placeholders only)
@@ -81,3 +82,10 @@ scripts/               backup-commit.sh, sync-from-workspace.sh
 
 Flash backups and slices (they hold Wi-Fi credentials in NVS), serial logs (contain the SSID), `.env` files and tokens,
 build output, vendored upstream checkouts, and firmware binaries (these go to GitHub Releases).
+Do not add Watt (the puck) code, art, name or binaries: it is a third-party reference only.
+
+## License
+
+This repository is licensed under the MIT License. See [LICENSE](LICENSE).
+
+Watt, the puck, is a third-party product used as a UX reference only. It is **not** part of this project and is **not** covered by this MIT license. Do not copy or redistribute its code, art, name or binaries here. See [docs/ROADMAP.md](docs/ROADMAP.md).
