@@ -22,3 +22,11 @@ Y-lite bootloader: NOT flashed. It still needs Ignacio's OK for 0x0 (see `docs/R
 
 ## Flashed (2026-12-03 10:28 America/Lima)
 Backups verified first (pre-lock1, pre-recovery, pre-watt `ea43d8af`), previous factory (lock2) dumped to `pre-lock21/` (local, not in git), otadata read back blank (0 non-FF bytes). `write-flash` 0x410000 (837,625 B compressed), `verify-flash` digest matched, hard reset: `Defaulting to factory image`, `App version: ai-buddy-launcher-0.4.0-lock2.1`, 0 `E (` lines, no panic. Wi-Fi reconnected, Reloj app ran. Bootloader and table untouched.
+
+## Y-lite bootloader flashed at 0x0 (2026-12-03, America/Lima, Ignacio's OK t1042u)
+- `espefuse summary` (read-only): SECURE_BOOT_EN=False, SPI_BOOT_CRYPT_CNT=Disable, WR_DIS=0, download mode and USB-Serial-JTAG download enabled, JTAG not disabled, VDD_SPI 3.3 V. Nothing blocked a plain bootloader write.
+- Backup of the old bootloader (0x0..0x8000, read twice, identical): sha256 `75fb4e4465094e4e9ff765738fcb560b7fd5e8bb755a981f43fb75b64f132fb8` (local only; equals `dist/bootloader-ALT-idf5.5.5-32MBhdr.bin` plus 0xFF padding). All other backups re-verified OK before the write.
+- Built from the exact device config (`launcher-175c-q` sdkconfig, which reproduces the ALT bootloader byte for byte without the hook) plus `ylite/bootloader_components/ab_exit`: 23,376 B (0x5b50, 29% of the 0x8000 bootloader space free). Header e9 03 02 5f unchanged.
+- `write-flash 0x0` (only 23,376 B), `verify-flash` digest matched. Table, factory, NVS, otadata not written.
+- Boot: `Defaulting to factory image`, `App version: ai-buddy-launcher-0.4.0-lock2.1`, 0 `E (` lines, no panic, no `ab_exit` line (cold boot with blank otadata is silent by design), otadata still blank, Wi-Fi reconnected.
+- QEMU caveat: under QEMU this exact QIO-config bootloader logs `blanking otadata` at a cold boot with blank otadata (the DIO test bootloaders `bY16/bY32` are silent). On the real device it is silent, so it looks like a QEMU QIO flash-read artifact; the hook's token path on hardware is NOT verified (lock2.1 never arms it).
