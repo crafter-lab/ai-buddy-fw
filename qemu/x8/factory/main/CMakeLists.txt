@@ -1,0 +1,12 @@
+# compiles the launcher's own ab_boot.c (the code under test), not a copy
+set(AB ${CMAKE_CURRENT_LIST_DIR}/../../../../firmware/launcher/components/ai_buddy_apps)
+idf_component_register(SRCS "main.c" "${AB}/ab_boot.c" INCLUDE_DIRS "${AB}" PRIV_REQUIRES app_update esp_partition esp_system freertos esp_rom)
+if(AB_NO_PREERASE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_BOOT_TEST_NO_PREERASE=1)
+endif()
+if(X8_SEED_STALE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE X8_SEED_STALE=${X8_SEED_STALE})
+endif()
+if(AB_BOOT_YLITE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_BOOT_YLITE=1)
+endif()
