@@ -1,0 +1,89 @@
+BORRADOR - NO COMPILADO NI GRABADO (2026-12-02). Base: work/xiaozhi-175c-es-q @ 49b4380.
+Objetivo: (1) que xiaozhi pueda volver al launcher en `factory`; (2) que el OTA remoto no
+intente escribir sobre la particion en ejecucion (con la tabla Q no hay ota_1).
+
+--- a/main/ota.h
++++ b/main/ota.h
+@@ class Ota {
+ public:
++    // Hand control back to the factory launcher: erases otadata via esp_ota_set_boot_partition(factory)
++    // and restarts. Returns false (and does NOT restart) if there is no valid factory app.
++    static bool RebootToFactory();
+--- a/main/ota.cc
++++ b/main/ota.cc
+@@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progress, size_t speed)> callback) {
+     auto update_partition = esp_ota_get_next_update_partition(NULL);
+     if (update_partition == NULL) {
+         ESP_LOGE(TAG, "Failed to get update partition");
+         return false;
+     }
++    // Table Q has a single OTA slot (ota_0) + factory: next_update wraps to the running slot.
++    // Never write over the running image; refuse cleanly instead of hitting PARTITION_CONFLICT.
++    if (update_partition->address == esp_ota_get_running_partition()->address) {
++        ESP_LOGW(TAG, "Single OTA slot layout: remote upgrade disabled (update via USB)");
++        return false;
++    }
+@@
++bool Ota::RebootToFactory() {
++    const esp_partition_t* factory = esp_partition_find_first(
++        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
++    if (factory == NULL) {
++        ESP_LOGE(TAG, "No factory partition");
++        return false;
++    }
++    esp_app_desc_t desc;
++    if (esp_ota_get_partition_description(factory, &desc) != ESP_OK) {
++        ESP_LOGE(TAG, "Factory partition has no valid app");
++        return false;
++    }
++    // Mark the current ota_0 image valid first so a later return to ota_0 is not treated as a
++    // pending-verify rollback candidate.
++    esp_ota_mark_app_valid_cancel_rollback();
++    // For a factory target IDF erases otadata (both sectors); the bootloader then defaults to factory.
++    esp_err_t err = esp_ota_set_boot_partition(factory);
++    if (err != ESP_OK) {
++        ESP_LOGE(TAG, "set_boot_partition(factory) failed: %s", esp_err_to_name(err));
++        return false;
++    }
++    ESP_LOGW(TAG, "Returning to launcher (%s %s)", desc.project_name, desc.version);
++    return true;   // caller restarts after closing audio/protocol cleanly
++}
+
+--- a/main/mcp_server.cc
++++ b/main/mcp_server.cc
+@@ void McpServer::AddUserOnlyTools() {
++    // «volver al launcher» by voice: the LLM calls this tool; user-only like self.reboot.
++    AddUserOnlyTool("self.system.return_to_launcher",
++        "Exit the assistant and return to the ai-buddy launcher (agents menu). "
++        "Use when the user says 'volver al launcher', 'salir del asistente' or 'menu de agentes'.",
++        PropertyList(), [](const PropertyList&) -> ReturnValue {
++            auto& app = Application::GetInstance();
++            app.Schedule([&app]() {
++                if (Ota::RebootToFactory()) {
++                    vTaskDelay(pdMS_TO_TICKS(800));   // let the TTS ack finish
++                    app.Reboot();                     // closes audio channel, then esp_restart()
++                }
++            });
++            return true;
++        });
+
+--- a/main/boards/waveshare/esp32-s3-touch-amoled-1.75/esp32-s3-touch-amoled-1.75.cc
++++ b/main/boards/waveshare/esp32-s3-touch-amoled-1.75/esp32-s3-touch-amoled-1.75.cc
+@@ void InitializeButtons() {
++        // Physical escape hatch that works without network/LLM: long-press BOOT (>=3 s) in idle.
++        boot_button_.OnLongPress([this]() {
++            auto& app = Application::GetInstance();
++            if (app.GetDeviceState() == kDeviceStateIdle ||
++                app.GetDeviceState() == kDeviceStateWifiConfiguring) {
++                app.Alert("Launcher", "Volviendo al launcher...", "neutral");
++                app.Schedule([&app]() { if (Ota::RebootToFactory()) { app.Reboot(); } });
++            }
++        });
+
+Notas
+- Cómo se dispara «volver al launcher»: (a) por voz -> herramienta MCP self.system.return_to_launcher
+  (user-only: el servidor la expone sólo a la sesión del dueño); (b) pulsación larga de BOOT en reposo,
+  que funciona sin Wi-Fi ni servidor. Ambas acaban en Ota::RebootToFactory() + Application::Reboot().
+- Si la factory no tiene app válida, no se toca otadata y xiaozhi sigue corriendo (no hay ladrillo).
+- Verificar en la build que Button tenga OnLongPress con el umbral deseado (componente espressif/button).
+- No resuelve el OTA remoto: con la tabla Q, actualizar xiaozhi sigue siendo por USB (Paso 3).
