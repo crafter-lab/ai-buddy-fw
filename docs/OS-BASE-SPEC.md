@@ -456,6 +456,20 @@ Everything that writes to the device stays gated by Ignacio's explicit OK per st
 
 ## 13. Sources
 
+### 13.1 References (t987u): Watt, the puck
+
+[Watt, the puck](https://watt.sourabhdaroji.com/) runs on our exact board (Waveshare ESP32-S3-Touch-AMOLED-1.75C) as a Mac companion dial. **Reference only:** no license is stated on the page; do not copy its code or assets until its repo license is checked. Ideas mapped to our phases:
+
+| Watt idea | Our version | Phase |
+|---|---|---|
+| Side button switches faces (focus timer, spinner, dice) | Lock/AOD faces cycle (analog, digital, RoboEyes face) plus small utility faces (timer, dice) | 2 |
+| Tap, talk, tap to send to Claude; voice becomes text on the Mac, only the text goes to the agent | Agents app: tap-talk-tap, STT on the Mac or box through the bridge, only text reaches the agent (same privacy rule) | 3 |
+| Approve Claude Code requests from the puck | Agents app approval card, same tap-confirm we use for sends (section 8) | 3 |
+| Pairing by turning to the numbers it shows | Bridge pairing: device shows numbers, user confirms by turning (IMU) or tapping; replaces typing a code | 3 |
+| Offline fallback game (circular Pong) | Offline round game when the bridge is down, alongside the virtual pet | 6 |
+| Web installer from a page (Chrome/Edge Web Serial, https) | Future install path for releases (esp-web-tools style), after the App Store; flashing still only with explicit OK | later (after 5) |
+
+
 - esp-brookesia README, versioning table and component list: https://github.com/espressif/esp-brookesia
 - System Super and Overlay docs: https://docs.espressif.com/projects/esp-brookesia/en/latest/system/super/index.html and `.../super/overlay.html`
 - System Core app package, App Store: `.../system/core/app_package.html`, `.../app/store.html`
