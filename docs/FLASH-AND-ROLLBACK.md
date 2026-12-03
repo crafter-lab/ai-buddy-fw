@@ -34,7 +34,7 @@ es verify-flash --flash-mode keep --flash-freq keep --flash-size keep 0x410000 $
 # only if verify passed: erase otadata so the bootloader falls back to factory
 es erase-region 0xd000 0x2000
 es read-flash 0xd000 0x2000 /tmp/otadata-check.bin && python3 -c "import sys;sys.exit(0 if set(open('/tmp/otadata-check.bin','rb').read())=={255} else 1)" && echo otadata blank
-es --after hard-reset chip-id        # hard reset; then capture serial for ~60 s and check: no panic, stack HWM line, boots from factory
+$ES --chip esp32s3 --port $PORT --after hard-reset chip-id   # hard reset; then capture serial ~60 s: no panic, stack HWM line, boots from factory
 ```
 
 ## B. Add the patched xiaozhi (ab1) to ota_0 (needs a separate OK)
