@@ -1,5 +1,6 @@
 import sys, base64, zlib, struct, re, os
 log, outdir = sys.argv[1], sys.argv[2]
+SWAP = '--swap' in sys.argv  # LVGL SPI adapters emit byte-swapped RGB565
 os.makedirs(outdir, exist_ok=True)
 cur=None; buf=bytearray(); W=H=0; n=0
 def png(path,w,h,rgb):
@@ -17,7 +18,7 @@ for line in open(log,'rb'):
         if len(buf)==W*H*2:
             rgb=bytearray(W*H*3); cx=cy=W/2; r2=(W/2)**2
             for i in range(W*H):
-                v=buf[2*i]|(buf[2*i+1]<<8); x=i%W; y=i//W
+                v=(buf[2*i]<<8|buf[2*i+1]) if SWAP else (buf[2*i]|(buf[2*i+1]<<8)); x=i%W; y=i//W
                 if (x-cx)**2+(y-cy)**2>r2: continue
                 rgb[3*i]=((v>>11)&31)*255//31; rgb[3*i+1]=((v>>5)&63)*255//63; rgb[3*i+2]=(v&31)*255//31
             png(os.path.join(outdir,f'qemu-{cur}.png'),W,H,rgb); n+=1; print('ok',cur)
