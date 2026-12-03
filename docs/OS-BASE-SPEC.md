@@ -1,6 +1,6 @@
 # AI buddy OS base: research and spec (draft 1)
 
-Status: 2026-12-02, draft for Ignacio's review. Nothing in this document is flashed or implemented.
+Status: 2026-12-02, draft 2 (branch `spike/brookesia-0.8`). Decisions D1 to D6 taken by Ignacio (t969s4245, t969u, t973u). Nothing in this document is flashed.
 Hardware: Waveshare ESP32-S3-Touch-AMOLED-1.75C (ESP32-S3, 32 MB flash, 8 MB octal PSRAM, CO5300 466x466 round AMOLED,
 CST9217 touch, AXP2101 PMU, BOOT = GPIO0, PWR = AXP2101 power key).
 Software today: launcher `0.3.0-base2` (ESP-IDF 5.5.5, LVGL 9.5, esp-brookesia 0.6.0-beta2 phone UI) in `factory`;
@@ -11,20 +11,21 @@ Conventions: **[measured]** = seen on the device or in a build in this repo. **[
 
 ---
 
-## 0. Decisions needed from Ignacio
+## 0. Decisions
 
-| # | Decision | My recommendation |
+Taken by Ignacio on 2026-12-02 (t969s4245, t969u, t973u):
+
+| # | Decision | Status |
 |---|---|---|
-| D1 | Keep the current Brookesia 0.6 launcher as the shell for the next phases? | Yes (see section 2). Reassess Brookesia 0.8 after phase 3 with a time-boxed spike. |
-| D2 | How xiaozhi gets the home gesture | Phase 1: patch xiaozhi ("ab2") with the bottom-up swipe and keep OTA slot switching. Do not do the same-binary merge. |
-| D3 | Lock screen design | Use the Pana "esfera" watch face you already have (section 3.4). Confirm it is the one you liked. |
-| D4 | Does BOOT click in Lock/Launcher start the assistant? | Yes: BOOT click = "listen" anywhere; from Lock/Launcher it opens the assistant and listens. |
-| D5 | Lock without PIN in v1? | Yes (no PIN, the lock is a clock, not a security boundary). A PIN can come later. |
-| D6 | How the device reaches the bridge for "Entorno IA" and the App Store | Choose the transport: (a) device -> Mac/box over WSS through a tunnel, or (b) only through the xiaozhi.me MCP path (voice). See sections 8 and 9. I recommend (a) for anything with a button, (b) stays voice-only. |
-| D7 | Maritime: OK to create an account and a scoped API key later? | Needs your card (trial) and is a spend decision. Nothing was signed up for. |
-| D8 | App Store: first release scope | "Bridge apps" only (section 9, tier B). Native apps stay firmware updates. |
-
----
+| D1 | Base | **Try esp-brookesia 0.8 (System Core + System Super) now.** Spike results in section 14. |
+| D2 | xiaozhi | **xiaozhi becomes an app inside the launcher**, through `brookesia_agent_xiaozhi` 0.8.x. The ab2 OTA-slot patch is dropped. ab1 stays only as a recovery image. |
+| D3 | Agent face | **FluxGarage RoboEyes style, rendered in white** (https://github.com/FluxGarage/RoboEyes). License note in 3.5. |
+| D4 | BOOT short press from LOCK or LAUNCHER | **Opens the assistant and starts listening.** |
+| D5 | PIN | Later, not in v1. |
+| D6 | Device to bridge | **Direct WSS tunnel to the bridge.** |
+| D7 | Maritime | Account exists and is configured on the box (section 10). Ignacio handles billing. |
+| D8 | App Store v1 | Bridge apps first (proposal, not yet confirmed). |
+| t973u | Entorno IA | Primaries: **his Mac, Maritime (Linux + Android remote), the Grok Bot box.** Cua only as an optional "caja aislada" on the Mac, off by default. |
 
 ## 1. Requirements (t965u, t966u, t967u)
 
@@ -117,22 +118,31 @@ Bottom-edge zone on a round screen: start y >= 420 (about 46 px band), x within 
 
 ### 3.3 Why the assistant gets trapped today
 
-The stock xiaozhi is a separate firmware in `ota_0` and does not know the launcher exists. The ab1 patch added BOOT hold 3 s, but the stock image on the device does not include it, so there is no way out except USB. The gesture must be implemented **inside xiaozhi too** (section 4).
+The stock xiaozhi is a separate firmware in `ota_0` and does not know the launcher exists. With D2 the assistant moves inside the launcher, so the system overlay owns the home gesture for it like for any other app.
 
-### 3.4 Lock screen: the face design you saved
+### 3.4 Lock screen: face design history
 
-Search done in: `~/build/ai-buddy-fw` (docs-council, research, work, src), `~/build/ai-buddy-fw-repo`, `/workspace/ai-buddy-launcher-drafts` on the box, Google Drive (read-only search), Notion (read-only search). Terms: carita, face, watchface, reloj, agente, lock screen.
+The first search (draft 1) found the Pana "esfera" watch face (`research/pana-companion/docs/img/pantalla-esfera.png`, MIT) and the 16 Pana states. Ignacio chose a different face (D3): **RoboEyes-style white eyes.** Pana sprites stay available for the launcher and for agent status.
 
-- **No file literally named watchface or carita exists.** Drive and Notion searches returned only xiaozhi folders and "Agentic OS" pages, nothing about a face.
-- **Best match, and I believe it is what you liked:** the Pana companion project (MIT), in `~/build/ai-buddy-fw/research/pana-companion`:
-  - `docs/img/pantalla-esfera.png`: a round **minimal clock face with the Pana robot in the middle** (time 11:22, date, side arcs, agenda card, page dots). This is a watch-face for a round Waveshare AMOLED 1.75 and matches "reloj minimalista con una carita de agente".
-  - `docs/img/avatar-estados.png` and `/workspace/ai-buddy-launcher-drafts/pana/pana-states-sheet.png`: the **16 Pana states** (listo, escucha, piensa, habla, trabaja, hecho, saluda, duda, lee, escribe, busca, ejecuta, permiso, error, reconecta, duerme).
-  - `protocol/face.json`: an alternative "eyes and mouth" face with emotions (idle, happy, thinking, talking, alert, sad, bored, sleeping, excited, love, confused), parametric, 240x170 canvas.
-  - Already integrated: our launcher uses the 16 Pana sprites (`docs/renders/gen_assets_v2.py` -> `ab_pana_states.c`, 95x118 RGB565A8).
-- **Proposal for the lock screen:** black background, big time in Hanken Grotesk (already bundled), small date, one thin ring (battery as an arc), and the Pana sprite in the center driven by the real agent state (listo / duerme at night / permiso when an agent waits for approval / error). Drop the CPU/GPU arcs of the original (that was a homelab dashboard). Optional pixel-art notification dot.
-- **Decision D3:** confirm that this is the design. If you meant another image (a screenshot in a chat or a Figma file) I could not find it; send the file name.
+### 3.5 Lock screen flow (t969u)
 
----
+```
+ always-on CLOCK (minimal B/W analog, never a black/off screen)
+     | tap                         ^ 8 s without touch, or tap again
+     v                             |
+ FACE (white RoboEyes, quick agent activation: blink, look, moods from agent state)
+     | BOOT short (D4) ------------------------------> Asistente app, listening
+     | swipe up (from CLOCK or FACE) ----------------> LAUNCHER
+ PWR short from anywhere -> CLOCK
+```
+
+- **Clock:** white hands and 12 ticks on black. Hours 9 px, minutes 6 px, optional seconds 2 px light grey. No full-screen buffer: `lv_line` objects only. Redraw once per minute (seconds off by default), pixel-shift by 1 to 2 px every minute against burn-in, brightness low. On AMOLED black pixels are off, so this costs little; "never black" means the clock is never switched off, not that the background is lit.
+- **Face:** two white rounded rectangles 118x128 px, radius 30, gap 46, centered. Moods: default, happy (an ellipse from below turns each eye into an upside-down U), tired (outer upper corner cut), angry (inner upper corner cut), blink (height to 8%), look (offset). Rendered into one 300x180 RGB565 canvas in PSRAM (108 KB), only while the face is visible; freed on leave.
+- **Agent mapping:** idle = default with random blinks; listening = eyes slightly wider; thinking = look up-left; done = happy; waiting for approval = look at the bottom with a small badge; error = tired; night = blink closed. Same states the bridge already exposes.
+- **Settings (all configurable):** clock style (analog / digital), seconds on or off, face timeout, tap action (face / nothing), swipe destination (launcher), always-on on or off, brightness for always-on.
+- **Portable to smartwatches:** every size is derived from the screen diameter (the 466 px numbers scale linearly), no board API inside the face module, LVGL 9 only. The same `ab_lockface.c` builds for a 410x502 watch by passing the short side as the diameter.
+- **Prototype:** `firmware/lockface/ab_lockface.{h,c}` (LVGL 9 canvas, not yet wired into the build) and `docs/renders/lockface/*.png` rendered by `docs/renders/lockface/render_lockface.py` with the same geometry.
+- **License:** RoboEyes is **GPL-3.0** (`LICENSE.txt` in the upstream repo). Copying its code would make the whole firmware GPL-3.0. Our prototype is a **clean-room re-implementation of the look** (written from the README's description of shapes and moods; no RoboEyes source was read or copied). Keep it that way, or decide explicitly to license the firmware GPL-3.0.
 
 ## 4. xiaozhi coexistence with the global gesture (part B)
 
@@ -171,7 +181,7 @@ Possible, and the best long-term shape if the launcher moves to Brookesia 0.8: E
 - **Memory feasibility:** unknown. Same internal RAM caveat as option 2; PSRAM is ample (8 MB, a 466x466 RGB565 frame buffer is 434,312 B = 424 KB).
 - **Recommendation:** run it as the second half of the 0.8 spike (section 2.2): build the `brookesia_agent_xiaozhi` path in QEMU and on the device, measure `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)` and the minimum ever, then decide.
 
-**Verdict:** Option 1 now (phase 1). Option 3 as a spike later. Option 2 is not worth it.
+**Verdict (draft 1):** Option 1 now, Option 3 later. **Superseded by D2: Option 3 is the chosen path**, validated by the spike in section 14. Option 2 stays rejected.
 
 ---
 
@@ -354,16 +364,23 @@ Purpose: tell the agents which execution environments they may use on command, a
 
 ```
 Entorno IA
-  [*] Mi Mac               online          [Disponible para agentes: ON ]
-  [*] Computadora de Grok Bot (box)  online [Disponible para agentes: ON ]
-  [ ] Maritime  (principal)  1 Android durmiendo, 0 Linux   [Disponible: OFF]   Gasto hoy: $0.00 / tope $2.00
-        [Crear Android]  [Crear Linux]  [Despertar]  [Dormir]  [Borrar]
-  [ ] Cua Spaces (opcional)  Mac local: 0 Spaces          [Disponible: OFF]
+  Principales
+  [*] Mi Mac                         online            [Disponible para agentes: ON ]
+  [*] Computadora de Grok Bot (box)  online            [Disponible para agentes: ON ]
+  [*] Maritime                       Linux Bots: dormida · Remote Android: dormido   [Disponible: ON]
+        Gasto hoy: $0.00 / tope $2.00      [Despertar] [Dormir]
+  Opcional
+  [ ] Caja aislada (Cua en el Mac)   apagada por defecto, para pruebas riesgosas     [OFF]
   Tope de gasto diario, máximo de máquinas a la vez, apagado automático (10 min)
 ```
 - A toggle means "agents may use this environment on command" (the allowlist enforced in the bridge).
-- Creating a paid machine from the device needs a tap-confirm on the device and a bridge-side budget check.
-- Status icon colors use the same Pana states (dormido, trabaja, error).
+- Waking or creating a paid machine from the device needs a tap-confirm on the device and a bridge-side budget check.
+- Status colours reuse the face moods (asleep = blink closed, working = look, error = tired).
+
+**Current setup (2026-12-02, reported by the parent agent, not changed by this spike):**
+- Maritime is configured **on the box**: CLI at `/home/box/.maritime/bin/maritime`, auth through the environment variable `MARITIME_API_KEY` (never printed, never on the device). Two on-demand computers exist and are asleep: **Linux Bots** (`7297d68f`) and **Remote Android** (`950f1850`, Android 720x1280).
+- Cua Spaces runs **on Ignacio's Mac**: the app, the `cua` CLI in `~/.local/bin/cua`, its daemon and MCP server.
+- So: **the box bridge drives the Maritime CLI**; **the Mac bridge drives `cua`** (only when the optional caja aislada is turned on).
 
 ### 10.2 Maritime (primary): what it offers [source: maritime.sh/docs and /pricing, read 2026-12-02]
 
@@ -378,7 +395,10 @@ Entorno IA
 - **Pricing:** plans Starter $20/mo (7-day trial with up to $20 usage, **card required, not charged until day 7**), Growth $100/mo, Scale $500/mo, Dedicated $5,000/mo; the plan fee is a usage credit. Rates are the same on every plan, billed per second: **Android $0.15/h awake, Linux desktop $0.12/h, Windows $0.18/h (Growth+)**, VM $0.011/h per vCPU and 2 GB (2 vCPU/4 GB = $0.022/h), sleeping disk $0.08 per GB-month, agent box $1/month per 2 GB. Usage beyond the credit is **uncapped** at the same rates: hence the budget cap in our bridge. Limits: Starter machines awake at once is capped by plan (429 beyond).
 - **Fit for us:** excellent. One CLI covers Linux, Windows and Android on demand with a JSON mode designed for agents, and per-second billing with sleep fits "spin up on command". Costs for our use: an Android phone for 2 hours a day is about $9/month plus the $20 plan; a Linux sandbox for coding is cents per hour.
 
-### 10.3 Cua Spaces (cua.ai) [source: cua.ai, docs.cua.ai pages, read 2026-12-02]
+### 10.3 Cua Spaces (cua.ai): optional caja aislada only (t973u) [source: cua.ai, docs.cua.ai pages, read 2026-12-02]
+
+Role decided by Ignacio: **not a primary environment.** It appears in Settings only as an optional isolated sandbox on the Mac for risky tests, **off by default**. Research kept for reference:
+
 
 - **What it is:** Spaces = desktops (VMs or containers) that agents use and you can watch, on **your Mac, on other computers you own, or in your own cloud (AWS, GCP, Azure, Hetzner, Modal)**. **Cua does not host or rent computers**: "Cua Cloud" ended on 18 October 2026 (the SDK now fails with a clear error if you ask for it). A relay (`relay.cua.ai`) lets your devices reach them; sandboxes dial out, nothing listens.
 - **Images:** Linux, Windows (preview), macOS, and **Android 14 as a QEMU VM** (`Image.android()`), with `mobile` touch and key APIs.
@@ -386,41 +406,43 @@ Entorno IA
 - **Cost controls:** per-cloud budgets (`--max-size`, a dollar budget that refuses new machines once reached), a default 8-hour time limit, `cloud_sweep`, `cloud_audit`. Cloud VM estimates: AWS `t4g.medium` about $0.04/h (Linux), you pay the cloud directly.
 - **Pricing:** the app is free: Spaces on every computer you connect, 2 computers in use at once, 20 remote hours per month on the hosted relay; Pro about $15 to $18/month, Teams $25 to $30 per seat (yearly vs monthly billing, the site shows both). Spaces on your own network do not use the relay.
 - **Auth:** `cua auth` account (free account needed for sharing and remote use); cloud credentials stay in your cloud account.
-- **Fit:** a **complement**, not a replacement. It gives free local Mac VMs and an Android emulator without a vendor bill, and works with the Mac the agents already use. It does not remove the need for compute: Android on AWS needs a VM large enough for QEMU (hardware acceleration/nested virtualization should be checked before relying on it; I did not verify that). Use Cua for local and for "my own cloud" cases; Maritime for hosted on-demand.
+- **Fit (draft 1 assessment, now narrowed by t973u to the caja aislada role):** a **complement**, not a replacement. It gives free local Mac VMs and an Android emulator without a vendor bill, and works with the Mac the agents already use. It does not remove the need for compute: Android on AWS needs a VM large enough for QEMU (hardware acceleration/nested virtualization should be checked before relying on it; I did not verify that). Use Cua for local and for "my own cloud" cases; Maritime for hosted on-demand.
 
 ### 10.4 How the device triggers them (thin client)
 
 ```
 device Settings > Entorno IA --tap--> bridge /env API (WSS, device token)
 bridge validates: allowlist, budget, concurrency, tap-confirmation id
-  -> Maritime:  MARITIME_TOKEN (scoped mk_ key) -> `maritime computers create --os android --json --agent`
-  -> Cua:       `cua sb create android --on local` (Mac) or `--on aws`
-  -> Mac/box:   existing SSH/CLI access
+  -> box bridge -> Maritime CLI (/home/box/.maritime/bin/maritime, MARITIME_API_KEY in env):
+                  wake/sleep the existing computers (Linux Bots 7297d68f, Remote Android 950f1850), `--json --agent`
+  -> Mac bridge -> `cua` (caja aislada, only when toggled ON): `cua sb create linux --on local`
+  -> Mac / box:  existing CLI access
 bridge returns: {state, id, name, cost_so_far} -> device draws it
 agents (Grok Bot, SWE) use the same bridge ops through MCP tools: env_list, env_wake, env_sleep, env_exec, env_screenshot
 ```
-- Credentials (`MARITIME_TOKEN`, cloud keys) live in `~/.secrets` on the bridge host with mode 600, never on the device, never in the repo, never printed.
+- Credentials (`MARITIME_API_KEY` on the box, cloud keys) live in `~/.secrets` on the bridge host with mode 600, never on the device, never in the repo, never printed.
 - Bridge guards: per-environment allowlist (the toggles above), daily budget (default $2), maximum two machines awake at once, idle sleep 10 min, `--time-limit` on every sandbox, audit log with redacted values, `--dry-run` support to preview a command.
 - **Unattended use by agents** is allowed only on environments toggled ON and within the budget; creating a new paid machine from a voice request is refused unless confirmed by a tap or Ignacio's own message.
 - Android route for the buddy: ask for a phone, the bridge creates it, an agent installs an APK or opens an app via `open_app`/`ui_tree`, screenshots come back to the device as small images, and `request_takeover` gives Ignacio a viewer link on his Mac or phone (not on the 466 px screen).
 
 ---
 
-## 11. Phased plan
+## 11. Phased plan (approved by Ignacio, t982u, 2026-12-02)
 
 | Phase | Content | Risk | Needs from Ignacio |
 |---|---|---|---|
-| **0** | This spec; D1 to D8 | none | answer the decisions |
-| **1: Home from xiaozhi (ab2)** | xiaozhi patch: bottom-edge swipe via indev callback, AXP2101 key IRQ, BOOT click kept; build in the Docker IDF 6.1.1; QEMU smoke test; Orca final review | Gesture sensitivity at the round edge; IRQ pin | OK to flash `ota_0` (xiaozhi) with ab2, then hand-test |
-| **2: Lock + states + power** | Lock screen with Pana state, state machine OFF/LOCK/LAUNCHER/APP, PWR short press, BOOT action routing, dim/off plan, boot to LOCK | AXP2101 IRQ and wake; RAM floor 40 KB | OK to flash `factory` (launcher 0.4.0) |
-| **3: App contract + Entorno IA + bridge channel** | `AbApp` interface, quarantine, conformance checklist; device<->bridge WSS; Settings > Entorno IA for Mac and box first; heap measurement log | Tunnel/transport (D6) | Choose D6; Maritime account/key only when you want phase 3b |
-| **3b: Maritime + Cua in the bridge** | `env_*` tools; budget guard; Android create/wake/sleep; Cua local on the Mac | Android host availability on your plan; spending | Sign-up, card, scoped key (your decision, not mine) |
-| **4: Bridge apps** | Generic UI renderer; Beeper, Granola, reader; tap-confirm for sends | Renderer size | none beyond reviews |
-| **5: App Store v1** | `.abp` format, signing, catalog `index.json`, install over bridge, App Store app; app-maker skill on the box | Key custody; UI | Catalog host, who may publish |
-| **6: Brookesia 0.8 spike** | Build System Super on IDF 6.1.1 for the 1.75C in QEMU and on the device; measure RAM; test `brookesia_agent_xiaozhi` | Round layout; IDF 6.1 port | Decide go/no-go |
-| **7: Games** | Tamagotchi (Pana), Pokewalker, Dragon Radar as tier S or B | Licenses (already reviewed in Plan v3) | Which first |
+| **1: Brookesia 0.8 base + xiaozhi as an app** | esp-brookesia 0.8 System Super on IDF 6.x for the 1.75C (466x466 round), table Q (`factory` 0x3f0000 at 0x410000); xiaozhi runs as the "Asistente" app inside the launcher through `brookesia_agent_xiaozhi` 0.8.x (D2). Spike results in section 14. **Fallback:** if the spike is no-go, stay on Brookesia 0.6 (launcher 0.4.0) and add the same features there. The old phase 1 (ab2 patch to the standalone xiaozhi in `ota_0`) is **dropped**. | Binary size vs the 0x3f0000 slot; square-shell layout on a round panel; internal RAM floor (40 KB) | OK to flash `factory` after the QEMU go and the Orca review |
+| **2: Lock screen, states, power** | Always-on B/W analog clock (never black, low power), tap shows the white RoboEyes-style face, swipe opens the launcher, BOOT short press opens the Asistente and listens (D4); states OFF/LOCK/LAUNCHER/APP; PWR short press locks; dim/off plan; boot to LOCK (section 3.5) | AXP2101 IRQ and wake; AMOLED burn-in (clock shifts a few px per minute) | OK to flash each build |
+| **3: Base apps** | Agents app (Asistente, agent picker); device<->bridge direct WSS tunnel (D6); Settings > Entorno IA with **Maritime primary** (Linux Bots + Remote Android, Ignacio has the account), his Mac and the box; Cua only as an optional "caja aislada" on the Mac, off by default (section 10) | Tunnel auth and reconnect; Maritime cost guard | none beyond reviews |
+| **4: Tunnel apps** | Granola, Beeper, reader browser as thin clients over the tunnel; tap-confirm for any send (section 8) | Generic renderer size | none beyond reviews |
+| **5: App Store** | `.bpk` packages, signing, off-device catalog, install over the bridge, App Store app (section 9) | Key custody; UI on a round panel | Catalog host, who may publish |
+| **6: Agent-based games** | First: a PokePET-style virtual pet that wears the skins of his agents (ref issue #2), shipped as the **first App Store packages**; later Pokewalker / Dragon Radar ideas | Licenses (clean-room art); PSRAM for sprites | Which agents/skins first |
+
+Parked: **Mi Band 5 as an accessory (issue #1)**, not scheduled.
 
 Everything that writes to the device stays gated by Ignacio's explicit OK per step. Orca is called only before flashing, for unclear bugs, nvs/boot/partition changes and big design decisions.
+
+**Known issue on the device today (2026-12-02):** opening "Asistente" from the 0.6 launcher boots `ota_0` (ab1 xiaozhi), and BOOT 3 s does not return to the launcher. Phase 1 removes this path (xiaozhi becomes an in-launcher app, no partition switch). Triage without writing: if "Suelta BOOT para volver al launcher" never appears after 3 s, `ota_0` is not running the ab1 patch (step B of `docs/FLASH-AND-ROLLBACK.md` is optional and separate). The proven way back is erasing `otadata` (8 KB, bootloader falls back to `factory`), only with Ignacio's explicit OK.
 
 ---
 
