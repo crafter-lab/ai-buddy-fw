@@ -4,9 +4,16 @@ if(NOT DEFINED AB_SHOW_AGENTS)
 endif()
 file(GLOB PROJ_SRCS_C ${CMAKE_CURRENT_LIST_DIR}/*.c ${CMAKE_CURRENT_LIST_DIR}/assets/*.c ${CMAKE_CURRENT_LIST_DIR}/fonts/*.c)
 file(GLOB PROJ_SRCS_CPP ${CMAKE_CURRENT_LIST_DIR}/*.cpp)
+# Project rule (docs/ROADMAP.md, CONTRIBUTING.md): icons are procedural (ab_icons.c). The bitmap agent icons and
+# Pana sprites are only built for the agent build; the launcher/Reloj/Ajustes/Asistente icons have no bitmap at all.
 if(NOT AB_SHOW_AGENTS)
     list(FILTER PROJ_SRCS_C EXCLUDE REGEX "ab_pana_states\\.c$")
+    list(FILTER PROJ_SRCS_C EXCLUDE REGEX "ab_icons_112\\.c$")
+else()
+    # the bitmap file also holds an Asistente icon; the procedural one wins
+    set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/assets/ab_icons_112.c PROPERTIES COMPILE_DEFINITIONS "ab_icon_asistente_112=ab_icon_asistente_bitmap_112")
 endif()
+list(FILTER PROJ_SRCS_C EXCLUDE REGEX "ab_icon_(ajustes|reloj)_112\\.c$")
 
 idf_component_register(
     SRCS ${PROJ_SRCS_C} ${PROJ_SRCS_CPP}

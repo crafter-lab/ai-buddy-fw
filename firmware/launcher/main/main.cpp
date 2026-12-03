@@ -13,6 +13,8 @@
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_icons.h"
+#include "ab_stylesheet/stylesheet.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -29,7 +31,7 @@ constexpr int ROUND_STATUS_BAR_HEIGHT = 80;
 constexpr int ROUND_STATUS_BAR_CONTENT_INSET = 126;
 static Stylesheet make_round_display_stylesheet()
 {
-    Stylesheet stylesheet = STYLESHEET_DEFAULT_DARK;
+    Stylesheet stylesheet = AB_STYLESHEET_DARK;
     stylesheet.core.name = "466 Round Dark (ai-buddy)";
     auto &status_bar = stylesheet.display.status_bar.data;
     status_bar.main.size = StyleSize::RECT_W_PERCENT(100, ROUND_STATUS_BAR_HEIGHT);
@@ -56,7 +58,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock1 (factory): Ajustes + Asistente + Reloj");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock2 (factory): Ajustes + Asistente + Reloj");
 
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push
@@ -100,7 +102,8 @@ extern "C" void app_main(void)
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL
         LvLockGuard gui_guard;
 
-        /* Round stylesheet, then begin the phone */
+        /* Procedural icons first (the stylesheet points at them), then the round stylesheet, then begin the phone */
+        ab_icons_init();
         const Stylesheet round_stylesheet = make_round_display_stylesheet();
         ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(round_stylesheet), "Add round stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->activateStylesheet(round_stylesheet), "Activate round stylesheet failed");
@@ -125,6 +128,7 @@ extern "C" void app_main(void)
 
             time(&now);
             localtime_r(&now, &timeinfo);
+            if (!ai_buddy::sys::time_synced() && timeinfo.tm_year < 126) { return; }   /* no fake time before SNTP (SWE item 1) */
 
             ESP_UTILS_CHECK_FALSE_EXIT(
                 phone->getDisplay().getStatusBar()->setClock(timeinfo.tm_hour, timeinfo.tm_min),
@@ -133,7 +137,7 @@ extern "C" void app_main(void)
         }, 1000, phone);
     }
 
-    /* base2: report the main-task stack margin once (stack is 8192 B; app_main frame is 0x920 B) */
+    /* base2: report the main-task stack margin once (CONFIG_ESP_MAIN_TASK_STACK_SIZE is 12288 B) */
     ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO) {
