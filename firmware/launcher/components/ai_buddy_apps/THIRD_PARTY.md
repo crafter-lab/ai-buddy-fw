@@ -4,6 +4,8 @@
 |---|---|---|
 | Sprite «Pana» (16 estados) y rótulos de estado | `assets/ab_pana_states.c` e ícono `ab_icon_pana_112` (generados con `tools/gen_pana_i8.py` / `gen_assets_v2.py` a partir de `tools/demo_avatar.py` y `tools/make_avatar.py` de https://github.com/eriktaveras/pana-companion @811a695) | MIT (abajo) |
 | Hanken Grotesk | `fonts/ab_font_hanken_{14,16,22,30}.c` (convertida con lv_font_conv 1.5.3) | SIL Open Font License 1.1, texto completo en `../../tools/fonts/OFL-HankenGrotesk.txt` |
+| Montserrat SemiBold (solo dígitos 0-9 y «:», 150 px) | `fonts/ab_font_digits_150.c` (lv_font_conv 1.5.2, instancia wght 600) | SIL Open Font License 1.1, texto completo en `../../tools/fonts/OFL-Montserrat.txt` |
+| Cara de bloqueo (ojos de robot) | `ab_lockface.c` | propia, reimplementación limpia; idea inspirada en FluxGarage RoboEyes (GPL-3.0), sin leer ni usar su código |
 | Íconos pixel-art de Asistente, Grok Bot, Cue, Instinct, OpenBot, Orca, T3 Code | `assets/ab_icons_112.c` | propios del proyecto ai-buddy (dibujados en `gen_assets_v2.py`) |
 
 Los nombres Cue, Instinct, OpenBot, Orca y T3 Code son de sus dueños; aquí solo rotulan accesos.
