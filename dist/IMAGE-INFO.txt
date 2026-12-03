@@ -127,3 +127,12 @@ Flash mode: DIO
 Validation hash: bf45ae960d3a8b363b454f949f30e20f8f47ac7a3cff0abaac3ae50e96396a82 (valid)
 App version: ai-buddy-launcher-0.4.0-lock1
 ESP-IDF: v5.5.5
+== factory-launcher-ai-buddy-0.4.0-lock2
+Image size: 1355008 bytes (slot 0x3f0000, 67% free)
+Flash size: 32MB
+Flash freq: 80m
+Flash mode: DIO
+Validation hash: 47a6dfe97d56c880d8d2ea87486fe10d5b128aa99df48baa889882ea94074084 (valid)
+Project name: esp-brookesia
+App version: ai-buddy-launcher-0.4.0-lock2
+ESP-IDF: v5.5.5

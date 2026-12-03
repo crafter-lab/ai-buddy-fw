@@ -2,7 +2,15 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
-## 0.4.0-lock1 - 2026-12-02 (built, QEMU-tested, NOT flashed)
+## 0.4.0-lock2 - 2026-12-03 (built, QEMU-tested, NOT flashed)
+- Image **1,355,008 B** (was 3,237,328 B for lock1, -58 %), flash request `docs/FLASH-0.4.0-lock2.md`. Size per item: `docs/SIZE-REPORT.md`. Project rule "procedural first, size budget per partition" in `docs/ROADMAP.md` and `CONTRIBUTING.md`; `scripts/check-size.sh`.
+- **Orca pre-flash review (OK-TO-ASK) applied:** rollback to xiaozhi uses `ota0-current-full.bin`; `ClockApp::pause()` and `resume()` (timers and eye canvas stop while the app is paused in background); double `create()` and `LV_EVENT_DELETE` guards on the lock face root; handoff now blanks otadata first (`ab_boot.c`, design X, QEMU-tested: `docs/QEMU-X8-RESULTS.md`).
+- **SWE Bot review applied** (#5, #12 to #15): no fake time before SNTP (`--:--` / `--` placeholder on both clock faces and no status bar time until valid); the 0.6 base builds from a clean clone (`tools/restore-brookesia.sh`: upstream commit + two patches, no `type: local` lock entry); the clock redraws only what changed, the eyes timer is event-driven (period from the next keyframe, idle stop) and the 208 KB eye canvas is freed when leaving the face, on pause and on destroy; `nvs_ext` write failures are returned and shown in Ajustes; weather SUN shows no cloud. 0.8 scaffold: `CONFIG_ESP_TLS_INSECURE` and `SKIP_SERVER_CERT_VERIFY` off, spec notes that the RAM PASS was measured with the HALs off.
+- Fonts: digits 2 bpp with `-`, Hanken 4 bpp, both uncompressed (RLE compression garbles glyphs with 2 LVGL draw units, found in QEMU), `tools/gen_fonts.sh` regenerates all from `tools/fonts/`.
+- #8 universal PWR exit prototyped **in QEMU only**: design X (in the image) and design Y-lite (`firmware/launcher/bootloader_components/ab_exit`, not in the image, needs a bootloader review before 0x0).
+- QEMU (harness `qemu/launcher-lock2-qemu-harness.patch`, about 410 s scenario): 19 frames in `docs/renders/lock2-0.6/` (contact sheet included), no panic, internal free 136 KB (min 96 KB), main stack 8.3 KB free. Clean-clone build (`restore-brookesia.sh` + docker) gives the same size, 1,355,008 B (not bit-identical: the app descriptor embeds build time and path). Residual: the Brookesia status bar shows its default `00:30` until the first valid time (no hide API); Reloj itself shows `--:--`.
+
+## 0.4.0-lock1 - 2026-12-02 (built, QEMU-tested, NOT flashed, superseded by lock2)
 - Base: **Brookesia 0.6 fallback** (`brookesia_core` 0.6.0-beta2, ESP-IDF 5.5.5). The 0.8 spike is no-go on table Q (spec section 14, #42).
 - New app **Reloj** (refs #12 #13 #14 #15): analog B/W clock or digital clock (Montserrat SemiBold 150 px), tap toggles clock and robot eyes, long press plays laugh, wink, joy hop, look-around. Idle loop blinks and wanders. Default mood is the soft smile; tired and angry stay available as secondary moods.
 - **Ajustes > Reloj**: Analógico | Digital, Segundos on/off, stored in `nvs_ext` (`clk_style`, `clk_sec`; launcher-only partition) with a RAM cache.

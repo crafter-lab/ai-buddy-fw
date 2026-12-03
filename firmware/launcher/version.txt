@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.4.0-lock1
+ai-buddy-launcher-0.4.0-lock2
