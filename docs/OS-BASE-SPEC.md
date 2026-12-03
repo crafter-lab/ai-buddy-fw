@@ -480,3 +480,63 @@ Everything that writes to the device stays gated by Ignacio's explicit OK per st
 - Maritime: https://maritime.sh/docs/cli, https://maritime.sh/docs/phones, https://maritime.sh/pricing, https://maritime.sh/agent-guide.md
 - Cua: https://cua.ai/, https://cua.ai/docs/cua-cli, https://cua.ai/docs/cua-sdk/guides/your-cloud, https://cua.ai/docs/cua-sdk/reference/python/sandbox
 - Pana companion (MIT): `research/pana-companion` in the local workspace (not in this repo)
+
+## 14. Spike results: Brookesia 0.8 on the 1.75C (refs #4, #42)
+
+Run 2026-12-02, 20:00 to 23:00 (America/Lima). esp-brookesia `708bf2e`, ESP-IDF v6.1.1 in Docker, QEMU esp32s3 (Espressif fork). Sources: `firmware/brookesia08/`. Renders: `docs/renders/qemu-0.8/`.
+
+### 14.1 Verdict
+
+**NO-GO on table Q as it stands.** 0.8 builds, boots, swipes home and has plenty of RAM, but the app does not fit the 0x3f0000 factory slot, not even trimmed and without the Wi-Fi and audio stack. Fallback: phase 1 continues on 0.6 (#5) until a partition decision is taken (Orca review + Ignacio OK, see 14.5).
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| Builds | PASS | IDF v6.1.1, only `app_check_size` fails |
+| Fits factory 0x3f0000 (4,128,768 B) | **FAIL** | 5,948,656 B stock -O2; 4,762,096 B trimmed (-Os, 6 Montserrat sizes, WARN logs); both without Wi-Fi/audio drivers |
+| Boots in QEMU without panic | PASS | services, LVGL, launcher up; no panic in 120 s scenario |
+| Swipe-home works | PASS | Settings → home 513 ms, Asistente → home 518 ms (`swipe_up_exit` via `inject_touch`) |
+| Round display usable | PARTIAL | 466x466 renders; stock launcher grid and Settings list are rectangular and get clipped at the edge (needs round insets, #9) |
+| Internal RAM ≥ 40 KB | PASS | 178 KB free, 137 KB min, 104 KB largest block (no Wi-Fi/audio yet) |
+
+### 14.2 Sizes
+
+- Stock super example trimmed to our apps (no video, NES, Coze, JS runtime), -O2: **5,948,656 B**. Overflow 1.82 MB.
+- Size-trim experiment (`sdkconfig.defaults.trim`): **4,762,096 B**. Overflow **633 KB**. Saved 1.19 MB.
+- Top archives after trim: system_core 485 KB, gui_interface 484 KB, lvgl 462 KB, esp_stdio 412 KB, libstdc++ 221 KB, app_settings 186 KB, service_manager 168 KB, app_store 157 KB, service_display 139 KB, system_super 134 KB.
+- Not linked in the QEMU build: net80211/pp/wpa_supplicant and the audio codec path. The real board adds an estimated 0.7 to 1.0 MB, so a real 0.8 image lands around **5.5 to 5.8 MB** even trimmed.
+- Further trims that are realistic (app_files, app_store as package, eh_frame 230 KB cannot go while the C++ code uses exceptions) do not close a 1.4 MB gap.
+- Reference: launcher 0.6 is 3,125,136 B.
+
+### 14.3 RAM
+
+| Point | internal free | internal min | largest | PSRAM free |
+|---|---|---|---|---|
+| app_main | 305,651 | 273,620 | 208,896 | 4,431,208 |
+| boot + 10 s (launcher) | 178,523 | 136,888 | 104,448 | 2,346,112 |
+| Settings open | 178,427 | 136,888 | 104,448 | 2,191,240 |
+| Asistente open | 178,619 | 136,888 | 104,448 | 2,187,716 |
+
+PSRAM: `SPIRAM_FETCH_INSTRUCTIONS` copies code and rodata into PSRAM, so only about 4.3 MB of 8 MB is free at boot and 2.0 MB minimum once the GUI is up. Wi-Fi + TLS + xiaozhi audio will eat into both; internal ≥ 40 KB still looks safe, PSRAM is the tighter budget (#43, #61).
+
+### 14.4 QEMU workarounds (spike only, nothing ships)
+
+- QEMU flash max is 16 MB: QEMU-only table `tools/pt-qemu16.csv` (factory 6 MB at 0x20000).
+- BBPLL calibration never completes in QEMU; the USB-Serial-JTAG secondary console spins in `rtc_clk_bbpll_add_consumer`. `tools/qrun-gdb.sh` returns early from it via gdb. Alternative: `CONFIG_ESP_CONSOLE_SECONDARY_NONE=y`.
+- Virtual display `AbQemuDisplay` (466x466, PSRAM framebuffer). The LVGL source needs `get_driver_specific` (io/panel handles, Generic bus, event dispatcher) and a `ColorTransDone` event after each flush, or the adapter fails / stalls.
+- Framebuffer is byte-swapped RGB565: decode with `qemu/fbdecode.py <log> <dir> --swap`.
+- Audio and Wi-Fi HAL are off; audio start failure is non-fatal only under `CONFIG_AB_QEMU`. AgentManager needs SNTP which needs network, so the Asistente app shows "no se pudo enlazar AgentManager" in QEMU (expected).
+
+### 14.5 What would turn it into a GO (decision for Orca + Ignacio, #42)
+
+A table change, because 0.8 needs about 6 MB of app slot:
+
+- **Option R1:** factory at 0x20000, size 0x5f0000 (6.06 MB); ota_0 at 0x610000, size 0x1f0000 (2 MB) for the full-firmware Store tier; assets unchanged at 0x800000. Needs erase of the current ota_0 (today xiaozhi/Watt) and a new bootloader-compatible table. D2 (xiaozhi as an app) makes the big ota_0 obsolete.
+- **Option R2:** factory 0x7e0000 (about 8 MB), no ota slot. Simplest, but kills the full-firmware tier (#34, #37).
+
+Any table change is a partition/boot change: Orca review before anything touches the device, and an explicit OK for every flash/erase step.
+
+### 14.6 What the spike already proved for phase 1 (carry over to whichever base)
+
+- xiaozhi as a native app (`asistente_app.*`, #6): JSON UI, `SetTargetAgent(XiaoZhi)` + Activate/Start on open, `ManualStartListening` on "Hablar", Sleep on close.
+- System swipe-home from any app (#7) in about 0.5 s.
+- Launcher label shows "Assistant" (i18n key) and a placeholder icon: needs a localized name and icon asset.
