@@ -58,7 +58,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock2 (factory): Ajustes + Asistente + Reloj");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock2.1 (factory): Ajustes + Reloj (Asistente oculto hasta tener salida segura)");
 
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push

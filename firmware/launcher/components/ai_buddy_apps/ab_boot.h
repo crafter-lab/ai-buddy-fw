@@ -13,7 +13,7 @@ extern "C" {
  * between the two steps otadata is blank and the bootloader boots factory. */
 esp_err_t ab_boot_select_app(const esp_partition_t *app);
 /* Design Y-lite: arm the one-shot token the (prototype) bootloader hook looks for. Call right before esp_restart().
- * No-op unless built with AB_BOOT_YLITE. See bootloader_components/ab_exit. */
+ * No-op unless built with AB_BOOT_YLITE. See ylite/bootloader_components/ab_exit. */
 void ab_boot_arm_handoff_token(void);
 #ifdef __cplusplus
 }

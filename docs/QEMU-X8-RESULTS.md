@@ -16,7 +16,7 @@ Sources: `qemu/x8/` (`factory/` stands in for the launcher and compiles the laun
 
 ## Design Y-lite (prototype): `bootloader_after_init` hook + one-shot RTC token, no spare flash sector
 
-`firmware/launcher/bootloader_components/ab_exit/ab_exit.c` (about 85 lines, linked by the documented bootloader hook mechanism, +624 B on a 20,912 B test bootloader). The launcher calls `ab_boot_arm_handoff_token()` (RTC_CNTL_STORE0_REG) right before `esp_restart()`. Any boot without the token (power cut, WDT, panic, the app resetting itself) and with a bootable factory image blanks otadata, so the stock bootloader picks factory. Zero flash writes on cold boots into factory.
+`firmware/launcher/ylite/bootloader_components/ab_exit/ab_exit.c` (about 85 lines, linked by the documented bootloader hook mechanism, +624 B on a 20,912 B test bootloader). The launcher calls `ab_boot_arm_handoff_token()` (RTC_CNTL_STORE0_REG) right before `esp_restart()`. Any boot without the token (power cut, WDT, panic, the app resetting itself) and with a bootable factory image blanks otadata, so the stock bootloader picks factory. Zero flash writes on cold boots into factory.
 
 | # | Test | Result |
 |---|---|---|

@@ -2,12 +2,19 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.4.0-lock2.1 - 2026-12-03 (safe-exit release; Asistente hidden)
+- **Why:** on 2026-12-03 Ignacio tapped Asistente in lock2 and got stuck in xiaozhi (ota_0 marks itself valid; no safe exit exists until the Y-lite bootloader is flashed). Recovery was an otadata erase over USB.
+- **Asistente is not registered** in this build (`AB_ENABLE_ASSISTANT=0`, `components/ai_buddy_apps/CMakeLists.txt`): the launcher shows Ajustes + Reloj only and no code path can reach ota_0. Y-lite variant: `-DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1` (needs the hardened bootloader flashed first).
+- Handoff now arms the Y-lite token after its 300 ms delay, right before `esp_restart()` (`ab_boot_arm_handoff_token()`, no-op without `AB_BOOT_YLITE`).
+- **Y-lite hook hardened** per Orca's review (`docs/REVIEW-Y-lite-bootloader.md`): partition table verified (MD5), geometry guard on otadata/factory, blank check first, whole-factory `esp_image_verify` before erasing otadata, erase result logged. Bootloader +1,008 B (20,912 -> 21,920 B). QEMU: `docs/QEMU-X9-RESULTS.md` (T1 to T8, B1). **Not flashed; 0x0 needs Ignacio's OK.**
+- Image **1,345,728 B** (73 % of the 1.75 MiB factory budget), sha256 `8fb222cf70ba300c22eadc8b8ec07d5f9990a6ea40f71bd7550e148d1305adbb`, `scripts/check-size.sh` OK.
+
 ## 0.4.0-lock2 - 2026-12-03 (built, QEMU-tested, NOT flashed)
 - Image **1,355,008 B** (was 3,237,328 B for lock1, -58 %), flash request `docs/FLASH-0.4.0-lock2.md`. Size per item: `docs/SIZE-REPORT.md`. Project rule "procedural first, size budget per partition" in `docs/ROADMAP.md` and `CONTRIBUTING.md`; `scripts/check-size.sh`.
 - **Orca pre-flash review (OK-TO-ASK) applied:** rollback to xiaozhi uses `ota0-current-full.bin`; `ClockApp::pause()` and `resume()` (timers and eye canvas stop while the app is paused in background); double `create()` and `LV_EVENT_DELETE` guards on the lock face root; handoff now blanks otadata first (`ab_boot.c`, design X, QEMU-tested: `docs/QEMU-X8-RESULTS.md`).
 - **SWE Bot review applied** (#5, #12 to #15): no fake time before SNTP (`--:--` / `--` placeholder on both clock faces and no status bar time until valid); the 0.6 base builds from a clean clone (`tools/restore-brookesia.sh`: upstream commit + two patches, no `type: local` lock entry); the clock redraws only what changed, the eyes timer is event-driven (period from the next keyframe, idle stop) and the 208 KB eye canvas is freed when leaving the face, on pause and on destroy; `nvs_ext` write failures are returned and shown in Ajustes; weather SUN shows no cloud. 0.8 scaffold: `CONFIG_ESP_TLS_INSECURE` and `SKIP_SERVER_CERT_VERIFY` off, spec notes that the RAM PASS was measured with the HALs off.
 - Fonts: digits 2 bpp with `-`, Hanken 4 bpp, both uncompressed (RLE compression garbles glyphs with 2 LVGL draw units, found in QEMU), `tools/gen_fonts.sh` regenerates all from `tools/fonts/`.
-- #8 universal PWR exit prototyped **in QEMU only**: design X (in the image) and design Y-lite (`firmware/launcher/bootloader_components/ab_exit`, not in the image, needs a bootloader review before 0x0).
+- #8 universal PWR exit prototyped **in QEMU only**: design X (in the image) and design Y-lite (`firmware/launcher/ylite/bootloader_components/ab_exit`, not in the image, needs a bootloader review before 0x0).
 - QEMU (harness `qemu/launcher-lock2-qemu-harness.patch`, about 410 s scenario): 19 frames in `docs/renders/lock2-0.6/` (contact sheet included), no panic, internal free 136 KB (min 96 KB), main stack 8.3 KB free. Clean-clone build (`restore-brookesia.sh` + docker) gives the same size, 1,355,008 B (not bit-identical: the app descriptor embeds build time and path). Residual: the Brookesia status bar shows its default `00:30` until the first valid time (no hide API); Reloj itself shows `--:--`.
 
 ## 0.4.0-lock1 - 2026-12-02 (built, QEMU-tested, NOT flashed, superseded by lock2)

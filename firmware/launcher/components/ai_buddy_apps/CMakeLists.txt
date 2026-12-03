@@ -1,3 +1,8 @@
+# AB_ENABLE_ASSISTANT=0 (0.4.0-lock2.1): the Asistente icon is not registered, so nothing can hand off to ota_0 until the
+# Y-lite bootloader (safe PWR exit) is flashed. Build the Y-lite variant with -DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1.
+if(NOT DEFINED AB_ENABLE_ASSISTANT)
+    set(AB_ENABLE_ASSISTANT 0)
+endif()
 # AB_SHOW_AGENTS=0 (0.3.0-base): agent apps and Pana sprites are not built.
 if(NOT DEFINED AB_SHOW_AGENTS)
     set(AB_SHOW_AGENTS 0)
@@ -22,5 +27,8 @@ idf_component_register(
                   esp_driver_gpio esp_driver_i2c esp_timer
     WHOLE_ARCHIVE
 )
-target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_SHOW_AGENTS=${AB_SHOW_AGENTS})
+target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_SHOW_AGENTS=${AB_SHOW_AGENTS} AB_ENABLE_ASSISTANT=${AB_ENABLE_ASSISTANT})
+if(AB_BOOT_YLITE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_BOOT_YLITE=1)
+endif()
 set_source_files_properties(${PROJ_SRCS_CPP} PROPERTIES COMPILE_FLAGS "-Wno-missing-field-initializers")
