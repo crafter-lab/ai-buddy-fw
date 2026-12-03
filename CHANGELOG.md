@@ -2,6 +2,15 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.4.0-lock1 - 2026-12-02 (built, QEMU-tested, NOT flashed)
+- Base: **Brookesia 0.6 fallback** (`brookesia_core` 0.6.0-beta2, ESP-IDF 5.5.5). The 0.8 spike is no-go on table Q (spec section 14, #42).
+- New app **Reloj** (refs #12 #13 #14 #15): analog B/W clock or digital clock (Montserrat SemiBold 150 px), tap toggles clock and robot eyes, long press plays laugh, wink, joy hop, look-around. Idle loop blinks and wanders. Default mood is the soft smile; tired and angry stay available as secondary moods.
+- **Ajustes > Reloj**: Analógico | Digital, Segundos on/off, stored in `nvs_ext` (`clk_style`, `clk_sec`; launcher-only partition) with a RAM cache.
+- Digital face: date MM·DD only after SNTP sync; weather icon and temperature only when the bridge sends them (hidden otherwise); AOD variant drops colour, temperature and seconds.
+- Ajustes menu rows 64 -> 56 px so 5 rows stay inside the circle.
+- Image: 3,237,328 B (22% of the 0x3f0000 slot free), sha256 `86311f4160a3f6234fd4ebe5c3070e72fd423b8136e05a5c0df87ee2d924ae9e`.
+- QEMU (harness `qemu/launcher-lock1-qemu-harness.patch`): 16 frames in `docs/renders/lock1-0.6/`, no panic, no heap-corruption report with comprehensive poisoning; internal free 116 KB (min 78 KB) after the scenario.
+
 ## 0.3.0-base2 - 2026-12-02
 - **Flashed to `factory` at 0x410000 and booting OK on 2026-12-02 at 20:15** (verify-flash passed, otadata erased so the device boots the launcher; one clean boot, no panic, Wi-Fi connected, screen and touch up; main-stack high-water mark leaves 7.9 KB of 12 KB free).
 - Fix: main task stack 3584 B -> **12288 B** (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`), plus a high-water-mark log line.

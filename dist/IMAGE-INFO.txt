@@ -118,3 +118,12 @@ Validation hash: c20b968787b3023daf7c0d41a5b5454cc5351258e2dd61c1cd0e7e6f7dc4700
 Project name: esp-brookesia
 App version: ai-buddy-launcher-0.3.0-base2
 ESP-IDF: v5.5.5
+== factory-launcher-ai-buddy-0.4.0-lock1
+Image size: 3237328 bytes (slot 0x3f0000, 22% free)
+Done! You can now compile ESP-IDF projects.
+Flash size: 32MB
+Flash freq: 80m
+Flash mode: DIO
+Validation hash: bf45ae960d3a8b363b454f949f30e20f8f47ac7a3cff0abaac3ae50e96396a82 (valid)
+App version: ai-buddy-launcher-0.4.0-lock1
+ESP-IDF: v5.5.5
