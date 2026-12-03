@@ -295,6 +295,16 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 
 ---
 
+## Backlog de Ignacio (2026-12-03, sin empezar)
+
+Anotado a pedido de Ignacio. No se trabaja hasta que lo priorice; respeta el orden base primero (OS base, apps base, juegos).
+
+- **Ajustes > Almacenamiento (app base).** Gestor sobre la partición `storage`: uso por app y botón para borrar datos o partidas guardadas de cada app. Fase 3 (apps base).
+- **Cara del launcher y del buddy.** Inspirada en la cara de Watt, pero medida (forma de ojos, proporciones, tiempos de parpadeo) y redibujada de forma procedural con nuestro código, con reacciones: alegría, sorpresa, sueño. Watt no tiene licencia: nunca se copia su arte ni su código, solo se toman medidas como referencia (ver «Aprendizajes de Watt»). Fase 2 y 3.
+- **Regla ultra eficiente.** `scripts/check-size.sh` corre en cada build; ningún build se da por bueno sin su informe de tamaño.
+
+---
+
 ## Aparcado
 
 - **Mi Band 5 vía Gadgetbridge** (([#1](https://github.com/crafter-lab/ai-buddy-fw/issues/1))).
