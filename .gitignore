@@ -76,3 +76,6 @@ tmp/
 !dist/IMAGE-INFO.txt
 
 firmware/launcher/bootloader_components/
+
+# flashed checkpoints are restorable: exact app/bootloader images in dist/ are committed (docs/CHECKPOINTS.md); NOT backups/NVS
+!dist/*.bin

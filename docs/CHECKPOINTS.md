@@ -8,3 +8,5 @@ Before any flash: `shasum -a 256 -c SHA256SUMS` in `~/build/ai-buddy-fw-backup/p
 |---|---|---|---|---|---|---|
 | 2026-12-03 10:28 | lock2.1 (Asistente hidden) | `checkpoint-20261203-lock2.1` | factory 0x410000 | `dist/factory-launcher-ai-buddy-0.4.0-lock2.1.bin` | `8fb222cf…05adbb` | back to lock2: `es write-flash --flash-mode keep --flash-freq keep --flash-size keep 0x410000 dist/factory-launcher-ai-buddy-0.4.0-lock2.bin` (sha `7c816061…`) |
 | 2026-12-03 10:3x | Y-lite bootloader (hook) | `checkpoint-20261203-ylite-bl` | bootloader 0x0 | `dist/bootloader-ylite-idf5.5.5-32MBhdr.bin` | `cb7c7572…820c16` | back to plain: `es write-flash --flash-mode keep --flash-freq keep --flash-size keep 0x0 dist/bootloader-ALT-idf5.5.5-32MBhdr.bin` (**0x0: needs Ignacio's OK**) |
+
+Note: tags `checkpoint-20261203-lock2.1` and `checkpoint-20261203-ylite-bl` mark the source commits, whose `dist/*.bin` were still git-ignored (fixed later: `!dist/*.bin`). The tag `checkpoint-20261203-baseline-lock2.1-ylite` marks the first commit that contains every image needed to restore the current device (lock2.1 + Y-lite bootloader + lock2 + ALT bootloader).
