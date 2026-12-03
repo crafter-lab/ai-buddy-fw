@@ -1,0 +1,36 @@
+== dist/bootloader-stageA-idf5.5.5.bin
+Image size: 22368 bytes
+Flash size: 32MB
+Flash mode: DIO
+Chip ID: 9 (ESP32-S3)
+Minimal chip revision: v0.0, (legacy min_rev = 0)
+Checksum: 0x5e (valid)
+Validation hash: 204fc870c29d90ff0e00f1777dcade2c4e9727d65f13c709f05b6e5b4e979557 (valid)
+ESP-IDF: v5.5.5
+Compile time: Dec  2 2026 07:51:50
+== dist/factory-launcher-brookesia-175c.bin
+Image size: 2657120 bytes
+Flash size: 32MB
+Flash mode: DIO
+Chip ID: 9 (ESP32-S3)
+Minimal chip revision: v0.0, (legacy min_rev = 0)
+Checksum: 0xa0 (valid)
+Validation hash: b5834fbe2dd9d4796907c59c9600d32827b4d66b854bbaa4e43dc70d80037810 (valid)
+Project name: esp-brookesia
+App version: 1
+Compile time: Dec  2 2026 07:51:45
+ESP-IDF: v5.5.5
+Secure version: 0
+== dist/ota0-xiaozhi-v2.5.2-175c-es-ES.bin
+Image size: 2974000 bytes
+Flash size: 32MB
+Flash mode: DIO
+Chip ID: 9 (ESP32-S3)
+Minimal chip revision: v0.0, (legacy min_rev = 0)
+Checksum: 0xfa (valid)
+Validation hash: a13d80ed33ac449cb9f3f075420399f382810eb6c0bc75cd3cccfa132c707894 (valid)
+Project name: xiaozhi
+App version: 2.5.2
+Compile time: Dec  2 2026 07:56:03
+ESP-IDF: v6.1.1
+Secure version: 0
