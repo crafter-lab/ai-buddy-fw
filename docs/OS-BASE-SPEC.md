@@ -496,7 +496,7 @@ Run 2026-12-02, 20:00 to 23:00 (America/Lima). esp-brookesia `708bf2e`, ESP-IDF 
 | Boots in QEMU without panic | PASS | services, LVGL, launcher up; no panic in 120 s scenario |
 | Swipe-home works | PASS | Settings → home 513 ms, Asistente → home 518 ms (`swipe_up_exit` via `inject_touch`) |
 | Round display usable | PARTIAL | 466x466 renders; stock launcher grid and Settings list are rectangular and get clipped at the edge (needs round insets, #9) |
-| Internal RAM ≥ 40 KB | PASS | 178 KB free, 137 KB min, 104 KB largest block (no Wi-Fi/audio yet) |
+| Internal RAM ≥ 40 KB | PASS (caveat) | 178 KB free, 137 KB min, 104 KB largest block. **Measured with the HALs off**: no Wi-Fi/lwIP, no audio/codec path, no TLS buffers, so the margin on the real board is smaller (see 14.3) |
 
 ### 14.2 Sizes
 
@@ -508,6 +508,8 @@ Run 2026-12-02, 20:00 to 23:00 (America/Lima). esp-brookesia `708bf2e`, ESP-IDF 
 - Reference: launcher 0.6 is 3,125,136 B.
 
 ### 14.3 RAM
+
+> Caveat (SWE review): every number below was taken in QEMU with the Wi-Fi, audio and TLS HALs **off**. Treat the internal-RAM PASS as an upper bound; re-measure on the real board once those drivers are linked.
 
 | Point | internal free | internal min | largest | PSRAM free |
 |---|---|---|---|---|
@@ -534,6 +536,8 @@ A table change, because 0.8 needs about 6 MB of app slot:
 - **Option R2:** factory 0x7e0000 (about 8 MB), no ota slot. Simplest, but kills the full-firmware tier (#34, #37).
 
 Any table change is a partition/boot change: Orca review before anything touches the device, and an explicit OK for every flash/erase step.
+
+**Update 2026-12-03 (Orca review of #42 and size work).** Orca recommends staying on Brookesia 0.6 on table Q for phases 1 to 3, with no R1 or R2 now; revisit only after a fully linked 0.8 real-board build (Wi-Fi, audio, `brookesia_agent_xiaozhi`) and, if it passes, reclaim space from `assets` rather than from `ota_0`. The size work on 0.6 (`docs/SIZE-REPORT.md`) shows a trimmed 0.8 still does not fit the 0x3f0000 slot: 4,762,096 B trimmed, and moving fonts and images to `assets` saves at most 0.28 MB. The 0.6 launcher with Wi-Fi is now 1.36 MB.
 
 ### 14.6 What the spike already proved for phase 1 (carry over to whichever base)
 
