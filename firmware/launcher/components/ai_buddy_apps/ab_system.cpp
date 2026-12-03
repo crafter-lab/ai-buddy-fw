@@ -575,6 +575,12 @@ void set_brightness(int pct)
     bsp_display_brightness_set(pct);
     ext_set_i32("bright", pct);
 }
+/* RAM cache: the choice applies at once even if nvs_ext cannot be written */
+static int s_clk_style = -1, s_clk_sec = -1;
+int clock_style() { if (s_clk_style < 0) { s_clk_style = ext_get_i32("clk_style", 0) == 1 ? 1 : 0; } return s_clk_style; }
+void set_clock_style(int style) { s_clk_style = style == 1 ? 1 : 0; ext_set_i32("clk_style", s_clk_style); }
+bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0) != 0 ? 1 : 0; } return s_clk_sec != 0; }
+void set_clock_seconds(bool on) { s_clk_sec = on ? 1 : 0; ext_set_i32("clk_sec", s_clk_sec); }
 int volume()
 {
     int32_t v = 70;

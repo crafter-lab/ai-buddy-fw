@@ -47,6 +47,21 @@ private:
     int _state = 0;
 };
 
+/* Reloj (0.4.0-lock1): lock face preview, analog/digital clock + playful robot eyes */
+class ClockApp: public esp_brookesia::systems::phone::App {
+public:
+    static ClockApp *requestInstance();
+    bool run(void) override;
+    bool back(void) override;
+    bool close(void) override;
+    bool resume(void) override;   /* reopened from home/recents: re-read Ajustes > Reloj, show the clock */
+    static void applySettings();
+private:
+    ClockApp();
+    static ClockApp *_instance;
+    lv_timer_t *_timer = nullptr;
+};
+
 /* Ajustes (0.3.0-base): Wi-Fi, Pantalla, Sonido, Acerca de */
 class SettingsApp: public esp_brookesia::systems::phone::App {
 public:
@@ -54,14 +69,14 @@ public:
     bool run(void) override;
     bool back(void) override;
     bool close(void) override;
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, SOUND, ABOUT };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, CLOCK, SOUND, ABOUT };
     void show(Page p);
 private:
     SettingsApp();
     static SettingsApp *_instance;
     static void pollCb(lv_timer_t *t);
     void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
-    void buildDisplay(); void buildSound(); void buildAbout();
+    void buildDisplay(); void buildClock(); void buildSound(); void buildAbout();
     void refreshWifiList(); void refreshWifiStatus();
     lv_obj_t *_page = nullptr;
     lv_obj_t *_status = nullptr;     /* per-page status label (may be null) */

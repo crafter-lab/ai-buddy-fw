@@ -81,6 +81,8 @@ static lv_obj_t *column(lv_obj_t *p, int w, int h, int y)
     return c;
 }
 
+static lv_obj_t *s_clk_btn[2];   /* Ajustes > Reloj choice buttons (valid only on Page::CLOCK) */
+
 /* ---------------------------------------------------------------- app */
 SettingsApp *SettingsApp::_instance = nullptr;
 SettingsApp *SettingsApp::requestInstance() { if (!_instance) { _instance = new SettingsApp(); } return _instance; }
@@ -119,6 +121,7 @@ bool SettingsApp::close(void)
     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
     _page = _status = _list = _ta = _sw = nullptr;
     s_confirm = nullptr;
+    s_clk_btn[0] = s_clk_btn[1] = nullptr;
     _cur = Page::MENU;
     return true;
 }
@@ -149,6 +152,7 @@ void SettingsApp::show(Page p)
     if (!_page) { return; }
     lv_obj_clean(_page);
     _status = _list = _ta = _sw = nullptr;
+    s_clk_btn[0] = s_clk_btn[1] = nullptr;
     _cur = p;
     switch (p) {
     case Page::MENU:     buildMenu(); break;
@@ -156,6 +160,7 @@ void SettingsApp::show(Page p)
     case Page::PASSWORD: buildPassword(); break;
     case Page::SAVED:    buildSaved(); break;
     case Page::DISPLAY:  buildDisplay(); break;
+    case Page::CLOCK:    buildClock(); break;
     case Page::SOUND:    buildSound(); break;
     case Page::ABOUT:    buildAbout(); break;
     }
@@ -166,6 +171,7 @@ struct MenuItem { const char *symbol; const char *text; SettingsApp::Page page; 
 static const MenuItem kMenu[] = {
     {LV_SYMBOL_WIFI, "Wi-Fi", SettingsApp::Page::WIFI},
     {LV_SYMBOL_EYE_OPEN, "Pantalla", SettingsApp::Page::DISPLAY},
+    {LV_SYMBOL_BELL, "Reloj", SettingsApp::Page::CLOCK},
     {LV_SYMBOL_VOLUME_MAX, "Sonido", SettingsApp::Page::SOUND},
     {LV_SYMBOL_LIST, "Acerca de", SettingsApp::Page::ABOUT},
 };
@@ -173,9 +179,9 @@ static const MenuItem kMenu[] = {
 void SettingsApp::buildMenu()
 {
     title(_page, "Ajustes", this, false);
-    lv_obj_t *col = column(_page, 320, 320, 100);
+    lv_obj_t *col = column(_page, 320, 312, 96);
     for (const auto &m : kMenu) {
-        lv_obj_t *r = row(col, 320, 64);
+        lv_obj_t *r = row(col, 320, 56);
         lv_obj_t *s = sym(r, m.symbol, kAccent);
         lv_obj_align(s, LV_ALIGN_LEFT_MID, 22, 0);
         lv_obj_t *l = label(r, m.text, &ab_font_hanken_22, kText);
@@ -425,6 +431,54 @@ void SettingsApp::buildDisplay()
     }, LV_EVENT_ALL, v);
     lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
     lv_obj_align(n, LV_ALIGN_CENTER, 0, 90);
+}
+
+/* ---------------------------------------------------------------- reloj (0.4.0-lock1, refs #12) */
+static void paint_clock_choice(int style)
+{
+    for (int i = 0; i < 2; i++) {
+        if (!s_clk_btn[i]) { continue; }
+        lv_obj_set_style_bg_color(s_clk_btn[i], lv_color_hex(i == style ? kAccent : kRow), 0);
+        lv_obj_t *l = lv_obj_get_child(s_clk_btn[i], 0);
+        if (l) { lv_obj_set_style_text_color(l, lv_color_hex(i == style ? 0x001018 : kText), 0); }
+    }
+}
+
+void SettingsApp::buildClock()
+{
+    title(_page, "Reloj", this, true);
+    lv_obj_t *cap = label(_page, "Esfera", &ab_font_hanken_16, kDim);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 110);
+    static const char *const kNames[2] = {"Anal\xC3\xB3gico", "Digital"};
+    for (int i = 0; i < 2; i++) {
+        s_clk_btn[i] = button(_page, kNames[i], 140, 56, kRow, kText);
+        lv_obj_align(s_clk_btn[i], LV_ALIGN_TOP_MID, i == 0 ? -76 : 76, 140);
+        lv_obj_add_event_cb(s_clk_btn[i], [](lv_event_t *e) {
+            int style = (int)(intptr_t)lv_event_get_user_data(e);
+            sys::set_clock_style(style);
+            paint_clock_choice(style);
+        }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    paint_clock_choice(sys::clock_style());
+
+    lv_obj_t *r = row(_page, 300, 64);
+    lv_obj_align(r, LV_ALIGN_TOP_MID, 0, 222);
+    lv_obj_t *l = label(r, "Segundos", &ab_font_hanken_22, kText);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 24, 0);
+    _sw = lv_switch_create(r);
+    lv_obj_set_size(_sw, 64, 34);
+    lv_obj_align(_sw, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_set_style_bg_color(_sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (sys::clock_seconds()) { lv_obj_add_state(_sw, LV_STATE_CHECKED); }
+    lv_obj_add_event_cb(_sw, [](lv_event_t *e) {
+        sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
+    }, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    lv_obj_t *n = label(_page, "Se ve en la app Reloj (y en el bloqueo, fase 2)", &ab_font_hanken_14, kDim);
+    lv_obj_set_width(n, 260);
+    lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 310);
 }
 
 void SettingsApp::buildSound()
