@@ -1,6 +1,6 @@
 # Review: #8 Design Y-lite in the 2nd-stage bootloader
 
-Status: **review only**, approved by Ignacio on 2026-12-03 ("3. dale"). Nothing in this review writes to the device, and 0x0/0x8000 were not touched.
+Status: **review only** (the plain-bootloader recovery path was executed on 2026-12-03 09:25 to 09:30 Lima with Ignacio's OK; see `docs/FLASH-0.4.0-lock2.md`. Y-lite is still NO-GO), approved by Ignacio on 2026-12-03 ("3. dale"). Nothing in this review writes to the device, and 0x0/0x8000 were not touched.
 Reviewer: Orca (Antigravity tab, **Gemini 4 Neon (High)**), read-only, 2026-12-03 08:53 Lima. Brief and full reply live in Ignacio's local `docs-council/COUNCIL-YLITE-{BRIEF,REPLY}.md`. Code under review: `firmware/launcher/bootloader_components/ab_exit/` plus `firmware/launcher/components/ai_buddy_apps/ab_boot.{c,h}`. QEMU evidence: `docs/QEMU-X8-RESULTS.md`.
 
 ## Verdict

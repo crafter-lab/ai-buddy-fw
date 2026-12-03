@@ -300,7 +300,9 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 Anotado a pedido de Ignacio. No se trabaja hasta que lo priorice; respeta el orden base primero (OS base, apps base, juegos).
 
 - **Ajustes > Almacenamiento (app base).** Gestor sobre la partición `storage`: uso por app y botón para borrar datos o partidas guardadas de cada app. Fase 3 (apps base).
-- **Cara del launcher y del buddy.** Inspirada en la cara de Watt, pero medida (forma de ojos, proporciones, tiempos de parpadeo) y redibujada de forma procedural con nuestro código, con reacciones: alegría, sorpresa, sueño. Watt no tiene licencia: nunca se copia su arte ni su código, solo se toman medidas como referencia (ver «Aprendizajes de Watt»). Fase 2 y 3.
+- **Cara del launcher y del buddy.** Reacciones: alegría, sorpresa, sueño. Ignacio quiere usar la cara original de Watt para uso personal y no comercial (su creador es amigo de la familia). Esa cara vive solo en una capa privada local en su Mac (`~/build/ai-buddy-private/watt-face/`), fuera de este repo, a la espera de un OK escrito o una licencia de su creador. En este repo no entra código ni arte de Watt: aquí solo va la versión procedural propia y el punto de enganche para la capa privada. Fase 2 y 3.
+- **Desktop app propia para instalar y actualizar el AI buddy** (idea de Ignacio, inspirada en Watt; código propio). Debe respetar la tabla Q y nunca reescribir el bootloader ni la tabla sin avisar (lección del 2026-12-03).
+- **Portar las apps de xiaozhi (MIT) como versiones propias.** xiaozhi queda instalado en `ota_0` como referencia viva; sus apps se reescriben como apps del launcher según la planificación de Ignacio, respetando la licencia MIT (aviso de copyright).
 - **Regla ultra eficiente.** `scripts/check-size.sh` corre en cada build; ningún build se da por bueno sin su informe de tamaño.
 
 ---

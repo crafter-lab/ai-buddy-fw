@@ -1,6 +1,6 @@
-# 0.4.0-lock2: flash request (NOT executed)
+# 0.4.0-lock2: flash record (EXECUTED 2026-12-03, launcher running)
 
-Status: waiting for Ignacio's explicit OK **for each step**. Nothing has been written to the device. Replaces the lock1 request (lock1 was never flashed). Orca's pre-flash verdict (OK-TO-ASK, with the must-fix items applied here) is in `docs/council/`.
+Status: **done.** lock2 is in `factory` and boots (see the history below). The plan text further down is the original request, kept for reference. Its "current device state" section was **wrong**: see the history.
 
 What it is: launcher 0.4.0-lock2 on **Brookesia 0.6** (fallback; 0.8 is no-go on table Q, spec section 14), for `factory` (0x410000) on table Q.
 Same features as lock1 (Reloj app: analog/digital clock + playful eyes, Ajustes > Reloj) plus the SWE and Orca fixes and the size diet (3.24 MB to 1.36 MB). Renders: `docs/renders/lock2-0.6/`.
@@ -11,7 +11,29 @@ Same features as lock1 (Reloj app: analog/digital clock + playful eyes, Ajustes 
 
 The binary is not in git; it sits in Ignacio's local `dist/` next to the earlier images.
 
-## Real current device state (as of 2026-12-02 23:40, Lima)
+## What really happened (2026-12-03, Lima, approved by Ignacio for each step)
+1. **08:43, read-only backup** to `~/build/ai-buddy-fw-backup/pre-lock1/`. The factory dump matched base2.
+2. **08:43, lock2 written and verified at 0x410000**, then **0xd000 to 0xf000 erased**.
+3. **08:44, boot check: the board ran Watt, not the launcher.** Read-only checks showed that Watt's desktop app (2026-12-02 ~21:30) had replaced the bootloader at 0x0 (Watt's IDF 5.5.5 build, 16 MB header) and the partition table (Arduino 16 MB: nvs 0x9000/0x5000, otadata 0xe000, app0 0x10000 Watt, app1 0x310000 empty, ffat 0x610000, coredump 0xff0000, **no factory**).
+   - The lock2 write landed in Watt's empty app1.
+   - The erase hit the last, empty page of Watt's NVS and sector 0 of Watt's otadata.
+   - Watt kept booting. Analysis and Orca's recovery plan: `docs/REVIEW-Y-lite-bootloader.md`.
+4. **09:25 to 09:29, recovery** (Ignacio OK, ota_0 = xiaozhi). Backups are local only, in `~/build/ai-buddy-fw-backup/pre-recovery/` (600 permissions, SHA256SUMS).
+   1. eFuse summary, read-only: no secure boot, no flash encryption (`SPI_BOOT_CRYPT_CNT` 0), download modes enabled, all key purposes USER.
+   2. Read-only backup of 0x0 to 0x10000, Watt app0 (3 MB, equal to `watt.bin`) and ffat (0x610000, 0x9e0000).
+   3. `pre-watt/ota0-current-full.bin` (2,981,888 B, sha256 `ea43d8af...944580c`) written and verified at 0x20000.
+   4. `pre-watt/nvs.bin` at 0x9000 and `pre-watt/nvs_ext.bin` at 0x10000, written and verified.
+   5. Assets at 0x800000 checked: internally consistent (header checksum valid, 24 files). It differs from `dist/assets-xiaozhi-v2.5.2-es-ES.bin` in 2,049 bytes across 4 sectors, so it is a different revision, not damage. Left untouched.
+   6. lock2 at 0x410000 re-verified (digest matched). Otadata 0xd000/0x2000 erased and confirmed blank.
+   7. **Last, in one command:** `write-flash --flash-mode dio --flash-freq 80m --flash-size 32MB 0x0 dist/bootloader-ALT-idf5.5.5-32MBhdr.bin 0x8000 dist/partition-table-Q.bin`, then verify-flash (digest matched). The header read back as `e9 03 02 5f`, and 0x8000 equals table Q.
+5. **09:30, boot check (summary only, the log stays local):** `SPI Flash Size: 32MB`, 8-entry table Q, "Defaulting to factory image", app loaded from 0x410000, `App version: ai-buddy-launcher-0.4.0-lock2`. 0 errors and no panic, abort or WDT in 45 s. ota_0 (xiaozhi) and factory re-verified afterwards (digest matched).
+
+Leftovers:
+- 0xf000 (`phy_init` in table Q) still holds 4 bytes from Watt's otadata. The image does not read PHY data from that partition, so this is harmless.
+- Watt's BLE bond is gone (Watt's NVS was replaced by the pre-Watt NVS).
+- Watt's native state can be restored from `pre-recovery/` if ever needed (not planned: Watt has no license).
+
+## Device state assumed by the original request (2026-12-02 23:40, Lima; WRONG, see above)
 - `ota_0` (0x20000) holds **Watt 0.2.1**, and `otadata` points to it. So the device boots Watt today, not xiaozhi and not the launcher.
 - `factory` (0x410000) holds the **launcher 0.3.0-base2** (intact, but not booted while otadata points to ota_0).
 - Backups from before Watt are in `~/build/ai-buddy-fw-backup/pre-watt/` (otadata, nvs, nvs_ext, ota_0 = xiaozhi; use `ota0-current-full.bin`, NOT `ota0-current.bin`, which is truncated by 1,904 B) and the full 32 MB dump plus slices in `~/build/ai-buddy-fw-backup/`.
