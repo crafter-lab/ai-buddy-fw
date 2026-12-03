@@ -1,0 +1,32 @@
+# Changelog
+
+Times are America/Lima. Versions are the launcher's unless noted.
+
+## 0.3.0-base2 - 2026-12-02
+- **Flashed to `factory` at 0x410000 and booting OK on 2026-12-02 at 20:15** (verify-flash passed, otadata erased so the device boots the launcher; one clean boot, no panic, Wi-Fi connected, screen and touch up; main-stack high-water mark leaves 7.9 KB of 12 KB free).
+- Fix: main task stack 3584 B -> **12288 B** (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`), plus a high-water-mark log line.
+- Image: 3,123,872 B, sha256 `2c12fd6c444b4efbb600303d3e57864a9bbd31722f4470d889cd644c066eef38`.
+- Pre-flash review by Orca (B4 FINAL): OK-TO-ASK. Plan A (factory only) executed. Plan B (xiaozhi `ab1` in ota_0) pending a separate OK.
+
+## 0.3.0-base - 2026-12-02 (bootloop, replaced)
+- Added: Ajustes (Wi-Fi shared with xiaozhi via NVS, brightness, volume, About), round status bar, navigation, SNTP clock for Lima, flash worker task, fixes from council B1/B2/B3.
+- **Root cause of the bootloop:** the main task stack was the default 3584 B but the `app_main` frame is 0x920 B because the Brookesia Stylesheet is built on the stack. The overflow corrupted the heap and surfaced as `assert block_trim_free`. Reproduced in QEMU ("stack overflow in task main" with poisoning). Earlier suspect (`SPIRAM_MALLOC_RESERVE_INTERNAL`) was wrong.
+- Why reviews missed it: B1-B3 were static diff reviews; the stack size is not in the diff and the frame size only exists in the compiled output. Lesson: run every image in QEMU before asking for a flash OK.
+- Image sha256 `46913fb8f8503b0531582eda70aab7a0d63abea3a1400a48cc07ced34d51b4fb`. Flashed once, looped, rolled back to xiaozhi.
+
+## 0.2.1-q - 2026-12-02
+- Real agent logos as pixel-art icons (`tools/icons-v021`).
+
+## 0.2.0-q - 2026-12-02
+- Roster Pana, Grok Bot, Cue, Instinct, OpenBot, Orca, T3 Code. "Hablar" uses `nvs_ext`. Hanken Grotesk fonts. Council L1 fixes. Not flashed.
+
+## 0.2.x baseline - 2026-12-02
+- Build B: minimal Brookesia phone launcher for the 1.75C on partition table Q.
+
+## xiaozhi 2.5.2-ab1 - 2026-12-02 (built, not flashed)
+- BOOT held 3 s then released returns to the factory launcher; early `MarkValid`; single-slot OTA guard; `Reboot` waits for GPIO0 high.
+- Image sha256 `35b08afe1c70e4e9b4fc9003c3fedd0119ea7559732522753a157682f5d99f85`.
+
+## Infrastructure
+- 2026-12-02: partition table Q (32 MB), bootloader built with a 32 MB header, full flash backup taken (kept outside the repo).
+- 2026-12-02: voice bridge xiaozhi.me <-> Grok Bot.
