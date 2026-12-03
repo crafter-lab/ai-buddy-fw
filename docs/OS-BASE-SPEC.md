@@ -458,7 +458,7 @@ Everything that writes to the device stays gated by Ignacio's explicit OK per st
 
 ### 13.1 References (t987u): Watt, the puck
 
-[Watt, the puck](https://watt.sourabhdaroji.com/) runs on our exact board (Waveshare ESP32-S3-Touch-AMOLED-1.75C) as a Mac companion dial. **Reference only:** no license is stated on the page; do not copy its code or assets until its repo license is checked. Ideas mapped to our phases:
+[Watt, the puck](https://watt.sourabhdaroji.com/) runs on our exact board (Waveshare ESP32-S3-Touch-AMOLED-1.75C) as a Mac companion dial. **UX reference only, no code reuse.** Repo [gizmofalcon/watt-puck](https://github.com/gizmofalcon/watt-puck) has no LICENSE (all rights reserved by default). The firmware is binary-only (`firmware/watt.bin` about 1.06 MB plus bootloader, partitions and boot_app0: an Arduino-ESP32 build with its own partition table and a web-flash manifest); no source is public. Its games folder is web HTML/JS (catch, hamlet, pants, tasks, torch, tower); the Mac app bundles media-control (BSD-3). **Do not flash Watt on our device:** it would overwrite our partition table (table Q), bootloader and launcher. Ideas mapped to our phases:
 
 | Watt idea | Our version | Phase |
 |---|---|---|
