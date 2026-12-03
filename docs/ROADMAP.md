@@ -51,6 +51,13 @@ En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin
 
 Aparcado: Mi Band 5 vía Gadgetbridge (issue #1); puerto a un smartwatch ESP32.
 
+## En GitHub
+
+- Tablero del proyecto: [crafter-lab/projects/1](https://github.com/orgs/crafter-lab/projects/1) (público). Hay vistas Tabla, Tablero y Roadmap, más una vista filtrada por cada milestone. La API no deja agrupar una vista por milestone; en el Tablero se puede agrupar a mano (Group by → Milestone). La vista Roadmap usa fechas: como los milestones no tienen fecha límite, esa vista puede verse vacía.
+- Milestones: [1. Base del OS](https://github.com/crafter-lab/ai-buddy-fw/milestone/1) · [2. Bloqueo, estados y energía](https://github.com/crafter-lab/ai-buddy-fw/milestone/2) · [3. Apps base](https://github.com/crafter-lab/ai-buddy-fw/milestone/3) · [4. Apps túnel](https://github.com/crafter-lab/ai-buddy-fw/milestone/4) · [5. App Store](https://github.com/crafter-lab/ai-buddy-fw/milestone/5) · [6. Juegos de agentes](https://github.com/crafter-lab/ai-buddy-fw/milestone/6) · [Parked](https://github.com/crafter-lab/ai-buddy-fw/milestone/7)
+- Las issues de cada entregable y de cada incógnita están enlazadas más abajo. Las issues ya existentes ([#1](https://github.com/crafter-lab/ai-buddy-fw/issues/1)), ([#2](https://github.com/crafter-lab/ai-buddy-fw/issues/2)) y ([#3](https://github.com/crafter-lab/ai-buddy-fw/issues/3)) no se reescribieron: solo cambiaron etiqueta y milestone.
+
+
 ---
 
 ## Fase 1. Base del OS
@@ -61,13 +68,13 @@ Dejar una base de sistema estable, tipo teléfono en disco redondo: Home, Ajuste
 
 ### Entregables
 
-- Spike de **esp-brookesia 0.8** (System Core + System Super) en IDF 6.x para la 1.75C, tabla Q (`factory` de 0x3f0000 en 0x410000).
-- **Respaldo:** si el spike no pasa, se sigue con Brookesia 0.6 (linaje del launcher 0.3.0 / 0.4.0) con las mismas funciones de esta fase.
-- **xiaozhi como app** dentro del launcher (`brookesia_agent_xiaozhi` 0.8.x). Se abandona el parche de cambio de ranura (ab2). El parche ab1 queda solo como imagen de recuperación.
-- **Gesto Home:** deslizar hacia arriba desde el borde inferior, en un overlay del sistema, desde cualquier app (incluido el Asistente). Gesto atrás desde el borde izquierdo; recientes al deslizar y mantener.
-- **Salida universal** al launcher o al bloqueo que **no dependa de GPIO0 / BOOT**. PWR corto lleva a LOCK desde cualquier app propia. El desliz a Home no puede ser opcional ni quedar en manos de la app.
-- Conservar lo ya estable en 0.3.0-base2 al portar a 0.8: Ajustes en español (Wi-Fi, brillo, volumen, Acerca de), barra de estado redonda (reloj, Wi-Fi, batería dentro del círculo), SNTP America/Lima.
-- Contrato de app: Home lo decide el sistema; una sola app en primer plano; trabajo de flash en una tarea obrera, no en la tarea de LVGL.
+- Spike de **esp-brookesia 0.8** (System Core + System Super) en IDF 6.x para la 1.75C, tabla Q (`factory` de 0x3f0000 en 0x410000). ([#4](https://github.com/crafter-lab/ai-buddy-fw/issues/4))
+- **Respaldo:** si el spike no pasa, se sigue con Brookesia 0.6 (linaje del launcher 0.3.0 / 0.4.0) con las mismas funciones de esta fase. ([#5](https://github.com/crafter-lab/ai-buddy-fw/issues/5))
+- **xiaozhi como app** dentro del launcher (`brookesia_agent_xiaozhi` 0.8.x). Se abandona el parche de cambio de ranura (ab2). El parche ab1 queda solo como imagen de recuperación. ([#6](https://github.com/crafter-lab/ai-buddy-fw/issues/6))
+- **Gesto Home:** deslizar hacia arriba desde el borde inferior, en un overlay del sistema, desde cualquier app (incluido el Asistente). Gesto atrás desde el borde izquierdo; recientes al deslizar y mantener. ([#7](https://github.com/crafter-lab/ai-buddy-fw/issues/7))
+- **Salida universal** al launcher o al bloqueo que **no dependa de GPIO0 / BOOT**. PWR corto lleva a LOCK desde cualquier app propia. El desliz a Home no puede ser opcional ni quedar en manos de la app. ([#8](https://github.com/crafter-lab/ai-buddy-fw/issues/8))
+- Conservar lo ya estable en 0.3.0-base2 al portar a 0.8: Ajustes en español (Wi-Fi, brillo, volumen, Acerca de), barra de estado redonda (reloj, Wi-Fi, batería dentro del círculo), SNTP America/Lima. ([#9](https://github.com/crafter-lab/ai-buddy-fw/issues/9))
+- Contrato de app: Home lo decide el sistema; una sola app en primer plano; trabajo de flash en una tarea obrera, no en la tarea de LVGL. ([#10](https://github.com/crafter-lab/ai-buddy-fw/issues/10))
 
 ### Listo cuando
 
@@ -82,9 +89,9 @@ Dejar una base de sistema estable, tipo teléfono en disco redondo: Home, Ajuste
 
 ### Incógnitas
 
-- Veredicto del spike 0.8: tamaño frente a la ranura, cáscara cuadrada en panel redondo, techo de RAM interna (audio, Opus, AFE, Wi-Fi y TLS).
-- Si hace falta mover pilas y buffers de mbedtls a PSRAM para que xiaozhi quepa como app.
-- Cómo forzar la salida de un firmware de terceros en una ranura que ignore PWR (queda atado a la fase 5). En las apps del launcher, PWR y el gesto bastan.
+- Veredicto del spike 0.8: tamaño frente a la ranura, cáscara cuadrada en panel redondo, techo de RAM interna (audio, Opus, AFE, Wi-Fi y TLS). ([#42](https://github.com/crafter-lab/ai-buddy-fw/issues/42))
+- Si hace falta mover pilas y buffers de mbedtls a PSRAM para que xiaozhi quepa como app. ([#43](https://github.com/crafter-lab/ai-buddy-fw/issues/43))
+- Cómo forzar la salida de un firmware de terceros en una ranura que ignore PWR (queda atado a la fase 5). En las apps del launcher, PWR y el gesto bastan. ([#44](https://github.com/crafter-lab/ai-buddy-fw/issues/44))
 
 ---
 
@@ -96,17 +103,17 @@ El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se 
 
 ### Entregables
 
-- Estados: OFF, LOCK, LAUNCHER, APP. El arranque va a LOCK. El launcher se alcanza desde el bloqueo (desliz o toque).
-- **Ajustes > Reloj:** estilo **analógico B/N** o **digital**; segundos sí o no (apagados por defecto); brillo de siempre encendido; tiempo de la cara; acción del toque.
-- Reloj analógico: fondo negro, manecillas y 12 marcas blancas, sin búfer a pantalla completa, redibujo 1 Hz o 1/min si no hay segundos, desplazamiento de 1 a 2 px por minuto contra el quemado del AMOLED.
-- Reloj digital (layout de referencia en 466×466): HH y MM apilados a la izquierda, grandes; a la derecha icono del tiempo, fecha `MM·DD` y temperatura. El tiempo y la temperatura llegan **solo por el puente**; si no hay datos, se ocultan. Variante AOD: sin icono de color y sin temperatura, dígitos y fecha en gris claro, el resto negro. Subconjunto LVGL de dígitos más `·°:`.
-- **Cara RoboEyes blanca**, reimplementada en limpio (ver licencia abajo): por defecto alegre y juguetona, con parpadeos y miradas en reposo. Ánimos ligados al estado del agente (escuchar, pensar, listo, error, espera de aprobación).
-- El **botón lateral recorre caras**, al estilo de Watt pero con implementación propia: reloj, cara, temporizador de enfoque, dados. Tiempos de transición: usar como partida los valores de referencia de la sección de aprendizajes.
-- PWR corto: de cualquier estado a LOCK (pantalla encendida); en LOCK, a OFF. PWR largo (~1,5 s): menú de apagado. El corte forzado a 4 s ya está en el hardware.
+- Estados: OFF, LOCK, LAUNCHER, APP. El arranque va a LOCK. El launcher se alcanza desde el bloqueo (desliz o toque). ([#11](https://github.com/crafter-lab/ai-buddy-fw/issues/11))
+- **Ajustes > Reloj:** estilo **analógico B/N** o **digital**; segundos sí o no (apagados por defecto); brillo de siempre encendido; tiempo de la cara; acción del toque. ([#12](https://github.com/crafter-lab/ai-buddy-fw/issues/12))
+- Reloj analógico: fondo negro, manecillas y 12 marcas blancas, sin búfer a pantalla completa, redibujo 1 Hz o 1/min si no hay segundos, desplazamiento de 1 a 2 px por minuto contra el quemado del AMOLED. ([#13](https://github.com/crafter-lab/ai-buddy-fw/issues/13))
+- Reloj digital (layout de referencia en 466×466): HH y MM apilados a la izquierda, grandes; a la derecha icono del tiempo, fecha `MM·DD` y temperatura. El tiempo y la temperatura llegan **solo por el puente**; si no hay datos, se ocultan. Variante AOD: sin icono de color y sin temperatura, dígitos y fecha en gris claro, el resto negro. Subconjunto LVGL de dígitos más `·°:`. ([#14](https://github.com/crafter-lab/ai-buddy-fw/issues/14))
+- **Cara RoboEyes blanca**, reimplementada en limpio (ver licencia abajo): por defecto alegre y juguetona, con parpadeos y miradas en reposo. Ánimos ligados al estado del agente (escuchar, pensar, listo, error, espera de aprobación). ([#15](https://github.com/crafter-lab/ai-buddy-fw/issues/15))
+- El **botón lateral recorre caras**, al estilo de Watt pero con implementación propia: reloj, cara, temporizador de enfoque, dados. Tiempos de transición: usar como partida los valores de referencia de la sección de aprendizajes. ([#16](https://github.com/crafter-lab/ai-buddy-fw/issues/16))
+- PWR corto: de cualquier estado a LOCK (pantalla encendida); en LOCK, a OFF. PWR largo (~1,5 s): menú de apagado. El corte forzado a 4 s ya está en el hardware. ([#17](https://github.com/crafter-lab/ai-buddy-fw/issues/17))
 - BOOT corto en LOCK o LAUNCHER: abre el Asistente y empieza a escuchar. En una app, dispara la acción declarada en el manifiesto.
-- Plan de energía: atenuar a los 15 s sin toque (salvo el Asistente mientras escucha); LOCK a brillo bajo; OFF apaga el AMOLED y pasa a light sleep cuando no hay trabajo. USB presente pausa el apagado. Sin barridos de Wi-Fi en LOCK ni OFF.
+- Plan de energía: atenuar a los 15 s sin toque (salvo el Asistente mientras escucha); LOCK a brillo bajo; OFF apaga el AMOLED y pasa a light sleep cuando no hay trabajo. USB presente pausa el apagado. Sin barridos de Wi-Fi en LOCK ni OFF. ([#18](https://github.com/crafter-lab/ai-buddy-fw/issues/18))
 - **PIN: después**, no en esta fase.
-- Giroscopio QMI8658: medir el ruido de gz en el aparato antes de fijar el detent. En esta fase, gestos que vivan en las caras (agitar para los dados, giro para el temporizador). Levantar como puntero y voltear para silenciar se cierran en la fase 3, junto al canal con el Mac.
+- Giroscopio QMI8658: medir el ruido de gz en el aparato antes de fijar el detent. En esta fase, gestos que vivan en las caras (agitar para los dados, giro para el temporizador). Levantar como puntero y voltear para silenciar se cierran en la fase 3, junto al canal con el Mac. ([#19](https://github.com/crafter-lab/ai-buddy-fw/issues/19))
 
 **Licencia de la cara:** RoboEyes (FluxGarage) es GPL-3.0. Copiar su código haría GPL-3.0 todo el firmware. Nuestra cara es una reimplementación en limpio del aspecto, a partir de la descripción pública de formas y ánimos, sin leer ni copiar el fuente. Se mantiene así, o se decide de forma explícita licenciar el firmware como GPL-3.0.
 
@@ -123,10 +130,10 @@ El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se 
 
 ### Incógnitas
 
-- Si la IRQ del AXP2101 llega a un GPIO del ESP32 (hace falta para despertar con PWR en light sleep).
-- Consumo real en LOCK y OFF (medición con amperímetro USB, en el lado de Ignacio).
-- Umbral de detent del gyro (medir ruido de gz antes de fijarlo).
-- Si el conjunto juguetón de la cara y el digital ya cableados en el prototipo entran en el presupuesto de flash con el subconjunto de fuentes.
+- Si la IRQ del AXP2101 llega a un GPIO del ESP32 (hace falta para despertar con PWR en light sleep). ([#45](https://github.com/crafter-lab/ai-buddy-fw/issues/45))
+- Consumo real en LOCK y OFF (medición con amperímetro USB, en el lado de Ignacio). ([#46](https://github.com/crafter-lab/ai-buddy-fw/issues/46))
+- Umbral de detent del gyro (medir ruido de gz antes de fijarlo). ([#47](https://github.com/crafter-lab/ai-buddy-fw/issues/47))
+- Si el conjunto juguetón de la cara y el digital ya cableados en el prototipo entran en el presupuesto de flash con el subconjunto de fuentes. ([#48](https://github.com/crafter-lab/ai-buddy-fw/issues/48))
 
 ---
 
@@ -138,16 +145,16 @@ Hablar con los agentes y aprobar lo que piden, en el aparato, por un túnel dire
 
 ### Entregables
 
-- **App de agentes** (tap-hablar-tap). Estados visibles: Listo, Escuchando, Enviando, Esperando, Respuesta, Error (motivo corto), Sin conexión.
-- **Voz a texto en el host** (Mac o box), no en el aparato. Al agente solo llega texto. Autostop de partida: 20 s de silencio o 5 min en total. Deslizar descarta lo dicho, sin dejar registro de contenido.
-- **Hook genérico de aprobación** para todos los agentes, al estilo de un `PermissionRequest` (como el de Claude Code, reimplementado por nosotros): el aparato muestra el comando o la acción; tocar permite; girar atrás deniega; si nadie responde, el hook no decide (falla seguro) y el agente pregunta como siempre. Los encargos de voz no aprueban nada.
-- **Túnel WSS directo** al puente (decisión D6), con autenticación por dispositivo. El token vive fuera del repo y no se imprime.
-- **Ajustes > Entorno IA:** primarios = Maritime (Linux Bots + Android remoto), el Mac de Ignacio, el ordenador de Grok Bot. Cua solo como caja aislada opcional en el Mac, apagada por defecto.
-- **Protocolo de línea propio** sobre BLE estilo NUS (y/o el mismo WSS del puente): mensajes cortos con tipo y campos, no la gramática de Watt. Cada evento de entrada cabe en poco más de 20 B.
-- **Emparejamiento ECDH P-256:** el aparato muestra números y se confirman girando hasta cada uno (SAS), o un QR que lee el Mac. 3 intentos. Reconexión con desafío HMAC. Entrada a emparejar: mantener la pantalla ~2 s o una acción en Ajustes.
-- Gestos de aparato ya medidos como lenguaje de entrada: girar, levantar como puntero, voltear para silenciar (reimplementados, con nuestra estética).
-- Historial reciente por agente, visible sin red. Canal de enrutado: xiaozhi + router del box (`hablar_con_agente` / `respuesta_agente`), no un hook atado a un solo proveedor.
-- Opcional, no bloqueante: un helper propio de Mac (no Watt) que hable nuestro protocolo o el WSS, para hooks locales.
+- **App de agentes** (tap-hablar-tap). Estados visibles: Listo, Escuchando, Enviando, Esperando, Respuesta, Error (motivo corto), Sin conexión. ([#20](https://github.com/crafter-lab/ai-buddy-fw/issues/20))
+- **Voz a texto en el host** (Mac o box), no en el aparato. Al agente solo llega texto. Autostop de partida: 20 s de silencio o 5 min en total. Deslizar descarta lo dicho, sin dejar registro de contenido. ([#21](https://github.com/crafter-lab/ai-buddy-fw/issues/21))
+- **Hook genérico de aprobación** para todos los agentes, al estilo de un `PermissionRequest` (como el de Claude Code, reimplementado por nosotros): el aparato muestra el comando o la acción; tocar permite; girar atrás deniega; si nadie responde, el hook no decide (falla seguro) y el agente pregunta como siempre. Los encargos de voz no aprueban nada. ([#22](https://github.com/crafter-lab/ai-buddy-fw/issues/22))
+- **Túnel WSS directo** al puente (decisión D6), con autenticación por dispositivo. El token vive fuera del repo y no se imprime. ([#23](https://github.com/crafter-lab/ai-buddy-fw/issues/23))
+- **Ajustes > Entorno IA:** primarios = Maritime (Linux Bots + Android remoto), el Mac de Ignacio, el ordenador de Grok Bot. Cua solo como caja aislada opcional en el Mac, apagada por defecto. ([#24](https://github.com/crafter-lab/ai-buddy-fw/issues/24))
+- **Protocolo de línea propio** sobre BLE estilo NUS (y/o el mismo WSS del puente): mensajes cortos con tipo y campos, no la gramática de Watt. Cada evento de entrada cabe en poco más de 20 B. ([#25](https://github.com/crafter-lab/ai-buddy-fw/issues/25))
+- **Emparejamiento ECDH P-256:** el aparato muestra números y se confirman girando hasta cada uno (SAS), o un QR que lee el Mac. 3 intentos. Reconexión con desafío HMAC. Entrada a emparejar: mantener la pantalla ~2 s o una acción en Ajustes. ([#26](https://github.com/crafter-lab/ai-buddy-fw/issues/26))
+- Gestos de aparato ya medidos como lenguaje de entrada: girar, levantar como puntero, voltear para silenciar (reimplementados, con nuestra estética). ([#27](https://github.com/crafter-lab/ai-buddy-fw/issues/27))
+- Historial reciente por agente, visible sin red. Canal de enrutado: xiaozhi + router del box (`hablar_con_agente` / `respuesta_agente`), no un hook atado a un solo proveedor. ([#28](https://github.com/crafter-lab/ai-buddy-fw/issues/28))
+- Opcional, no bloqueante: un helper propio de Mac (no Watt) que hable nuestro protocolo o el WSS, para hooks locales. ([#29](https://github.com/crafter-lab/ai-buddy-fw/issues/29))
 
 La plantilla de agentes prevista (se pueden ir cerrando uno a uno): Grok Bot, Orca, Pana/Hermes, T3 Code, Instinct, Cue, OpenBot. El primero en extremo a extremo es Grok Bot.
 
@@ -163,11 +170,11 @@ La plantilla de agentes prevista (se pueden ir cerrando uno a uno): Grok Bot, Or
 
 ### Incógnitas
 
-- Dónde vive el historial: en almacenamiento del launcher (recomendado para empezar, sin servicio expuesto) o en un relay autenticado (hace falta OK, porque implica un servicio alcanzable).
-- Con xiaozhi ya dentro del launcher, el esquema viejo "escribir y volver de `ota_0`" deja de aplicar: hay que definir el bus interno de historial.
-- Orden y alcance de los agentes tras Grok Bot; sesiones en lista blanca (Orca) y perfiles restringidos (Hermes), solo con datos que dé Ignacio.
-- Helper de Mac: ¿entra en esta fase o después?
-- Puerto, empaquetado y API estable del hook genérico (el de referencia es un evento tipo `PermissionRequest` en local, falla seguro).
+- Dónde vive el historial: en almacenamiento del launcher (recomendado para empezar, sin servicio expuesto) o en un relay autenticado (hace falta OK, porque implica un servicio alcanzable). ([#49](https://github.com/crafter-lab/ai-buddy-fw/issues/49))
+- Con xiaozhi ya dentro del launcher, el esquema viejo "escribir y volver de `ota_0`" deja de aplicar: hay que definir el bus interno de historial. ([#49](https://github.com/crafter-lab/ai-buddy-fw/issues/49))
+- Orden y alcance de los agentes tras Grok Bot; sesiones en lista blanca (Orca) y perfiles restringidos (Hermes), solo con datos que dé Ignacio. ([#50](https://github.com/crafter-lab/ai-buddy-fw/issues/50))
+- Helper de Mac: ¿entra en esta fase o después? ([#51](https://github.com/crafter-lab/ai-buddy-fw/issues/51))
+- Puerto, empaquetado y API estable del hook genérico (el de referencia es un evento tipo `PermissionRequest` en local, falla seguro). ([#52](https://github.com/crafter-lab/ai-buddy-fw/issues/52))
 
 ---
 
@@ -179,10 +186,10 @@ Granola, Beeper y un lector ligero en el aparato, como clientes delgados. El apa
 
 ### Entregables
 
-- Un renderizador genérico de documentos de UI (lista, texto, botón, imagen, progreso) sobre el túnel WSS de la fase 3. Es también el nivel "puente" del Store.
-- **Granola:** reuniones recientes, resumen, preguntar por voz a través del MCP de Granola en el puente.
-- **Beeper:** lista de chats, últimos mensajes (solo texto), dictar una respuesta; **enviar exige un toque** en el aparato. El token de Beeper no sale del puente ni entra en este repo.
-- **Lector:** el puente trae la URL, extrae el texto legible y devuelve páginas de texto más, como máximo, una imagen ya escalada a 466 px. Enlaces numerados, se abren con un toque. No hay motor de navegador ni JavaScript en el aparato.
+- Un renderizador genérico de documentos de UI (lista, texto, botón, imagen, progreso) sobre el túnel WSS de la fase 3. Es también el nivel "puente" del Store. ([#30](https://github.com/crafter-lab/ai-buddy-fw/issues/30))
+- **Granola:** reuniones recientes, resumen, preguntar por voz a través del MCP de Granola en el puente. ([#31](https://github.com/crafter-lab/ai-buddy-fw/issues/31))
+- **Beeper:** lista de chats, últimos mensajes (solo texto), dictar una respuesta; **enviar exige un toque** en el aparato. El token de Beeper no sale del puente ni entra en este repo. ([#32](https://github.com/crafter-lab/ai-buddy-fw/issues/32))
+- **Lector:** el puente trae la URL, extrae el texto legible y devuelve páginas de texto más, como máximo, una imagen ya escalada a 466 px. Enlaces numerados, se abren con un toque. No hay motor de navegador ni JavaScript en el aparato. ([#33](https://github.com/crafter-lab/ai-buddy-fw/issues/33))
 - Cualquier envío o acción hacia afuera pide toque físico. Los encargos de voz no confirman.
 
 ### Listo cuando
@@ -195,9 +202,9 @@ Granola, Beeper y un lector ligero en el aparato, como clientes delgados. El apa
 
 ### Incógnitas
 
-- Tamaño final del renderizador genérico en flash y RAM.
-- Formato exacto del documento de UI (se propone JSON declarativo de pocos KB por pantalla).
-- Qué cuenta como "N mensajes" por chat y la lista blanca de operaciones en el puente.
+- Tamaño final del renderizador genérico en flash y RAM. ([#53](https://github.com/crafter-lab/ai-buddy-fw/issues/53))
+- Formato exacto del documento de UI (se propone JSON declarativo de pocos KB por pantalla). ([#53](https://github.com/crafter-lab/ai-buddy-fw/issues/53))
+- Qué cuenta como "N mensajes" por chat y la lista blanca de operaciones en el puente. ([#54](https://github.com/crafter-lab/ai-buddy-fw/issues/54))
 
 ---
 
@@ -209,14 +216,14 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 
 ### Entregables
 
-- Tres niveles:
+- Tres niveles: ([#34](https://github.com/crafter-lab/ai-buddy-fw/issues/34))
   - **Puente:** la UI se pinta desde documentos que manda el puente. Sin código nativo nuevo. Primeras en salir (Granola, Beeper, lector, consolas de agentes).
   - **Script:** paquete (Lua o JS, WASM después) en un runtime acotado, heap en PSRAM, sin acceso crudo a flash ni nvs.
   - **Firmware completo:** una imagen entera para una ranura. Caso raro, con desgaste y tiempo de copia. Watt es el **primer candidato** de este nivel, solo si el autor lo permite y el build respeta la tabla Q (no sustituye la nuestra). Sin ese permiso, el mecanismo se prueba con imágenes nuestras.
-- Formato de paquete (propuesta `.abp`), firma ECDSA P-256, permisos concedidos con un toque al instalar, instalación atómica y un rollback.
-- Catálogo fuera del aparato (`index.json` en un Release o Pages de `crafter-lab`, o en el box). El puente filtra compatibilidad y descarga; el aparato verifica hash y firma.
-- Contrato de **salida universal** para el nivel firmware completo: el paquete documenta y respeta un retorno al launcher que no dependa de GPIO0 (por ejemplo PWR, o una política de `otadata`). Si un firmware de terceros la ignora, no se publica en el catálogo.
-- **Instalador web** (Chrome/Edge Web Serial, estilo esp-web-tools): después de que el Store esté en pie. Grabar sigue exigiendo OK explícito.
+- Formato de paquete (propuesta `.abp`), firma ECDSA P-256, permisos concedidos con un toque al instalar, instalación atómica y un rollback. ([#35](https://github.com/crafter-lab/ai-buddy-fw/issues/35))
+- Catálogo fuera del aparato (`index.json` en un Release o Pages de `crafter-lab`, o en el box). El puente filtra compatibilidad y descarga; el aparato verifica hash y firma. ([#36](https://github.com/crafter-lab/ai-buddy-fw/issues/36))
+- Contrato de **salida universal** para el nivel firmware completo: el paquete documenta y respeta un retorno al launcher que no dependa de GPIO0 (por ejemplo PWR, o una política de `otadata`). Si un firmware de terceros la ignora, no se publica en el catálogo. ([#37](https://github.com/crafter-lab/ai-buddy-fw/issues/37))
+- **Instalador web** (Chrome/Edge Web Serial, estilo esp-web-tools): después de que el Store esté en pie. Grabar sigue exigiendo OK explícito. ([#38](https://github.com/crafter-lab/ai-buddy-fw/issues/38))
 
 ### Listo cuando
 
@@ -228,11 +235,11 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 
 ### Incógnitas
 
-- Quién aloja el catálogo y quién puede publicar (hace falta decisión de Ignacio).
-- Custodia de la clave de firma.
-- Permiso del autor de Watt, o se descarta como entrada del Store y solo queda la referencia de uso.
-- Cómo imponer la salida universal si un binario de terceros ignora PWR (¿solo política de catálogo, o algo en bootloader/PMU?).
-- Cambiar `storage` a LittleFS en el primer montaje (no exige cambiar la tabla).
+- Quién aloja el catálogo y quién puede publicar (hace falta decisión de Ignacio). ([#55](https://github.com/crafter-lab/ai-buddy-fw/issues/55))
+- Custodia de la clave de firma. ([#56](https://github.com/crafter-lab/ai-buddy-fw/issues/56))
+- Permiso del autor de Watt, o se descarta como entrada del Store y solo queda la referencia de uso. ([#57](https://github.com/crafter-lab/ai-buddy-fw/issues/57))
+- Cómo imponer la salida universal si un binario de terceros ignora PWR (¿solo política de catálogo, o algo en bootloader/PMU?). ([#44](https://github.com/crafter-lab/ai-buddy-fw/issues/44))
+- Cambiar `storage` a LittleFS en el primer montaje (no exige cambiar la tabla). ([#58](https://github.com/crafter-lab/ai-buddy-fw/issues/58))
 - D8 decía "primero apps puente": encaja con este plan (se publican primero), no abre un cuarto nivel.
 
 ---
@@ -245,10 +252,10 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 
 ### Entregables
 
-- **Mascota tipo PokePET** con skins de los agentes de Ignacio (issue #2). La actividad de los agentes (encargos resueltos, rachas) puede alimentar a la mascota. Arte propio, sin sprites con marca ajena.
-- **Tilt-a-tron**, empezando por **Echo** (issue #3). El resto de esa familia puede entrar después, como paquetes aparte.
-- Un juego redondo **offline** cuando el puente no está (idea: pong circular u otro mínimo), para que el aparato no quede mudo.
-- Pocas **caras genéricas parametrizables** nuestras (bola, medidor, panel, radar) que un juego script pueda manejar por mensajes. No se portan Torch, Pants, Catch, Tasks, Hamlet ni Tower.
+- **Mascota tipo PokePET** con skins de los agentes de Ignacio (([#2](https://github.com/crafter-lab/ai-buddy-fw/issues/2))). La actividad de los agentes (encargos resueltos, rachas) puede alimentar a la mascota. Arte propio, sin sprites con marca ajena.
+- **Tilt-a-tron**, empezando por **Echo** (([#3](https://github.com/crafter-lab/ai-buddy-fw/issues/3))). El resto de esa familia puede entrar después, como paquetes aparte.
+- Un juego redondo **offline** cuando el puente no está (idea: pong circular u otro mínimo), para que el aparato no quede mudo. ([#39](https://github.com/crafter-lab/ai-buddy-fw/issues/39))
+- Pocas **caras genéricas parametrizables** nuestras (bola, medidor, panel, radar) que un juego script pueda manejar por mensajes. No se portan Torch, Pants, Catch, Tasks, Hamlet ni Tower. ([#40](https://github.com/crafter-lab/ai-buddy-fw/issues/40))
 - Ideas anteriores (podómetro con la IMU, un radar de encargos pendientes) pueden alimentar la mascota o una cara nuestra. Ya no son entregables con marca de Tamagotchi, Pokéwalker o Dragon Radar.
 
 ### Listo cuando
@@ -260,17 +267,17 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 
 ### Incógnitas
 
-- Qué agentes y skins salen primero.
-- Nivel del paquete (script en el aparato vs puente) para la mascota y para Echo.
-- Presupuesto de PSRAM para sprites.
-- Licencias de arte: hay que encargar o dibujar en limpio.
+- Qué agentes y skins salen primero. ([#59](https://github.com/crafter-lab/ai-buddy-fw/issues/59))
+- Nivel del paquete (script en el aparato vs puente) para la mascota y para Echo. ([#60](https://github.com/crafter-lab/ai-buddy-fw/issues/60))
+- Presupuesto de PSRAM para sprites. ([#61](https://github.com/crafter-lab/ai-buddy-fw/issues/61))
+- Licencias de arte: hay que encargar o dibujar en limpio. ([#62](https://github.com/crafter-lab/ai-buddy-fw/issues/62))
 
 ---
 
 ## Aparcado
 
-- **Mi Band 5 vía Gadgetbridge** (issue #1).
-- **Puerto a un smartwatch ESP32.** El módulo de cara de bloqueo ya está pensado en función del diámetro, sin API de placa dentro, para poder recompilarlo pasando el lado corto como diámetro.
+- **Mi Band 5 vía Gadgetbridge** (([#1](https://github.com/crafter-lab/ai-buddy-fw/issues/1))).
+- **Puerto a un smartwatch ESP32.** El módulo de cara de bloqueo ya está pensado en función del diámetro, sin API de placa dentro, para poder recompilarlo pasando el lado corto como diámetro. ([#41](https://github.com/crafter-lab/ai-buddy-fw/issues/41))
 
 No se trabaja en lo aparcado hasta que Ignacio lo saque del estacionamiento.
 
@@ -333,5 +340,5 @@ Tiempos de referencia (unidad 466, a adaptar):
 
 ### Licencia de este repo
 
-Aún no hay un archivo LICENSE en ai-buddy-fw. Hay que elegir una (candidatas habituales: MIT o Apache-2.0) antes de que lleguen contribuidores. No se decide en este documento.
+Este repositorio usa la licencia MIT, copyright Ignacio Velasquez / crafter-lab, 2026. Ver [LICENSE](../LICENSE). Watt, the puck, no está cubierto por esa licencia (solo referencia; ver la nota al inicio).
 
