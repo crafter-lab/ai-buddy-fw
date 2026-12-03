@@ -1,0 +1,76 @@
+# ---------------------------------------------------------------------------
+# ai-buddy-fw .gitignore
+# Rule of thumb: git holds source, patches, docs and manifests. Binaries go to
+# GitHub Releases, secrets and device dumps never leave the machine.
+# ---------------------------------------------------------------------------
+
+# --- Flash backups, slices, NVS dumps (contain Wi-Fi credentials) -----------
+ai-buddy-fw-backup/
+**/ai-buddy-fw-backup/
+*full-32MB*
+*full-32mb*
+slices/
+**/slices/
+*nvs*.bin
+*nvs*.dump
+*otadata*.bin
+flash-*.bin
+read-flash*
+*.dump
+
+# --- Serial / build / run logs (serial logs contain the Wi-Fi SSID) ---------
+logs/
+**/logs/
+*.log
+*.log.bin
+serial-*.txt
+
+# --- Secrets and tokens -----------------------------------------------------
+.secrets/
+**/.secrets/
+*.env
+.env*
+xiaozhi.env
+voz-watch.env
+*token*
+*.pem
+*.key
+id_rsa*
+credentials*
+
+# --- Build products and downloaded deps -------------------------------------
+build/
+**/build/
+build-*/
+managed_components/
+**/managed_components/
+.venv*/
+**/.venv*/
+__pycache__/
+*.pyc
+dist-*/
+sdkconfig
+sdkconfig.old
+CMakeCache.txt
+.cache/
+.DS_Store
+
+# --- Vendored upstream checkouts (tracked as pinned commits + patches) ------
+firmware/launcher/components/brookesia_core/
+src/
+work/
+research/
+qemu-tools/
+tmp/
+
+# --- Binaries: images go to GitHub Releases, integrity lives in dist/ -------
+*.bin
+*.elf
+*.map
+*.tgz
+*.tar
+*.tar.gz
+*.zip
+# Keep the manifests that describe the binaries
+!dist/SHA256SUMS
+!dist/IMAGE-INFO.txt
