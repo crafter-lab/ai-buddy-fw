@@ -123,16 +123,22 @@ static int32_t ext_get_i32(const char *key, int32_t def)
     });
     return v;
 }
-static void ext_set_i32(const char *key, int32_t v)
+/* true only when the value was committed to nvs_ext; every failure is logged (SWE review item 5) */
+static bool ext_set_i32(const char *key, int32_t v)
 {
+    bool ok = false;
     flash_call([&] {
-        if (!ext_init()) { return; }
+        if (!ext_init()) { ESP_UTILS_LOGW("nvs_ext not available, '%s' not saved", key); return; }
         nvs_handle_t h;
-        if (nvs_open_from_partition(kExtPart, kExtNs, NVS_READWRITE, &h) == ESP_OK) {
-            if (nvs_set_i32(h, key, v) == ESP_OK) { nvs_commit(h); }
-            nvs_close(h);
-        }
+        esp_err_t e = nvs_open_from_partition(kExtPart, kExtNs, NVS_READWRITE, &h);
+        if (e != ESP_OK) { ESP_UTILS_LOGW("nvs_ext open failed (%s), '%s' not saved", esp_err_to_name(e), key); return; }
+        e = nvs_set_i32(h, key, v);
+        if (e == ESP_OK) { e = nvs_commit(h); }
+        nvs_close(h);
+        if (e != ESP_OK) { ESP_UTILS_LOGW("nvs_ext write failed (%s), '%s' not saved", esp_err_to_name(e), key); return; }
+        ok = true;
     });
+    return ok;
 }
 
 /* ------------------------------------------------------------------ shared "nvs" (xiaozhi) */
@@ -578,9 +584,9 @@ void set_brightness(int pct)
 /* RAM cache: the choice applies at once even if nvs_ext cannot be written */
 static int s_clk_style = -1, s_clk_sec = -1;
 int clock_style() { if (s_clk_style < 0) { s_clk_style = ext_get_i32("clk_style", 0) == 1 ? 1 : 0; } return s_clk_style; }
-void set_clock_style(int style) { s_clk_style = style == 1 ? 1 : 0; ext_set_i32("clk_style", s_clk_style); }
+bool set_clock_style(int style) { int v = style == 1 ? 1 : 0; s_clk_style = v; return ext_set_i32("clk_style", v); }
 bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0) != 0 ? 1 : 0; } return s_clk_sec != 0; }
-void set_clock_seconds(bool on) { s_clk_sec = on ? 1 : 0; ext_set_i32("clk_sec", s_clk_sec); }
+bool set_clock_seconds(bool on) { int v = on ? 1 : 0; s_clk_sec = v; return ext_set_i32("clk_sec", v); }
 int volume()
 {
     int32_t v = 70;

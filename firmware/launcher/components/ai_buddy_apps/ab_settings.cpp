@@ -17,7 +17,7 @@
 #include "ai_buddy_apps.hpp"
 #include "ab_system.hpp"
 
-extern "C" const lv_image_dsc_t ab_icon_ajustes_112;
+#include "ab_icons.h"
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -81,7 +81,8 @@ static lv_obj_t *column(lv_obj_t *p, int w, int h, int y)
     return c;
 }
 
-static lv_obj_t *s_clk_btn[2];   /* Ajustes > Reloj choice buttons (valid only on Page::CLOCK) */
+static lv_obj_t *s_clk_btn[2];
+static lv_obj_t *s_clk_err;       /* "No se pudo guardar" notice on Page::CLOCK */   /* Ajustes > Reloj choice buttons (valid only on Page::CLOCK) */
 
 /* ---------------------------------------------------------------- app */
 SettingsApp *SettingsApp::_instance = nullptr;
@@ -121,7 +122,7 @@ bool SettingsApp::close(void)
     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
     _page = _status = _list = _ta = _sw = nullptr;
     s_confirm = nullptr;
-    s_clk_btn[0] = s_clk_btn[1] = nullptr;
+    s_clk_btn[0] = s_clk_btn[1] = s_clk_err = nullptr;
     _cur = Page::MENU;
     return true;
 }
@@ -152,7 +153,7 @@ void SettingsApp::show(Page p)
     if (!_page) { return; }
     lv_obj_clean(_page);
     _status = _list = _ta = _sw = nullptr;
-    s_clk_btn[0] = s_clk_btn[1] = nullptr;
+    s_clk_btn[0] = s_clk_btn[1] = s_clk_err = nullptr;
     _cur = p;
     switch (p) {
     case Page::MENU:     buildMenu(); break;
@@ -444,6 +445,12 @@ static void paint_clock_choice(int style)
     }
 }
 
+static void clock_saved(bool ok)
+{
+    if (!s_clk_err) { return; }
+    if (ok) { lv_obj_add_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN); }
+}
+
 void SettingsApp::buildClock()
 {
     title(_page, "Reloj", this, true);
@@ -455,7 +462,7 @@ void SettingsApp::buildClock()
         lv_obj_align(s_clk_btn[i], LV_ALIGN_TOP_MID, i == 0 ? -76 : 76, 140);
         lv_obj_add_event_cb(s_clk_btn[i], [](lv_event_t *e) {
             int style = (int)(intptr_t)lv_event_get_user_data(e);
-            sys::set_clock_style(style);
+            clock_saved(sys::set_clock_style(style));
             paint_clock_choice(style);
         }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
@@ -471,7 +478,7 @@ void SettingsApp::buildClock()
     lv_obj_set_style_bg_color(_sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
     if (sys::clock_seconds()) { lv_obj_add_state(_sw, LV_STATE_CHECKED); }
     lv_obj_add_event_cb(_sw, [](lv_event_t *e) {
-        sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
+        clock_saved(sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
     }, LV_EVENT_VALUE_CHANGED, nullptr);
 
     lv_obj_t *n = label(_page, "Se ve en la app Reloj (y en el bloqueo, fase 2)", &ab_font_hanken_14, kDim);
@@ -479,6 +486,13 @@ void SettingsApp::buildClock()
     lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 310);
+
+    s_clk_err = label(_page, "No se pudo guardar (se aplica hasta reiniciar)", &ab_font_hanken_14, 0xFF6B6B);
+    lv_obj_set_width(s_clk_err, 260);
+    lv_label_set_long_mode(s_clk_err, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_clk_err, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_clk_err, LV_ALIGN_TOP_MID, 0, 352);
+    lv_obj_add_flag(s_clk_err, LV_OBJ_FLAG_HIDDEN);
 }
 
 void SettingsApp::buildSound()

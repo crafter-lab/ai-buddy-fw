@@ -12,7 +12,7 @@
 #include "ab_system.hpp"
 #include "ab_lockface.h"
 
-extern "C" const lv_image_dsc_t ab_icon_reloj_112;
+#include "ab_icons.h"
 
 using namespace esp_brookesia;
 namespace ai_buddy {
@@ -26,8 +26,12 @@ static void push_time()
     time_t now = time(nullptr);
     struct tm t = {};
     localtime_r(&now, &t);
-    ab_lockface_set_time(t.tm_hour, t.tm_min, t.tm_sec);
-    if (sys::time_synced()) { ab_lockface_set_date(t.tm_mon + 1, t.tm_mday); }
+    /* no fake time (SWE review item 1): until SNTP synced, or an RTC that already holds a 2026+ date, show "--:--" */
+    const bool synced = sys::time_synced();
+    const bool valid = synced || t.tm_year >= 126;
+    ab_lockface_set_time_valid(valid);
+    if (valid) { ab_lockface_set_time(t.tm_hour, t.tm_min, t.tm_sec); }
+    if (synced) { ab_lockface_set_date(t.tm_mon + 1, t.tm_mday); }
     else { ab_lockface_set_date(0, 0); }
 }
 
@@ -65,9 +69,18 @@ bool ClockApp::back(void)
     return notifyCoreClosed();
 }
 
+bool ClockApp::pause(void)
+{
+    ESP_UTILS_LOGI("Reloj: pause");
+    if (_timer) { lv_timer_pause(_timer); }
+    ab_lockface_set_view(AB_LOCK_CLOCK);   /* hides the face: eye timer and 208 KB canvas are released */
+    return true;
+}
+
 bool ClockApp::resume(void)
 {
     ESP_UTILS_LOGI("Reloj: resume");
+    if (_timer) { lv_timer_resume(_timer); }
     applySettings();
     push_time();
     ab_lockface_set_view(AB_LOCK_CLOCK);

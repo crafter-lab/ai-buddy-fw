@@ -7,6 +7,12 @@
 #include <string.h>
 #include "ab_lockface.h"
 #if defined(ESP_PLATFORM)
+#include "esp_log.h"
+#define AB_WARN(...) ESP_LOGW("ab_lockface", __VA_ARGS__)
+#else
+#define AB_WARN(...) ((void)0)
+#endif
+#if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #define AB_PSRAM_ALLOC(sz) heap_caps_malloc((sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -96,7 +102,7 @@ static const seq_t k_idle_blink = SEQ(k_blink), k_idle_wander = SEQ(k_wander);
 /* ------------------------------------------------------------------ state */
 static lv_obj_t *s_root, *s_analog, *s_digital, *s_face, *s_canvas;
 static lv_obj_t *s_hour, *s_min, *s_sec;
-static lv_obj_t *s_dh, *s_dm, *s_date, *s_temp, *s_dsec, *s_wx;
+static lv_obj_t *s_dh, *s_dm, *s_date, *s_temp, *s_dsec, *s_wx, *s_wx_cloud;
 static lv_point_precise_t s_pts[3][2];
 static void *s_buf;
 static lv_timer_t *s_timer;
@@ -105,6 +111,9 @@ static int s_ulx, s_uly;                       /* user look offset */
 static ab_clock_style_t s_style = AB_CLOCK_ANALOG;
 static bool s_show_sec, s_aod;
 static int s_hh = 10, s_mm = 9, s_ss;
+static bool s_time_ok;                         /* false: placeholder instead of a time */
+static uint32_t s_last_tick;
+static int s_dmon = -1, s_dday;
 static ab_weather_t s_wx_kind = AB_WX_NONE;
 static int s_temp_c;
 static const seq_t *s_cur;                     /* running sequence or NULL (holding) */
@@ -206,17 +215,24 @@ static void build_weather(lv_obj_t *p)
         mk_line(s_wx, 5, lv_color_hex(0xFFC43D), rays[k]);
     }
     mk_circle(s_wx, sx, sy, r, 0xFFC43D);
+    /* cloud lives in its own transparent container so AB_WX_SUN can hide it (SWE review #14 item 2) */
+    s_wx_cloud = lv_obj_create(s_wx);
+    lv_obj_t *cloud = s_wx_cloud;
+    lv_obj_remove_style_all(cloud);
+    lv_obj_remove_flag(cloud, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(cloud, 120, 100);
+    lv_obj_set_pos(cloud, 0, 0);
     const int bx = ox + 6, by = oy + 14;
     const int parts[3][3] = { {bx - 20, by, 17}, {bx + 2, by - 10, 22}, {bx + 24, by + 2, 15} };
-    for (int i = 0; i < 3; i++) { mk_circle(s_wx, parts[i][0], parts[i][1], parts[i][2] + 4, 0x000000); }
-    lv_obj_t *base_k = lv_obj_create(s_wx);
+    for (int i = 0; i < 3; i++) { mk_circle(cloud, parts[i][0], parts[i][1], parts[i][2] + 4, 0x000000); }
+    lv_obj_t *base_k = lv_obj_create(cloud);
     lv_obj_remove_style_all(base_k);
     lv_obj_remove_flag(base_k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(base_k, bx - 40, by - 2); lv_obj_set_size(base_k, 83, 21);
     lv_obj_set_style_radius(base_k, 10, 0); lv_obj_set_style_bg_opa(base_k, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(base_k, lv_color_black(), 0);
-    for (int i = 0; i < 3; i++) { mk_circle(s_wx, parts[i][0], parts[i][1], parts[i][2], 0xE1E7F0); }
-    lv_obj_t *base = lv_obj_create(s_wx);
+    for (int i = 0; i < 3; i++) { mk_circle(cloud, parts[i][0], parts[i][1], parts[i][2], 0xE1E7F0); }
+    lv_obj_t *base = lv_obj_create(cloud);
     lv_obj_remove_style_all(base);
     lv_obj_remove_flag(base, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(base, bx - 36, by); lv_obj_set_size(base, 75, 17);
@@ -234,12 +250,16 @@ static void build_digital(lv_obj_t *p)
     s_dsec = mk_label(p, &ab_font_hanken_22, 0x787878);
 }
 
+static bool hidden(lv_obj_t *o) { return !o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN); }
+
 static void apply_digital(void)
 {
-    if (!s_dh) { return; }
+    if (!s_dh || hidden(s_digital)) { return; }   /* only the visible dial is redrawn */
     char b[8];
-    snprintf(b, sizeof b, "%02d", s_hh % 24); lv_label_set_text(s_dh, b); place(s_dh, DIG_CX, HOUR_Y, false);
-    snprintf(b, sizeof b, "%02d", s_mm % 60); lv_label_set_text(s_dm, b); place(s_dm, DIG_CX, MIN_Y, false);
+    if (s_time_ok) { snprintf(b, sizeof b, "%02d", s_hh % 24); } else { snprintf(b, sizeof b, "--"); }
+    lv_label_set_text(s_dh, b); place(s_dh, DIG_CX, HOUR_Y, false);
+    if (s_time_ok) { snprintf(b, sizeof b, "%02d", s_mm % 60); } else { snprintf(b, sizeof b, "--"); }
+    lv_label_set_text(s_dm, b); place(s_dm, DIG_CX, MIN_Y, false);
     const uint32_t dig = s_aod ? 0xC8C8C8 : 0xFFFFFF;
     lv_obj_set_style_text_color(s_dh, lv_color_hex(dig), 0);
     lv_obj_set_style_text_color(s_dm, lv_color_hex(dig), 0);
@@ -248,8 +268,12 @@ static void apply_digital(void)
     const bool wx = !s_aod && s_wx_kind != AB_WX_NONE;
     if (wx) { lv_obj_remove_flag(s_wx, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_temp, LV_OBJ_FLAG_HIDDEN); }
     else { lv_obj_add_flag(s_wx, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_temp, LV_OBJ_FLAG_HIDDEN); }
+    if (wx) {
+        if (s_wx_kind == AB_WX_SUN) { lv_obj_add_flag(s_wx_cloud, LV_OBJ_FLAG_HIDDEN); }
+        else { lv_obj_remove_flag(s_wx_cloud, LV_OBJ_FLAG_HIDDEN); }
+    }
     if (wx) { lv_label_set_text_fmt(s_temp, "%d\xC2\xB0", s_temp_c); place(s_temp, RCX, 306, true); }
-    if (s_show_sec && !s_aod) {
+    if (s_show_sec && !s_aod && s_time_ok) {
         lv_label_set_text_fmt(s_dsec, ":%02d", s_ss % 60); place(s_dsec, RCX, 350, true);
         lv_obj_remove_flag(s_dsec, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -259,7 +283,12 @@ static void apply_digital(void)
 
 static void apply_analog(void)
 {
-    if (!s_hour) { return; }
+    if (!s_hour || hidden(s_analog)) { return; }
+    if (!s_time_ok) {   /* no hands until the time is real */
+        lv_obj_add_flag(s_hour, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_min, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_sec, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(s_hour, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_min, LV_OBJ_FLAG_HIDDEN);
     set_hand(s_hour, s_pts[0], (s_hh % 12) * 30.0f + s_mm * 0.5f, 112, 18);
     set_hand(s_min, s_pts[1], s_mm * 6.0f, 170, 18);
     set_hand(s_sec, s_pts[2], s_ss * 6.0f, 182, 30);
@@ -354,23 +383,75 @@ static void start_seq(const seq_t *q)
     set_pose_from(&q->f[0]);
 }
 
+/* The eye timer is elapsed-time driven and sleeps for exactly the time to the next keyframe (60 to 600 ms in a
+ * sequence, 2.2 to 4.8 s between idle blinks) instead of waking every 40 ms (SWE review item 4). */
 static void tick_cb(lv_timer_t *t)
 {
-    (void)t;
-    if (!s_face || lv_obj_has_flag(s_face, LV_OBJ_FLAG_HIDDEN)) { return; }
+    if (!s_face || hidden(s_face)) { lv_timer_pause(t); return; }
+    int dt = (int)lv_tick_elaps(s_last_tick);
+    s_last_tick = lv_tick_get();
+    if (dt < 1) { dt = 1; }
     if (s_cur) {
-        s_frame_left_ms -= TICK_MS;
-        if (s_frame_left_ms > 0) { return; }
-        if (++s_frame < s_cur->n) { s_frame_left_ms = s_cur->f[s_frame].ms; set_pose_from(&s_cur->f[s_frame]); return; }
-        s_cur = NULL;
-        s_hold_ms = 2200 + (int)(AB_RAND() % 2600);
-        s_pose = rest_pose(); draw_eyes();
-        return;
+        s_frame_left_ms -= dt;
+        if (s_frame_left_ms <= 0) {
+            if (++s_frame < s_cur->n) { s_frame_left_ms = s_cur->f[s_frame].ms; set_pose_from(&s_cur->f[s_frame]); }
+            else {
+                s_cur = NULL;
+                s_hold_ms = 2200 + (int)(AB_RAND() % 2600);
+                s_pose = rest_pose(); draw_eyes();
+            }
+        }
+    } else {
+        s_hold_ms -= dt;
+        if (s_hold_ms <= 0) {
+            /* idle loop: mostly blinks, every third a wander */
+            start_seq((++s_idle_n % 3 == 0) ? &k_idle_wander : &k_idle_blink);
+        }
     }
-    s_hold_ms -= TICK_MS;
-    if (s_hold_ms > 0) { return; }
-    /* idle loop: mostly blinks, every third a wander */
-    start_seq((++s_idle_n % 3 == 0) ? &k_idle_wander : &k_idle_blink);
+    int next = s_cur ? s_frame_left_ms : s_hold_ms;
+    if (next < 15) { next = 15; }
+    if (next > 5000) { next = 5000; }
+    lv_timer_set_period(t, (uint32_t)next);
+}
+
+/* eye canvas + timer exist only while the face view is up */
+static void eyes_stop(bool delete_canvas)
+{
+    if (s_timer) { lv_timer_delete(s_timer); s_timer = NULL; }
+    if (delete_canvas && s_canvas && lv_obj_is_valid(s_canvas)) { lv_obj_delete(s_canvas); }
+    s_canvas = NULL;
+    if (s_buf) { AB_FREE(s_buf); s_buf = NULL; }
+    s_cur = NULL;
+}
+
+static void eyes_start(void)
+{
+    if (s_canvas || !s_face) { return; }
+    const uint32_t stride = lv_draw_buf_width_to_stride(EYE_CW, LV_COLOR_FORMAT_RGB565);
+    s_buf = AB_PSRAM_ALLOC(stride * EYE_CH);
+    if (!s_buf) { AB_WARN("eye canvas alloc failed (%u B), face stays black", (unsigned)(stride * EYE_CH)); return; }
+    s_canvas = lv_canvas_create(s_face);
+    lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
+    lv_canvas_set_buffer(s_canvas, s_buf, EYE_CW, EYE_CH, LV_COLOR_FORMAT_RGB565);
+    lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, -6);
+    s_cur = NULL; s_hold_ms = 1500;
+    s_pose = rest_pose();
+    draw_eyes();
+    s_last_tick = lv_tick_get();
+    s_timer = lv_timer_create(tick_cb, (uint32_t)s_hold_ms, NULL);
+}
+
+static void state_reset(void)
+{
+    eyes_stop(false);   /* the canvas is a child of s_root and goes with it */
+    s_root = s_analog = s_digital = s_face = s_canvas = NULL;
+    s_hour = s_min = s_sec = s_dh = s_dm = s_date = s_temp = s_dsec = s_wx = s_wx_cloud = NULL;
+    s_hold_ms = 1500; s_idle_n = 0; s_frame = 0; s_frame_left_ms = 0; s_ulx = s_uly = 0; s_dmon = -1;
+}
+
+static void on_root_delete(lv_event_t *e)
+{
+    if (lv_event_get_target(e) == s_root) { state_reset(); }   /* parent screen deleted without destroy(): no UAF */
 }
 
 /* ------------------------------------------------------------------ public */
@@ -392,6 +473,7 @@ static lv_obj_t *mk_layer(lv_obj_t *p)
 
 lv_obj_t *ab_lockface_create(lv_obj_t *parent)
 {
+    if (s_root || s_buf || s_timer) { ab_lockface_destroy(); }   /* never leak a previous instance */
     s_root = lv_obj_create(parent);
     lv_obj_remove_style_all(s_root);
     lv_obj_set_size(s_root, S, S);
@@ -402,6 +484,7 @@ lv_obj_t *ab_lockface_create(lv_obj_t *parent)
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s_root, on_tap, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_add_event_cb(s_root, on_root_delete, LV_EVENT_DELETE, NULL);
 
     s_analog = mk_layer(s_root);
     build_analog(s_analog);
@@ -410,17 +493,6 @@ lv_obj_t *ab_lockface_create(lv_obj_t *parent)
     s_face = mk_layer(s_root);
     lv_obj_add_flag(s_face, LV_OBJ_FLAG_HIDDEN);
 
-    const uint32_t stride = lv_draw_buf_width_to_stride(EYE_CW, LV_COLOR_FORMAT_RGB565);
-    s_buf = AB_PSRAM_ALLOC(stride * EYE_CH);
-    if (s_buf) {
-        s_canvas = lv_canvas_create(s_face);
-        lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
-        lv_canvas_set_buffer(s_canvas, s_buf, EYE_CW, EYE_CH, LV_COLOR_FORMAT_RGB565);
-        lv_obj_align(s_canvas, LV_ALIGN_CENTER, 0, -6);
-        s_pose = rest_pose();
-        draw_eyes();
-    }
-    s_timer = lv_timer_create(tick_cb, TICK_MS, NULL);
     ab_lockface_set_clock_style(s_style, s_show_sec, s_aod);
     return s_root;
 }
@@ -429,11 +501,13 @@ void ab_lockface_set_view(ab_lock_view_t v)
 {
     if (!s_root) { return; }
     const bool face = v == AB_LOCK_FACE;
-    if (face) { lv_obj_remove_flag(s_face, LV_OBJ_FLAG_HIDDEN); }
-    else { lv_obj_add_flag(s_face, LV_OBJ_FLAG_HIDDEN); }
+    if (face) { lv_obj_remove_flag(s_face, LV_OBJ_FLAG_HIDDEN); eyes_start(); }
+    else { lv_obj_add_flag(s_face, LV_OBJ_FLAG_HIDDEN); eyes_stop(true); }
     const bool dig = !face && s_style == AB_CLOCK_DIGITAL, ana = !face && s_style == AB_CLOCK_ANALOG;
     if (dig) { lv_obj_remove_flag(s_digital, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_digital, LV_OBJ_FLAG_HIDDEN); }
     if (ana) { lv_obj_remove_flag(s_analog, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_analog, LV_OBJ_FLAG_HIDDEN); }
+    apply_analog();
+    apply_digital();
 }
 
 ab_lock_view_t ab_lockface_get_view(void)
@@ -452,7 +526,18 @@ void ab_lockface_set_clock_style(ab_clock_style_t style, bool show_seconds, bool
 
 void ab_lockface_set_time(int hh, int mm, int ss)
 {
+    const bool sec_vis = s_show_sec && !s_aod;
+    const bool same = hh == s_hh && mm == s_mm && (!sec_vis || ss == s_ss);
     s_hh = hh; s_mm = mm; s_ss = ss;
+    if (same) { return; }   /* redraw only on a visible change: once a minute when seconds are off */
+    apply_analog();
+    apply_digital();
+}
+
+void ab_lockface_set_time_valid(bool valid)
+{
+    if (valid == s_time_ok) { return; }
+    s_time_ok = valid;
     apply_analog();
     apply_digital();
 }
@@ -460,6 +545,8 @@ void ab_lockface_set_time(int hh, int mm, int ss)
 void ab_lockface_set_date(int month, int day)
 {
     if (!s_date) { return; }
+    if (month == s_dmon && day == s_dday) { return; }
+    s_dmon = month; s_dday = day;
     if (month <= 0) { lv_label_set_text(s_date, ""); return; }
     lv_label_set_text_fmt(s_date, "%02d\xC2\xB7%02d", month, day);
     apply_digital();
@@ -479,18 +566,16 @@ void ab_lockface_set_mood(ab_mood_t m)
 
 void ab_lockface_play(ab_anim_t a)
 {
-    if (a <= AB_ANIM_IDLE || a >= AB_ANIM_COUNT) { s_cur = NULL; s_hold_ms = 0; return; }
-    start_seq(&k_seq[a]);
+    if (!s_canvas) { return; }   /* only while the face view is shown */
+    if (a <= AB_ANIM_IDLE || a >= AB_ANIM_COUNT) { s_cur = NULL; s_hold_ms = 0; }
+    else { start_seq(&k_seq[a]); }
+    if (s_timer) { s_last_tick = lv_tick_get(); lv_timer_set_period(s_timer, (uint32_t)(s_cur ? s_frame_left_ms : 15)); lv_timer_reset(s_timer); lv_timer_resume(s_timer); }
 }
 
 void ab_lockface_set_look(int dx, int dy) { s_ulx = dx; s_uly = dy; draw_eyes(); }
 
 void ab_lockface_destroy(void)
 {
-    if (s_timer) { lv_timer_delete(s_timer); s_timer = NULL; }
-    if (s_root && lv_obj_is_valid(s_root)) { lv_obj_delete(s_root); }
-    s_root = s_analog = s_digital = s_face = s_canvas = NULL;
-    s_hour = s_min = s_sec = s_dh = s_dm = s_date = s_temp = s_dsec = s_wx = NULL;
-    s_cur = NULL;
-    if (s_buf) { AB_FREE(s_buf); s_buf = NULL; }
+    if (s_root && lv_obj_is_valid(s_root)) { lv_obj_delete(s_root); }   /* LV_EVENT_DELETE runs state_reset() */
+    else { state_reset(); }
 }

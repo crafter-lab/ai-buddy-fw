@@ -54,6 +54,7 @@ public:
     bool run(void) override;
     bool back(void) override;
     bool close(void) override;
+    bool pause(void) override;    /* home/recents keep the app alive: stop the 1 s timer and free the eye canvas */
     bool resume(void) override;   /* reopened from home/recents: re-read Ajustes > Reloj, show the clock */
     static void applySettings();
 private:

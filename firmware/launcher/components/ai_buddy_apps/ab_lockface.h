@@ -33,7 +33,8 @@ typedef enum { AB_LOCK_CLOCK, AB_LOCK_FACE } ab_lock_view_t;
 typedef enum { AB_CLOCK_ANALOG = 0, AB_CLOCK_DIGITAL = 1 } ab_clock_style_t;
 typedef enum { AB_WX_NONE = 0, AB_WX_SUN, AB_WX_PARTLY } ab_weather_t;
 
-/* Creates the lock face on `parent` (466x466). Eye canvas (400x260 RGB565, 208 KB) goes to PSRAM. */
+/* Creates the lock face on `parent` (466x466). The eye canvas (400x260 RGB565, 208 KB, PSRAM) and its timer exist
+ * only while the face view is shown (allocated on entering it, freed on leaving, pause or destroy). */
 lv_obj_t *ab_lockface_create(lv_obj_t *parent);
 void ab_lockface_destroy(void);
 
@@ -42,6 +43,7 @@ ab_lock_view_t ab_lockface_get_view(void);
 /* aod: no colour, no temperature, dimmer digits (digital) / no seconds hand (analog) */
 void ab_lockface_set_clock_style(ab_clock_style_t style, bool show_seconds, bool aod);
 void ab_lockface_set_time(int hh, int mm, int ss);
+void ab_lockface_set_time_valid(bool valid);         /* false (default): show "--:--" / hide the hands, no fake time */
 void ab_lockface_set_date(int month, int day);       /* month <= 0 hides the date */
 void ab_lockface_set_weather(ab_weather_t kind, int temp_c);   /* from the bridge only; AB_WX_NONE hides it */
 

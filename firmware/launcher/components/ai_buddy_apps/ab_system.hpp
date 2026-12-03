@@ -53,8 +53,8 @@ bool time_synced();
 
 /* ---- Ajustes > Reloj (nvs_ext, launcher only) ---- */
 int  clock_style();                           /* 0 analógico, 1 digital */
-void set_clock_style(int style);
+bool set_clock_style(int style);          /* false: applied in RAM only, nvs_ext write failed */
 bool clock_seconds();
-void set_clock_seconds(bool on);
+bool set_clock_seconds(bool on);
 
 } // namespace ai_buddy::sys

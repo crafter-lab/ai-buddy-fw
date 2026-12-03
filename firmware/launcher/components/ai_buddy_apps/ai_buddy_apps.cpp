@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "esp_ota_ops.h"
+#include "ab_boot.h"
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -19,9 +20,10 @@
 #include "esp_lib_utils.h"
 #include "ai_buddy_apps.hpp"
 #include "ab_system.hpp"
+#include "ab_icons.h"
 
 extern "C" {
-extern const lv_image_dsc_t ab_icon_asistente_112, ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
+extern const lv_image_dsc_t ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
        ab_icon_instinct_112, ab_icon_openbot_112, ab_icon_orca_112, ab_icon_t3code_112;
 extern const lv_image_dsc_t *const ab_pana_states[16];
 }
@@ -90,7 +92,7 @@ static void handoff_job(void *)
     } else {
         ESP_UTILS_LOGI("agent='%s' -> ota_0 @0x%" PRIx32 " %s %s (IDF %s)", r->agent, ota0->address,
                        desc.project_name, desc.version, desc.idf_ver);
-        err = esp_ota_set_boot_partition(ota0);   /* verifies the image before writing otadata */
+        err = ab_boot_select_app(ota0);   /* #8 Design X: pre-erase otadata, then select ota_0 (ab_boot.c) */
         if (err == ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(300));
             esp_restart();
