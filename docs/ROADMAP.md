@@ -1,0 +1,337 @@
+# Roadmap: AI buddy
+
+Plan único de fases del firmware [crafter-lab/ai-buddy-fw](https://github.com/crafter-lab/ai-buddy-fw).
+
+Fecha: 2026-12-02 (America/Lima). Unifica `docs/OS-BASE-SPEC.md` (sección 11) y `docs/council/LAUNCHER-PLAN-v3.md`, e incorpora lo aprendido del análisis de Watt (solo referencia). El detalle de diseño sigue en esas fuentes. Este archivo es el orden de trabajo vigente, aprobado por Ignacio.
+
+La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, tabla de particiones Q, 32 MB).
+
+## Principios
+
+- Toda escritura al aparato exige un OK explícito de Ignacio, un paso a la vez.
+- Toda imagen se prueba en QEMU antes de pedir ese OK.
+- Orca entra solo en la revisión final antes de un flash, en un bug poco claro tras un intento, en cambios de nvs, arranque o particiones, o en decisiones de diseño grandes.
+- Los encargos de voz no aprueban envíos, instalaciones ni gastos. Eso pide un toque físico en el aparato.
+- Este repo no lleva secretos, respaldos de flash, registros serie ni binarios de terceros.
+- Watt es solo referencia. Ver la nota más abajo.
+
+## Watt: solo referencia
+
+[Watt, the puck](https://watt.sourabhdaroji.com/) corre en la misma placa y sirve como inspiración de uso (caras, gestos, aprobar en el aparato, emparejar girando). El repo [gizmofalcon/watt-puck](https://github.com/gizmofalcon/watt-puck) no tiene LICENSE: todos los derechos reservados.
+
+**No se copia** su código, arte, paleta, tipografía (Nunito), textos, nombre ("Watt", "the puck") ni binarios (`watt.bin`, la app de Mac, el DMG). No se redistribuyen. El protocolo propio no imita su gramática literal de comandos.
+
+Reutilizable **con aviso de copyright**, y solo estas piezas de terceros:
+
+- DialKit y `dialkit-watt` (MIT). Preferible un cliente nuestro del puente.
+- media-control (BSD-3).
+- NimBLE y ESP-IDF (Apache-2.0).
+
+Las ideas no tienen copyright: las reimplementamos en limpio, con nuestro código, LVGL y nuestra estética. Los UUID del Nordic UART Service son un servicio estándar; el formato de los mensajes es nuestro (JSON corto o campos tipados, no su gramática).
+
+En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin pánico ni reinicio). Eso no cambia la licencia: no es un paquete publicable del Store salvo permiso expreso del autor, y jamás se sube su binario a este repo.
+
+## Estado actual (2026-12-02)
+
+- En `factory` está el launcher **0.3.0-base2** (linaje Brookesia 0.6): arranca, Ajustes (Wi-Fi, brillo, volumen, Acerca de), barra de estado redonda, SNTP en zona America/Lima.
+- El Asistente todavía es un firmware aparte en `ota_0`. Si ese firmware no implementa la vuelta, no hay salida por gesto. La fase 1 elimina ese camino.
+- El spike de Brookesia 0.8 aún no tiene veredicto (la sección 14 del spec está pendiente).
+- Hay un prototipo de cara de bloqueo en `firmware/lockface/` (aún no enlazado al build) y renders en `docs/renders/lockface/`.
+
+## Orden de fases
+
+| Fase | Qué | Imagen de referencia |
+|---|---|---|
+| **1. Base del OS** | Brookesia 0.8 (o 0.6 si el spike falla), xiaozhi como app, gesto Home, salida universal sin depender de GPIO0 | spike 0.8, o continuar el linaje 0.3.x / 0.4.0 |
+| **2. Bloqueo, estados y energía** | Reloj configurable, cara RoboEyes blanca y jugetona, ciclo de caras con el botón, PWR bloquea, BOOT escucha, PIN después | build de caras y energía |
+| **3. Apps base** | App de agentes (tap-hablar-tap y aprobaciones en el aparato), túnel WSS, Entorno IA | 0.4.x + router en el box |
+| **4. Apps túnel** | Granola, Beeper, lector (clientes delgados) | mismo launcher + documentos de UI |
+| **5. App Store** | Niveles puente, script y firmware completo; instalador web después | catálogo fuera del aparato |
+| **6. Juegos de agentes** | Mascota tipo PokePET con skins de los agentes (issue #2), Tilt-a-tron empezando por Echo (issue #3) | paquetes del Store |
+
+Aparcado: Mi Band 5 vía Gadgetbridge (issue #1); puerto a un smartwatch ESP32.
+
+---
+
+## Fase 1. Base del OS
+
+### Objetivo
+
+Dejar una base de sistema estable, tipo teléfono en disco redondo: Home, Ajustes, barra de estado, Asistente dentro del launcher. Nadie se queda atrapado en una app.
+
+### Entregables
+
+- Spike de **esp-brookesia 0.8** (System Core + System Super) en IDF 6.x para la 1.75C, tabla Q (`factory` de 0x3f0000 en 0x410000).
+- **Respaldo:** si el spike no pasa, se sigue con Brookesia 0.6 (linaje del launcher 0.3.0 / 0.4.0) con las mismas funciones de esta fase.
+- **xiaozhi como app** dentro del launcher (`brookesia_agent_xiaozhi` 0.8.x). Se abandona el parche de cambio de ranura (ab2). El parche ab1 queda solo como imagen de recuperación.
+- **Gesto Home:** deslizar hacia arriba desde el borde inferior, en un overlay del sistema, desde cualquier app (incluido el Asistente). Gesto atrás desde el borde izquierdo; recientes al deslizar y mantener.
+- **Salida universal** al launcher o al bloqueo que **no dependa de GPIO0 / BOOT**. PWR corto lleva a LOCK desde cualquier app propia. El desliz a Home no puede ser opcional ni quedar en manos de la app.
+- Conservar lo ya estable en 0.3.0-base2 al portar a 0.8: Ajustes en español (Wi-Fi, brillo, volumen, Acerca de), barra de estado redonda (reloj, Wi-Fi, batería dentro del círculo), SNTP America/Lima.
+- Contrato de app: Home lo decide el sistema; una sola app en primer plano; trabajo de flash en una tarea obrera, no en la tarea de LVGL.
+
+### Listo cuando
+
+- El spike 0.8 arranca en QEMU sin pánico, o queda documentado el no-go y el plan 0.6 con fecha.
+- La imagen de `factory` cabe en 0x3f0000 con al menos 10 % libre.
+- Deslizar a Home desde el Asistente (y desde Ajustes) vuelve al launcher en menos de 1,5 s, en cualquier estado de la app.
+- PWR corto desde el Asistente lleva a LOCK **sin usar BOOT**.
+- 20 idas y vueltas al Asistente sin reinicio no deseado. 10 entradas y salidas seguidas de cualquier app del sistema, sin pánico.
+- 30 min en Home + Ajustes sin pánico. Heap interno libre ≥ 40 KB en reposo. Se registra la PSRAM libre.
+- Tras conectar Wi-Fi, el reloj de la barra queda en hora de Lima en ≤ 30 s.
+- El parche de cambio de ranura ya no es el camino normal del Asistente.
+
+### Incógnitas
+
+- Veredicto del spike 0.8: tamaño frente a la ranura, cáscara cuadrada en panel redondo, techo de RAM interna (audio, Opus, AFE, Wi-Fi y TLS).
+- Si hace falta mover pilas y buffers de mbedtls a PSRAM para que xiaozhi quepa como app.
+- Cómo forzar la salida de un firmware de terceros en una ranura que ignore PWR (queda atado a la fase 5). En las apps del launcher, PWR y el gesto bastan.
+
+---
+
+## Fase 2. Bloqueo, estados y energía
+
+### Objetivo
+
+El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se eligen en Ajustes y se recorren con el botón. PWR bloquea, BOOT escucha. El PIN no entra en esta fase.
+
+### Entregables
+
+- Estados: OFF, LOCK, LAUNCHER, APP. El arranque va a LOCK. El launcher se alcanza desde el bloqueo (desliz o toque).
+- **Ajustes > Reloj:** estilo **analógico B/N** o **digital**; segundos sí o no (apagados por defecto); brillo de siempre encendido; tiempo de la cara; acción del toque.
+- Reloj analógico: fondo negro, manecillas y 12 marcas blancas, sin búfer a pantalla completa, redibujo 1 Hz o 1/min si no hay segundos, desplazamiento de 1 a 2 px por minuto contra el quemado del AMOLED.
+- Reloj digital (layout de referencia en 466×466): HH y MM apilados a la izquierda, grandes; a la derecha icono del tiempo, fecha `MM·DD` y temperatura. El tiempo y la temperatura llegan **solo por el puente**; si no hay datos, se ocultan. Variante AOD: sin icono de color y sin temperatura, dígitos y fecha en gris claro, el resto negro. Subconjunto LVGL de dígitos más `·°:`.
+- **Cara RoboEyes blanca**, reimplementada en limpio (ver licencia abajo): por defecto alegre y juguetona, con parpadeos y miradas en reposo. Ánimos ligados al estado del agente (escuchar, pensar, listo, error, espera de aprobación).
+- El **botón lateral recorre caras**, al estilo de Watt pero con implementación propia: reloj, cara, temporizador de enfoque, dados. Tiempos de transición: usar como partida los valores de referencia de la sección de aprendizajes.
+- PWR corto: de cualquier estado a LOCK (pantalla encendida); en LOCK, a OFF. PWR largo (~1,5 s): menú de apagado. El corte forzado a 4 s ya está en el hardware.
+- BOOT corto en LOCK o LAUNCHER: abre el Asistente y empieza a escuchar. En una app, dispara la acción declarada en el manifiesto.
+- Plan de energía: atenuar a los 15 s sin toque (salvo el Asistente mientras escucha); LOCK a brillo bajo; OFF apaga el AMOLED y pasa a light sleep cuando no hay trabajo. USB presente pausa el apagado. Sin barridos de Wi-Fi en LOCK ni OFF.
+- **PIN: después**, no en esta fase.
+- Giroscopio QMI8658: medir el ruido de gz en el aparato antes de fijar el detent. En esta fase, gestos que vivan en las caras (agitar para los dados, giro para el temporizador). Levantar como puntero y voltear para silenciar se cierran en la fase 3, junto al canal con el Mac.
+
+**Licencia de la cara:** RoboEyes (FluxGarage) es GPL-3.0. Copiar su código haría GPL-3.0 todo el firmware. Nuestra cara es una reimplementación en limpio del aspecto, a partir de la descripción pública de formas y ánimos, sin leer ni copiar el fuente. Se mantiene así, o se decide de forma explícita licenciar el firmware como GPL-3.0.
+
+### Listo cuando
+
+- En Ajustes > Reloj se puede elegir analógico o digital y segundos sí o no; el cambio se ve al volver a LOCK y sobrevive un reinicio.
+- El digital respeta el layout de referencia (HH/MM a la izquierda, icono + `MM·DD` + temperatura a la derecha). La variante AOD no muestra icono de color ni temperatura.
+- La cara por defecto es la alegre: en 60 s de reposo se ve al menos un parpadeo y una mirada. Un toque o un saludo dispara un ánimo juguetón (risa o salto).
+- El botón lateral recorre reloj, cara, temporizador y dados, en bucle, y vuelve a la cara elegida en Ajustes tras un tiempo de espera.
+- PWR corto desde Home o desde una app lleva a LOCK. BOOT corto desde LOCK abre el Asistente en escucha.
+- LOCK nunca deja la pantalla en negro vacío: el reloj sigue visible (AOD o reloj mínimo).
+- Hay medición de corriente o, como mínimo, un registro de que PWR despierta el aparato (IRQ del AXP2101 o el camino equivalente).
+- 30 ciclos de LOCK ↔ launcher ↔ app dejan el heap interno a menos de 2 KB del valor de partida.
+
+### Incógnitas
+
+- Si la IRQ del AXP2101 llega a un GPIO del ESP32 (hace falta para despertar con PWR en light sleep).
+- Consumo real en LOCK y OFF (medición con amperímetro USB, en el lado de Ignacio).
+- Umbral de detent del gyro (medir ruido de gz antes de fijarlo).
+- Si el conjunto juguetón de la cara y el digital ya cableados en el prototipo entran en el presupuesto de flash con el subconjunto de fuentes.
+
+---
+
+## Fase 3. Apps base
+
+### Objetivo
+
+Hablar con los agentes y aprobar lo que piden, en el aparato, por un túnel directo. El entorno de IA se elige en Ajustes.
+
+### Entregables
+
+- **App de agentes** (tap-hablar-tap). Estados visibles: Listo, Escuchando, Enviando, Esperando, Respuesta, Error (motivo corto), Sin conexión.
+- **Voz a texto en el host** (Mac o box), no en el aparato. Al agente solo llega texto. Autostop de partida: 20 s de silencio o 5 min en total. Deslizar descarta lo dicho, sin dejar registro de contenido.
+- **Hook genérico de aprobación** para todos los agentes, al estilo de un `PermissionRequest` (como el de Claude Code, reimplementado por nosotros): el aparato muestra el comando o la acción; tocar permite; girar atrás deniega; si nadie responde, el hook no decide (falla seguro) y el agente pregunta como siempre. Los encargos de voz no aprueban nada.
+- **Túnel WSS directo** al puente (decisión D6), con autenticación por dispositivo. El token vive fuera del repo y no se imprime.
+- **Ajustes > Entorno IA:** primarios = Maritime (Linux Bots + Android remoto), el Mac de Ignacio, el ordenador de Grok Bot. Cua solo como caja aislada opcional en el Mac, apagada por defecto.
+- **Protocolo de línea propio** sobre BLE estilo NUS (y/o el mismo WSS del puente): mensajes cortos con tipo y campos, no la gramática de Watt. Cada evento de entrada cabe en poco más de 20 B.
+- **Emparejamiento ECDH P-256:** el aparato muestra números y se confirman girando hasta cada uno (SAS), o un QR que lee el Mac. 3 intentos. Reconexión con desafío HMAC. Entrada a emparejar: mantener la pantalla ~2 s o una acción en Ajustes.
+- Gestos de aparato ya medidos como lenguaje de entrada: girar, levantar como puntero, voltear para silenciar (reimplementados, con nuestra estética).
+- Historial reciente por agente, visible sin red. Canal de enrutado: xiaozhi + router del box (`hablar_con_agente` / `respuesta_agente`), no un hook atado a un solo proveedor.
+- Opcional, no bloqueante: un helper propio de Mac (no Watt) que hable nuestro protocolo o el WSS, para hooks locales.
+
+La plantilla de agentes prevista (se pueden ir cerrando uno a uno): Grok Bot, Orca, Pana/Hermes, T3 Code, Instinct, Cue, OpenBot. El primero en extremo a extremo es Grok Bot.
+
+### Listo cuando
+
+- Tap-hablar-tap con Grok Bot: la respuesta se lee y se guarda en el historial en ≤ 60 s; si el box no está, "Sin conexión" en ≤ 5 s.
+- Una petición de aprobación aparece en el aparato, se ve el comando, un toque permite y un giro atrás deniega. Si se ignora, el agente no queda aprobado por silencio.
+- El STT corre en el Mac o el box; en el tráfico hacia el agente solo se observa texto.
+- Se empareja un dispositivo por giro a los números o por QR, y se reconecta sin repetir el emparejado. A los 3 fallos, hay que empezar de nuevo.
+- En Entorno IA se ven y se seleccionan Maritime, el Mac y el box. Cua aparece apagada por defecto.
+- El gesto de voltear silencia (o muestra el estado de silencio) en una prueba controlada; levantar puede actuar como puntero o se documenta como aplazado si falta el driver del Mac.
+- 30 entradas y salidas de la app de agentes no fugan más de 2 KB de heap interno.
+
+### Incógnitas
+
+- Dónde vive el historial: en almacenamiento del launcher (recomendado para empezar, sin servicio expuesto) o en un relay autenticado (hace falta OK, porque implica un servicio alcanzable).
+- Con xiaozhi ya dentro del launcher, el esquema viejo "escribir y volver de `ota_0`" deja de aplicar: hay que definir el bus interno de historial.
+- Orden y alcance de los agentes tras Grok Bot; sesiones en lista blanca (Orca) y perfiles restringidos (Hermes), solo con datos que dé Ignacio.
+- Helper de Mac: ¿entra en esta fase o después?
+- Puerto, empaquetado y API estable del hook genérico (el de referencia es un evento tipo `PermissionRequest` en local, falla seguro).
+
+---
+
+## Fase 4. Apps túnel
+
+### Objetivo
+
+Granola, Beeper y un lector ligero en el aparato, como clientes delgados. El aparato dibuja y dicta; el puente hace el trabajo.
+
+### Entregables
+
+- Un renderizador genérico de documentos de UI (lista, texto, botón, imagen, progreso) sobre el túnel WSS de la fase 3. Es también el nivel "puente" del Store.
+- **Granola:** reuniones recientes, resumen, preguntar por voz a través del MCP de Granola en el puente.
+- **Beeper:** lista de chats, últimos mensajes (solo texto), dictar una respuesta; **enviar exige un toque** en el aparato. El token de Beeper no sale del puente ni entra en este repo.
+- **Lector:** el puente trae la URL, extrae el texto legible y devuelve páginas de texto más, como máximo, una imagen ya escalada a 466 px. Enlaces numerados, se abren con un toque. No hay motor de navegador ni JavaScript en el aparato.
+- Cualquier envío o acción hacia afuera pide toque físico. Los encargos de voz no confirman.
+
+### Listo cuando
+
+- Las tres apps abren, muestran un estado "Sin conexión" si el puente no está, y vuelven al launcher con el gesto Home en < 1,5 s.
+- En Beeper (o un doble de prueba), un envío no sale sin toque de confirmación, y un encargo de voz no lo salta.
+- Una página de lector (texto + como máximo una imagen) se pinta sin colgar el aparato; la imagen no supera el tope de ~150 KB.
+- 30 ciclos abrir/cerrar no fugan más de 2 KB de heap interno.
+- Ningún secreto de esos servicios aparece en el firmware ni en el repo.
+
+### Incógnitas
+
+- Tamaño final del renderizador genérico en flash y RAM.
+- Formato exacto del documento de UI (se propone JSON declarativo de pocos KB por pantalla).
+- Qué cuenta como "N mensajes" por chat y la lista blanca de operaciones en el puente.
+
+---
+
+## Fase 5. App Store
+
+### Objetivo
+
+Instalar apps después de que la base esté estable, en tres niveles, con firma y catálogo fuera del aparato.
+
+### Entregables
+
+- Tres niveles:
+  - **Puente:** la UI se pinta desde documentos que manda el puente. Sin código nativo nuevo. Primeras en salir (Granola, Beeper, lector, consolas de agentes).
+  - **Script:** paquete (Lua o JS, WASM después) en un runtime acotado, heap en PSRAM, sin acceso crudo a flash ni nvs.
+  - **Firmware completo:** una imagen entera para una ranura. Caso raro, con desgaste y tiempo de copia. Watt es el **primer candidato** de este nivel, solo si el autor lo permite y el build respeta la tabla Q (no sustituye la nuestra). Sin ese permiso, el mecanismo se prueba con imágenes nuestras.
+- Formato de paquete (propuesta `.abp`), firma ECDSA P-256, permisos concedidos con un toque al instalar, instalación atómica y un rollback.
+- Catálogo fuera del aparato (`index.json` en un Release o Pages de `crafter-lab`, o en el box). El puente filtra compatibilidad y descarga; el aparato verifica hash y firma.
+- Contrato de **salida universal** para el nivel firmware completo: el paquete documenta y respeta un retorno al launcher que no dependa de GPIO0 (por ejemplo PWR, o una política de `otadata`). Si un firmware de terceros la ignora, no se publica en el catálogo.
+- **Instalador web** (Chrome/Edge Web Serial, estilo esp-web-tools): después de que el Store esté en pie. Grabar sigue exigiendo OK explícito.
+
+### Listo cuando
+
+- Se instala, abre y desinstala al menos una app de nivel puente, sin reiniciar, con diálogo de permisos y firma válida. Un paquete con firma mala se rechaza.
+- Una app script de prueba (puede ser un juego mínimo o un hola mundo) corre acotada y no escribe fuera de su cupo.
+- Un ensayo de firmware completo (imagen nuestra, en QEMU primero) ocupa la ranura y **vuelve al launcher** por el camino documentado, sin borrar otadata a mano y sin usar GPIO0 como única salida.
+- El catálogo se lista en el aparato. La voz no puede instalar ni conceder permisos.
+- Watt no aparece como paquete nuestro, ni su binario está en el repo. Si algún día entra, es con permiso del autor y un build compatible con la tabla Q.
+
+### Incógnitas
+
+- Quién aloja el catálogo y quién puede publicar (hace falta decisión de Ignacio).
+- Custodia de la clave de firma.
+- Permiso del autor de Watt, o se descarta como entrada del Store y solo queda la referencia de uso.
+- Cómo imponer la salida universal si un binario de terceros ignora PWR (¿solo política de catálogo, o algo en bootloader/PMU?).
+- Cambiar `storage` a LittleFS en el primer montaje (no exige cambiar la tabla).
+- D8 decía "primero apps puente": encaja con este plan (se publican primero), no abre un cuarto nivel.
+
+---
+
+## Fase 6. Juegos de agentes, como apps del Store
+
+### Objetivo
+
+Los juegos se instalan como paquetes, no van soldados al OS. Están basados en agentes, no son un puerto de los minijuegos de Watt.
+
+### Entregables
+
+- **Mascota tipo PokePET** con skins de los agentes de Ignacio (issue #2). La actividad de los agentes (encargos resueltos, rachas) puede alimentar a la mascota. Arte propio, sin sprites con marca ajena.
+- **Tilt-a-tron**, empezando por **Echo** (issue #3). El resto de esa familia puede entrar después, como paquetes aparte.
+- Un juego redondo **offline** cuando el puente no está (idea: pong circular u otro mínimo), para que el aparato no quede mudo.
+- Pocas **caras genéricas parametrizables** nuestras (bola, medidor, panel, radar) que un juego script pueda manejar por mensajes. No se portan Torch, Pants, Catch, Tasks, Hamlet ni Tower.
+- Ideas anteriores (podómetro con la IMU, un radar de encargos pendientes) pueden alimentar la mascota o una cara nuestra. Ya no son entregables con marca de Tamagotchi, Pokéwalker o Dragon Radar.
+
+### Listo cuando
+
+- La mascota se instala desde el Store (nivel script o puente), abre y cierra 10 veces sin fugas, guarda estado tras un reinicio y funciona sin red.
+- Echo se instala igual, se juega sin red si aplica, y vuelve al launcher con el gesto Home.
+- Hay al menos un fallback offline jugable en la pantalla redonda (≥ 20 fps basta; no se exige 60).
+- El arte publicado es propio o con licencia libre compatible. Cero sprites o nombres registrados ajenos en el repo público.
+
+### Incógnitas
+
+- Qué agentes y skins salen primero.
+- Nivel del paquete (script en el aparato vs puente) para la mascota y para Echo.
+- Presupuesto de PSRAM para sprites.
+- Licencias de arte: hay que encargar o dibujar en limpio.
+
+---
+
+## Aparcado
+
+- **Mi Band 5 vía Gadgetbridge** (issue #1).
+- **Puerto a un smartwatch ESP32.** El módulo de cara de bloqueo ya está pensado en función del diámetro, sin API de placa dentro, para poder recompilarlo pasando el lado corto como diámetro.
+
+No se trabaja en lo aparcado hasta que Ignacio lo saque del estacionamiento.
+
+---
+
+## Aprendizajes de Watt (reimplementación limpia)
+
+Valores de partida medidos en el `puck.js` público y en cadenas del producto, para diseñar lo nuestro. No son una especificación a clonar. Paleta, Nunito y arte quedan fuera.
+
+| Tema | Qué tomamos como idea | Nuestra versión | Fase |
+|---|---|---|---|
+| Protocolo | Líneas sobre BLE NUS | Protocolo propio (JSON corto o campos tipados) sobre NUS y/o WSS | 3 |
+| Emparejar | ECDH y confirmar un SAS girando a números, o QR; 3 intentos; reconexión HMAC | Igual de flujo, cripto y UI nuestras | 3 |
+| Gestos | Girar el aparato (gyro), levantar como puntero, voltear para silenciar, agitar, mantener 2 s | Los mismos gestos, calibrados en nuestra placa (QMI8658) | 2 y 3 |
+| Voz | STT en el Mac, al agente solo texto, autostop 20 s / 5 min | STT en Mac o box, misma regla de privacidad | 3 |
+| Aprobar | Hook local tipo `PermissionRequest`, toque permite, giro atrás deniega, silencio no decide | Hook genérico para todos los agentes del router | 3 |
+| Caras | Botón lateral recorre utilidades (timer, dados) | Reloj, cara, temporizador, dados, en Ajustes y con el botón | 2 |
+| Juegos | Caras genéricas parametrizables; un pong circular offline | Caras nuestras; mascota y Echo como paquetes; pong u otro mínimo offline | 6 |
+| Instalar | Página web con Web Serial | Instalador web después del Store; flash con OK explícito | después de 5 |
+
+Tiempos de referencia (unidad 466, a adaptar):
+
+| Evento | Valor de partida |
+|---|---|
+| Parpadeo | 0,16 s, cada 2,6 a 6,4 s (en nuestra cara de bloqueo ya está escrito 3 a 8 s) |
+| Morph de ojos | τ 0,07 s; mirada con lerp 0,14 / frame |
+| Barrido al cambiar de cara | 0,42 s, ease-out cuadrático desde las 12 |
+| "Salto" al tocar | 12 px, 0,38 s |
+| Resultado de permitir o denegar | 1,6 s en pantalla |
+| "Enviado" en voz | 1,6 s |
+| Toque vs giro | toque si < 4° y < 500 ms; el arrastre cuenta como giro a partir de 3° |
+| Detent de partida | 6° a 24°, a fijar tras medir ruido de gz |
+| Timeout del hook de aprobación | ~595 s; sin respuesta, no decide |
+| Autostop de voz | 20 s de silencio o 5 min totales |
+
+---
+
+## Apéndice. Qué cambió al unificar
+
+### Respecto a `LAUNCHER-PLAN-v3`
+
+- El plan v3 tenía **tres fases** (F1 base, F2 agentes, F3 juegos). El orden vigente tiene **seis**, porque Ignacio aprobó después la lista de `OS-BASE-SPEC` §11 (base, bloqueo, apps base, túnel, Store, juegos).
+- v3 dejaba xiaozhi 2.5.2 **completo en `ota_0`**, con vuelta por BOOT 3 s (parche ab1). Ahora xiaozhi es **una app del launcher**. ab1 queda solo como recuperación. Eso también responde la decisión 2 de v3.
+- v3 partía de portar Settings sobre **Brookesia 0.6**. Ahora el camino principal es **0.8**; 0.6 es el respaldo si el spike falla. Lo ya hecho en 0.3.0-base2 (Ajustes, barra redonda, SNTP, gesto) se conserva y se porta.
+- Los juegos de v3 eran Tamagotchi (Pana), Pokéwalker y Dragon Radar, soldados a una imagen 0.5.x. Pasan a ser **apps del Store**: mascota tipo PokePET con skins de agentes, Tilt-a-tron con Echo primero. El podómetro o un radar de encargos pueden alimentar esas apps, sin esas marcas.
+- El roster y los estados de F2 (Listo, Escuchando, etc.) se mantienen, dentro de la fase 3.
+- La salida de emergencia ya no puede depender solo de GPIO0 (lección de quedar atrapado en el Asistente y de probar firmware en una ranura).
+- La decisión 1 de v3 (Wi-Fi compartido vs `nvs_ext`) en la práctica ya está resuelta en 0.3.0-base2 (Wi-Fi compartido). Se revisa solo si el puerto a 0.8 obliga a cambiarlo.
+- Las decisiones 3 y 4 de v3 (historial; claves y listas blancas de agentes) siguen abiertas y se listan como incógnitas de la fase 3.
+
+### Respecto a `OS-BASE-SPEC` sección 11
+
+- El **orden de las seis fases no cambia**; este documento lo detalla (objetivo, entregables, listo cuando, incógnitas).
+- Se hace explícita la **salida universal sin GPIO0** en la fase 1 (y como contrato del nivel firmware completo en la 5). El spec lo apuntaba sobre todo como gesto Home al meter xiaozhi dentro del launcher.
+- El spec pedía un test QEMU de Watt antes de considerarlo candidato del Store. **Ese test ya pasó** (arranca en `ota_0` con la tabla Q). Sigue **sin licencia**, así que no se publica ni se redistribuye; el candidato queda condicionado al permiso del autor.
+- El breakdown posterior aporta el protocolo propio, el emparejado ECDH, los gestos de gyro, el STT en el host, el hook genérico de aprobación y los tiempos de cara como valores de partida. El spec 13.1 solo había mapeado ideas de producto.
+- La sección 14 del spec (resultado del spike 0.8) **aún no existe**. El go/no-go sigue siendo incógnita de la fase 1.
+- D8 ("primero apps puente") se interpreta como orden de publicación dentro de la fase 5, no como un plan distinto.
+- El pong circular offline y el instalador web se mantienen, en las fases 6 y "después de 5".
+
+### Licencia de este repo
+
+Aún no hay un archivo LICENSE en ai-buddy-fw. Hay que elegir una (candidatas habituales: MIT o Apache-2.0) antes de que lleguen contribuidores. No se decide en este documento.
+
