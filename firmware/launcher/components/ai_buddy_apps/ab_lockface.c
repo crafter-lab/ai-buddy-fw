@@ -359,6 +359,8 @@ static void one_eye(lv_layer_t *layer, int i, float x, float y0, float w, float 
 
 static ab_face_kind_t s_kind = AB_FACE_EYES;
 static bool s_is_pet;                   /* s_canvas is a pet face (ab_petface) */
+static ab_face_style_t s_fstyle = AB_STYLE_V4;
+static int s_skin = -1;                 /* pet index of AB_STYLE_SKIN */
 static const ab_face_backend_t *s_be;   /* optional replacement for the built-in eye canvas (private art, see ab_face_backend.h) */
 void ab_lockface_set_backend(const ab_face_backend_t *be) { s_be = be; }
 static uint32_t s_accent = 0x2EE6A6;
@@ -439,12 +441,13 @@ static void eyes_start(void)
 {
     if (s_canvas || !s_face) { return; }
     if (s_kind == AB_FACE_PET) {   /* faces v4 B: the pet, drawn by code, no buffer */
-        s_canvas = ab_petface_create(s_face, S, ab_pet_mine());
+        s_canvas = ab_petface_create(s_face, S, (s_fstyle == AB_STYLE_SKIN && s_skin >= 0) ? s_skin : ab_pet_mine());
         if (s_canvas) { s_is_pet = true; ab_petface_set_accent(s_canvas, s_accent); ab_petface_set_mood(s_canvas, s_base); }
         return;
     }
     if (s_be) {   /* backend face: its own widgets and timer, no eye canvas buffer */
         s_canvas = s_be->create(s_face, S);
+        if (s_canvas && s_be->set_style) { s_be->set_style(s_canvas, s_fstyle == AB_STYLE_GROK ? 1 : 0); }
         if (s_canvas) { s_be->set_mood(s_canvas, s_base); }
         return;
     }
@@ -601,12 +604,23 @@ void ab_lockface_set_mood(ab_mood_t m)
     if (!s_cur) { s_pose = rest_pose(); draw_eyes(); }
 }
 
+void ab_lockface_set_style(ab_face_style_t st, int skin)
+{
+    if ((int)st < 0 || (int)st > (int)AB_STYLE_SKIN) { st = AB_STYLE_V4; }
+    if (st == AB_STYLE_SKIN && skin < 0) { st = AB_STYLE_V4; }
+    if (st != AB_STYLE_SKIN) { skin = -1; }
+    if (st == s_fstyle && skin == s_skin) { return; }
+    s_fstyle = st; s_skin = skin;
+    s_kind = (st == AB_STYLE_MINE || st == AB_STYLE_SKIN) ? AB_FACE_PET : AB_FACE_EYES;
+    if (s_root && ab_lockface_get_view() == AB_LOCK_FACE) { eyes_stop(true); eyes_start(); }
+}
+ab_face_style_t ab_lockface_style(void) { return s_fstyle; }
+
 void ab_lockface_set_kind(ab_face_kind_t k)
 {
     if (k != AB_FACE_PET) { k = AB_FACE_EYES; }
     if (k == s_kind) { return; }
-    s_kind = k;
-    if (s_root && ab_lockface_get_view() == AB_LOCK_FACE) { eyes_stop(true); eyes_start(); }
+    ab_lockface_set_style(k == AB_FACE_PET ? AB_STYLE_MINE : AB_STYLE_V4, -1);
 }
 
 ab_face_kind_t ab_lockface_kind(void) { return s_kind; }

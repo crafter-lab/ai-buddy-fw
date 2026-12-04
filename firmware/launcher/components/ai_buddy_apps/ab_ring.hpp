@@ -4,7 +4,8 @@
  *   tap: open the highlighted stop       swipe DOWN: back (agent card -> Agentes -> main ring)       BOOT short: back to the main ring
  * The list stops at both ends (no wrap),.
  * Main ring: Ajustes, Reloj, Uso, Caras, Focus, Respiracion, Echo, Pong, Trackpad, Composio, Tailscale, Agentes.
- * Agentes sub-ring: 14 agents + Tu mascota, each shown as its 24x24 pet with its own fixed palette (the accent never tints a pet).
+ * Caras sub-ring (face styles): v4 (propio, default), Grok Bot, Mascota propia, then one skin per agent of the Agentes roster (tap = choose, persisted in key face_style).
+ * Agentes sub-ring: 14 agents + Musa + Tu mascota, each shown as its 24x24 pet with its own fixed palette (the accent never tints a pet).
  * Spin, Dados and Equipos were removed (v3); Reuniones comes last in the build order. */
 #pragma once
 
@@ -12,7 +13,7 @@ namespace esp_brookesia::systems::phone { class Phone; }
 
 namespace ai_buddy::ring {
 
-enum Level : int { MAIN = 0, AGENTS = 1, CARD = 2 };
+enum Level : int { MAIN = 0, AGENTS = 1, CARD = 2, STYLES = 3 };   /* STYLES: Caras stop, the face style selector */
 
 void init(esp_brookesia::systems::phone::Phone *phone);   /* BEFORE lock::init (stacking), after attach_ui, LVGL lock held */
 bool visible();

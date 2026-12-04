@@ -13,7 +13,7 @@
 static const ab_pet_t k_roster[] = {
     {"xiaozhi", "xiaozhi"}, {"claude", "Claude Code"}, {"grokbot", "Grok Bot"}, {"hermes", "Hermes"}, {"cue", "Cue"},
     {"instinct", "Instinct"}, {"openbot", "OpenBot"}, {"orca", "Orca"}, {"t3code", "T3 Code"}, {"zeroclaw", "ZeroClaw"},
-    {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"},
+    {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
     {"mascota", "Tu mascota"},
 };
 static const ab_pet_t *s_pets = k_roster;

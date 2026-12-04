@@ -116,9 +116,61 @@ float ab_fx_ease_in(float t) { t = t < 0 ? 0 : (t > 1 ? 1 : t); return t * t; }
  * The panel path is RGB565 and LVGL mixes with mix=(opa+4)>>3 (0..31) and floors per channel, so layers under opa 12 vanish on R/B
  * and a plain white halo turns green. Layer opacities are therefore multiples of 8 and the halo colour has G6=56 (0xE3) so the 5-bit R/B and
  * 6-bit G climb together; fitted offline with a bit-exact model of lv_color_16_16_mix (model and QEMU agreed on the old layers: 82/97/82 at 3 px). */
+static const struct { float pad; int opa; } kH[6] = { {40, 16}, {26, 16}, {16, 24}, {10, 32}, {6, 56}, {3.5f, 56} };   /* outer to inner */
+
+bool ab_fx_halo_layer(int i, float *pad, int *opa)
+{
+    if (i < 0 || i >= 6) { return false; }
+    *pad = kH[i].pad; *opa = kH[i].opa;
+    return true;
+}
+
+void ab_fx_capsule(lv_layer_t *l, float cx, float cy, float w, float h, float tilt_deg, float k, int halo_scale, uint32_t rgb, lv_opa_t opa)
+{
+    const float t = tilt_deg * (FX_PI / 180.0f), st = sinf(t), ct = cosf(t);
+    float W, len, ax, ay;
+    if (h >= w) { W = w; len = h - w; ax = st; ay = ct; }          /* tall: axis runs top (left when tilted) to bottom */
+    else        { W = h; len = w - h; ax = ct; ay = -st; }         /* flat (a blink): axis runs sideways */
+    const float hx = ax * len / 2, hy = ay * len / 2;
+    if (len < 1.0f) {   /* a circle: a zero-length line draws nothing */
+        for (int i = 0; halo_scale > 0 && i < 6; i++) {
+            const int o = kH[i].opa * halo_scale / 256;
+            if (o >= 1) { ab_fx_dot(l, cx, cy, W / 2 + kH[i].pad * k, 0xFFE3FF, (lv_opa_t)o); }
+        }
+        ab_fx_dot(l, cx, cy, W / 2, rgb, opa);
+        return;
+    }
+    /* One halo layer must be ONE shape: a line with round caps is a rectangle plus two discs that overlap, and the overlap shows as a
+     * lighter band when the layer is translucent. Upright: a single rounded rectangle. Tilted: a fan of triangles from the centre
+     * (they share edges but do not overlap). */
+    const bool upright = fabsf(tilt_deg) < 0.4f;
+    for (int i = 0; halo_scale > 0 && i < 6; i++) {
+        const int o = kH[i].opa * halo_scale / 256;
+        if (o < 1) { continue; }
+        const float g = kH[i].pad * k, R = W / 2 + g;
+        if (upright) {
+            const float ex = (h >= w) ? R : (len / 2 + R), ey = (h >= w) ? (len / 2 + R) : R;
+            ab_fx_rect(l, cx - ex, cy - ey, cx + ex, cy + ey, (int32_t)R, 0xFFE3FF, (lv_opa_t)o);
+            continue;
+        }
+        enum { N = 12 };
+        float vx[2 * (N + 1)], vy[2 * (N + 1)];
+        const float a0 = atan2f(ay, ax);
+        for (int j = 0; j <= N; j++) {
+            const float t1 = a0 - FX_PI / 2 + FX_PI * j / N, t0 = a0 + FX_PI / 2 + FX_PI * j / N;
+            vx[j] = cx + hx + R * cosf(t1);         vy[j] = cy + hy + R * sinf(t1);
+            vx[N + 1 + j] = cx - hx + R * cosf(t0); vy[N + 1 + j] = cy - hy + R * sinf(t0);
+        }
+        for (int j = 0; j < 2 * (N + 1); j++) {
+            const int n = (j + 1) % (2 * (N + 1));
+            ab_fx_tri(l, cx, cy, vx[j], vy[j], vx[n], vy[n], 0xFFE3FF, (lv_opa_t)o);
+        }
+    }
+    ab_fx_line(l, cx - hx, cy - hy, cx + hx, cy + hy, W, rgb, opa);
+}
+
 void ab_fx_halo(lv_layer_t *l, float x0, float y0, float x1, float y1, float radius, float k, int scale)
 {
-    static const struct { float pad; int opa; } kH[6] = { {40, 16}, {26, 16}, {16, 24}, {10, 32}, {6, 56}, {3.5f, 56} };   /* outer to inner */
     for (int i = 0; i < 6; i++) {
         const float g = kH[i].pad * k;
         const int o = kH[i].opa * scale / 256;

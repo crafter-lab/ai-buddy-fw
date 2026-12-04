@@ -16,6 +16,7 @@
 #include "ab_xz.h"
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
+#include "ab_pets.h"
 #include "ab_music.h"
 #include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
@@ -30,6 +31,7 @@ static void swipe_left() { ab_qemu_swipe(340, 233, 120, 233, 300); wait(600); }
 static void swipe_right() { ab_qemu_swipe(120, 233, 340, 233, 300); wait(600); }
 static void swipe_up() { ab_qemu_swipe(233, 400, 233, 180, 300); wait(1500); }
 static void log_state(const char *what);
+static void style_set(int st, int skin) { ab_qemu_lock(-1); ab_lockface_set_style((ab_face_style_t)st, skin); ab_qemu_unlock(); }
 static void swipe_down() { ab_qemu_swipe(233, 150, 233, 330, 300); wait(800); }
 static void ring_log(const char *what)
 {
@@ -124,49 +126,99 @@ static void log_state(const char *what)
 /* faces v4: every expression of the sheet, eyes (A, 16) then "Tu mascota" (B, 12), each frame ~0.7 s after the change */
 static void face_gallery()
 {
-    static const struct { ab_mood_t m; const char *n; } kA[] = {
+    static const struct { ab_mood_t m; const char *n; } __attribute__((unused)) kA[] = {
         {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_BLINK, "parpadeo"}, {AB_MOOD_HAPPY, "feliz"}, {AB_MOOD_JOY, "risa"},
         {AB_MOOD_LISTENING, "escuchando"}, {AB_MOOD_THINKING, "pensando"}, {AB_MOOD_SPEAKING, "hablando"}, {AB_MOOD_TIRED, "sueno"},
         {AB_MOOD_SURPRISED, "sorpresa"}, {AB_MOOD_SAD, "triste"}, {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"},
         {AB_MOOD_ANGRY, "decidido"}, {AB_MOOD_CONFUSED, "confundido"}, {AB_MOOD_FOCUSED, "concentrado"}, {AB_MOOD_CELEBRATE, "celebrando"},
     };
-    static const struct { ab_mood_t m; const char *n; } kB[] = {
+    static const struct { ab_mood_t m; const char *n; } __attribute__((unused)) kB[] = {
         {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_BLINK, "parpadeo"}, {AB_MOOD_HAPPY, "feliz"}, {AB_MOOD_LISTENING, "escuchando"},
         {AB_MOOD_THINKING, "pensando"}, {AB_MOOD_SPEAKING, "hablando"}, {AB_MOOD_TIRED, "sueno"}, {AB_MOOD_SURPRISED, "sorpresa"},
         {AB_MOOD_SAD, "triste"}, {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"}, {AB_MOOD_ANGRY, "enojado"},
     };
     char n[40];
     ab_qemu_lock(-1); ab_lockface_hold_level(55); ab_qemu_unlock();   /* a mid-level voice so the Escuchando ring is alive */
+#if AB_FACE_GALLERY < 2
     for (int i = 0; i < (int)(sizeof(kA) / sizeof(kA[0])); i++) {
         mood(kA[i].m); wait(700); snprintf(n, sizeof n, "g-a%02d-%s", i, kA[i].n); ab_qemu_dump(n);
     }
-    /* taste pass: 12 frozen animation frames (exact clocks): blink x4, spring x3, accent stagger x2, ring level x3 */
+#endif
+    /* round 5: 12 frozen animation frames (exact clocks): the 260 ms blink (95 close / 33 shut / 131 open) x7, then Pensando's three dots x5
+     * (morph at 70 and 200 ms, then the hop wave at three phases). debug_at(t_ms, mood_ms, level<0 = -ms since the blink started) */
     {
         struct F { ab_mood_t m; uint32_t t, mt; int lvl; const char *n; };
         static const F kM[] = {
-            {AB_MOOD_SOFT, 1000, 2000, -0,   "blink-000ms"}, {AB_MOOD_SOFT, 1000, 2000, -50,  "blink-050ms"},
-            {AB_MOOD_SOFT, 1000, 2000, -95,  "blink-095ms"}, {AB_MOOD_SOFT, 1000, 2000, -130, "blink-130ms"},
-            {AB_MOOD_HAPPY, 0, 0, 0, "spring-000ms"}, {AB_MOOD_HAPPY, 0, 130, 0, "spring-130ms"}, {AB_MOOD_HAPPY, 0, 350, 0, "spring-350ms"},
-            {AB_MOOD_HEART, 0, 60, 0, "stagger-060ms"}, {AB_MOOD_HEART, 0, 220, 0, "stagger-220ms"},
-            {AB_MOOD_LISTENING, 0, 2000, 5, "ring-level05"}, {AB_MOOD_LISTENING, 0, 2000, 45, "ring-level45"}, {AB_MOOD_LISTENING, 0, 2000, 95, "ring-level95"},
+            {AB_MOOD_SOFT, 1000, 2000, 0,    "blink-000ms"}, {AB_MOOD_SOFT, 1000, 2000, -48,  "blink-048ms"},
+            {AB_MOOD_SOFT, 1000, 2000, -95,  "blink-095ms"}, {AB_MOOD_SOFT, 1000, 2000, -111, "blink-111ms"},
+            {AB_MOOD_SOFT, 1000, 2000, -128, "blink-128ms"}, {AB_MOOD_SOFT, 1000, 2000, -195, "blink-195ms"}, {AB_MOOD_SOFT, 1000, 2000, -250, "blink-250ms"},
+            {AB_MOOD_THINKING, 0, 70, 0, "dots-morph070ms"}, {AB_MOOD_THINKING, 0, 200, 0, "dots-morph200ms"},
+            {AB_MOOD_THINKING, 300, 2000, 0, "dots-t0300ms"}, {AB_MOOD_THINKING, 500, 2000, 0, "dots-t0500ms"}, {AB_MOOD_THINKING, 700, 2000, 0, "dots-t0700ms"},
         };
+        style_set(AB_STYLE_GROK, -1); wait(300);   /* the 260 ms blink and the three dots belong to the Grok Bot style */
         mood(AB_MOOD_SOFT); wait(300);
         for (int i = 0; i < (int)(sizeof(kM) / sizeof(kM[0])); i++) {
             mood(kM[i].m); wait(150);
-            ab_qemu_lock(-1); ab_lockface_debug_at(kM[i].t, kM[i].mt, kM[i].lvl == 0 && kM[i].n[0] == 'b' ? 0 : kM[i].lvl); ab_qemu_unlock();
+            ab_qemu_lock(-1); ab_lockface_debug_at(kM[i].t, kM[i].mt, kM[i].lvl); ab_qemu_unlock();
             wait(500); snprintf(n, sizeof n, "g-m%02d-%s", i, kM[i].n); ab_qemu_dump(n);
         }
-        mood(AB_MOOD_SOFT); wait(300);   /* the face is still frozen: re-create it below to release the clocks */
-        ab_qemu_lock(-1); ab_lockface_set_view(AB_LOCK_CLOCK); ab_lockface_set_view(AB_LOCK_FACE); ab_qemu_unlock(); wait(600);
+        mood(AB_MOOD_SOFT); wait(300);   /* the face is still frozen: switching the style back re-creates it and releases the clocks */
+        style_set(AB_STYLE_V4, -1); wait(600);
     }
+#if AB_FACE_GALLERY < 2
     ab_qemu_lock(-1); ab_lockface_hold_level(55); ab_lockface_set_kind(AB_FACE_PET); ab_qemu_unlock(); wait(400);
     ESP_LOGW("QEMU", "AB_FACE kind=%d", (int)ab_lockface_kind());
     for (int i = 0; i < (int)(sizeof(kB) / sizeof(kB[0])); i++) {
         mood(kB[i].m); wait(700); snprintf(n, sizeof n, "g-b%02d-%s", i, kB[i].n); ab_qemu_dump(n);
     }
+#endif
     ab_qemu_lock(-1); ab_lockface_set_kind(AB_FACE_EYES); ab_qemu_unlock();
     mood(AB_MOOD_SOFT); wait(600);
     ESP_LOGW("QEMU", "AB_FACE gallery done kind=%d", (int)ab_lockface_kind());
+}
+
+/* Caras: one frame per style and mood, one per agent skin, then the selector itself (ring stop Caras, every stop, choosing, persistence) */
+static void style_gallery()
+{
+    char n[56];
+    static const struct { int st; const char *n; } kS[] = { {AB_STYLE_V4, "v4"}, {AB_STYLE_GROK, "grok"}, {AB_STYLE_MINE, "mascota"} };
+    static const struct { ab_mood_t m; const char *n; } kMo[] = { {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_LISTENING, "escuchando"}, {AB_MOOD_THINKING, "pensando"},
+                                                                 {AB_MOOD_FOCUSED, "concentrado"}, {AB_MOOD_HAPPY, "feliz"} };
+    for (int i = 0; i < 3; i++) {
+        style_set(kS[i].st, -1); wait(500);
+        for (int j = 0; j < 5; j++) { mood(kMo[j].m); wait(900); snprintf(n, sizeof n, "g-s%d-%s-%s", i, kS[i].n, kMo[j].n); ab_qemu_dump(n); }
+    }
+    mood(AB_MOOD_SOFT);
+    for (int i = 0; i < ab_pets_count() - 1; i++) {
+        style_set(AB_STYLE_SKIN, i); wait(500); mood(AB_MOOD_SOFT); wait(800);
+        snprintf(n, sizeof n, "g-k%02d-%s", i, ab_pet(i)->id); ab_qemu_dump(n);
+    }
+    style_set(AB_STYLE_V4, -1); wait(400);
+    ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1200);
+    ring_reset();
+    ab_qemu_lock(-1); for (int i = 0; i < 4; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(600);
+    ring_log("caras"); ab_qemu_dump("g-r-00-anillo-caras");
+    ab_qemu_tap(233, 215); wait(900); ring_log("open caras"); ab_qemu_dump("g-r-01-v4");
+    const int total = ai_buddy::ring::count();
+    for (int i = 1; i < total; i++) {
+        swipe_left(); snprintf(n, sizeof n, "g-r-%02d-estilo%02d", i + 1, i); ab_qemu_dump(n);
+    }
+    ring_log("last style");
+    swipe_right(); swipe_right();   /* back to Grok Bot... */
+    while (ai_buddy::ring::index() > 1) { swipe_right(); }
+    ring_log("grok"); ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("g-r-30-elegido-grok");
+    ESP_LOGW("QEMU", "AB_STYLE chosen=%d lockface=%d", ai_buddy::sys::face_style(), (int)ab_lockface_style());
+    swipe_down(); ring_reset(); wait(400);
+    pwr(); wait(2200); ab_qemu_dump("g-r-31-bloqueo-con-grok");
+    swipe_up(); wait(800);
+    ring_reset(); ab_qemu_lock(-1); for (int i = 0; i < 4; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(400);
+    ab_qemu_tap(233, 215); wait(900);
+    while (ai_buddy::ring::index() < total - 1) { swipe_left(); }   /* the last skin: Meta Muse */
+    ring_log("metamuse"); ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("g-r-32-elegido-metamuse");
+    ESP_LOGW("QEMU", "AB_STYLE chosen=%d lockface=%d", ai_buddy::sys::face_style(), (int)ab_lockface_style());
+    swipe_down(); ring_reset(); wait(400);
+    pwr(); wait(2200); ab_qemu_dump("g-r-33-bloqueo-con-metamuse");
+    ai_buddy::sys::set_face_style(0); style_set(AB_STYLE_V4, -1); wait(600);   /* restore the default */
 }
 
 static void phase2();
@@ -178,6 +230,7 @@ static void phase1()
     ab_qemu_dump("01-boot-lock-cara");
     face_gallery();
 #if defined(AB_FACE_GALLERY)
+    style_gallery();
     ESP_LOGW("QEMU", "scenario done; idling (watching for panics)");
     return;
 #endif
@@ -284,7 +337,7 @@ static void phase2()
     int x, y;
     log_state("after settings"); ESP_LOGW("QEMU", "AB_GYRO_REBOOT %d AB_ACCENT_REBOOT %d", ai_buddy::sys::gyro_enabled(), ai_buddy::sys::accent_index());
     ab_qemu_dump("20-bloqueo-digital-aod-con-hora");
-    ab_qemu_lock(-1); ai_buddy::sys::go_home(); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(800);
+    ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(800);
     ab_qemu_lock(-1); ai_buddy::ring::reset(); for (int i = 0; i < 11; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock();
     wait(1200); ring_log("lavanda"); ab_qemu_dump("20b-ring-agentes-lavanda");   /* accent tints the dots, never the pets */
     ab_qemu_lock(-1); ai_buddy::ring::reset(); ab_qemu_unlock();
@@ -305,7 +358,7 @@ static void phase2()
     log_state("final");
     /* English tour (0.4.2): ring names, hint, usage page, then back to Spanish */
     ai_buddy::set_language(ai_buddy::LANG_EN); ab_qemu_lock(-1); ai_buddy::lock::refresh_language(); ab_qemu_unlock();
-    ab_qemu_lock(-1); ai_buddy::sys::go_home(); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1500); ring_reset();
+    ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1500); ring_reset();
     ab_qemu_dump("51-en-ring-settings");
     swipe_left(); swipe_left(); swipe_left(); wait(600); ab_qemu_dump("52-en-ring-music");
     ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("53-en-music");
