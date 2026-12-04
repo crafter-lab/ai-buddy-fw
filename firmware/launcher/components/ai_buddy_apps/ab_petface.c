@@ -4,11 +4,18 @@
 #include <string.h>
 #include "ab_petface.h"
 #include "ab_face_fx.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
+#include "src/misc/cache/instance/lv_image_header_cache.h"
 #if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
 #include "esp_random.h"
 #define PF_RAND() esp_random()
+#define PF_PS_ALLOC(sz) heap_caps_malloc((sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define PF_PS_FREE(p) heap_caps_free(p)
 #else
 #define PF_RAND() ((uint32_t)rand())
+#define PF_PS_ALLOC(sz) malloc(sz)
+#define PF_PS_FREE(p) free(p)
 #endif
 
 #define PF_MAGIC 0x50464143u   /* 'PFAC' */
@@ -24,7 +31,14 @@ typedef struct {
     float hpx;                 /* px per cell of the grid actually drawn (hd grid when the pet has one) */
     int gn;                    /* cells per side of that grid (24 or hd_n) */
     ab_fx_aura_t *aura;        /* soft glow around the silhouette (pets with aura), cached in PSRAM */
+    uint16_t *comp_buf;        /* 0.4.9: pre-composited RGB565 (aura + sprite) for 1-blit rendering */
+    lv_image_dsc_t comp_img;
+    int comp_w, comp_h;
+    int32_t comp_x0, comp_y0;
+    int comp_ex;               /* expression currently baked into comp_buf (-1 = none) */
     lv_area_t drawn;           /* screen area of the last frame (dirty box); x2 < x1 = none */
+    lv_area_t next_drawn;      /* precomputed dirty box from invalidate_next (avoids per-strip dry-run) */
+    bool has_next_drawn;
     bool fresh;                /* set by invalidate_next: the next refresh repaints the whole union */
     uint32_t last_tick;        /* lv_tick of the previous animation step */
     ab_mood_t base, shown;     /* base mood; mood currently drawn (a one-shot may override) */
@@ -74,7 +88,59 @@ static ab_pet_expr_t cur_expr(const pf_t *s)
     return ex;
 }
 
-static void draw_pet(lv_layer_t *l, const pf_t *s, float ox, float oy, ab_pet_expr_t ex)
+static uint16_t rgb888_to_565(uint32_t rgb)
+{
+    return (uint16_t)((((rgb >> 16) & 0xF8u) << 8) | (((rgb >> 8) & 0xFCu) << 3) | ((rgb & 0xF8u) >> 3));
+}
+static bool ensure_comp(pf_t *s, const ab_pet_t *p, ab_pet_expr_t ex)
+{
+    if (!s->aura || !p || !p->rows[0]) { return false; }
+    if (s->comp_buf && s->comp_ex == (int)ex) { return true; }
+    int W = 0, H = 0; int32_t x0 = 0, y0 = 0;
+    ab_fx_aura_dims(s->aura, &W, &H, &x0, &y0);
+    if (W <= 0 || H <= 0) { return false; }
+    if (s->comp_buf) { lv_image_cache_drop(&s->comp_img); lv_image_header_cache_drop(&s->comp_img); }
+    if (!s->comp_buf || s->comp_w != W || s->comp_h != H) {
+        uint16_t *nb = (uint16_t *)PF_PS_ALLOC((size_t)W * H * 2);
+        if (!nb) { return false; }
+        if (s->comp_buf) { PF_PS_FREE(s->comp_buf); }
+        s->comp_buf = nb; s->comp_w = W; s->comp_h = H; s->comp_x0 = x0; s->comp_y0 = y0;
+        memset(&s->comp_img, 0, sizeof(s->comp_img));
+        s->comp_img.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s->comp_img.header.cf = LV_COLOR_FORMAT_RGB565;
+        s->comp_img.header.w = W; s->comp_img.header.h = H; s->comp_img.header.stride = (uint32_t)W * 2;
+        s->comp_img.data = (const uint8_t *)nb; s->comp_img.data_size = (uint32_t)W * H * 2;
+    }
+    ab_fx_aura_fill_rgb565(s->aura, s->comp_buf);
+    const int n = s->gn; const float hp = s->hpx;
+    for (int gy = 0; gy < n; gy++) {
+        const char *row = n == AB_PET_N ? ab_pet_row(p, ex, gy) : ab_pet_hd_row(p, ex, gy);
+        if (!row) { continue; }
+        int ry0 = (int)lroundf(gy * hp) - y0, ry1 = (int)lroundf((gy + 1) * hp) - y0;
+        if (ry0 < 0) { ry0 = 0; } if (ry1 > H) { ry1 = H; }
+        int gx = 0;
+        while (gx < n && row[gx]) {
+            const char k = row[gx];
+            int e = gx + 1;
+            while (e < n && row[e] == k) { e++; }
+            uint32_t rgb;
+            if (ab_pet_key_rgb(p, k, &rgb)) {
+                int rx0 = (int)lroundf(gx * hp) - x0, rx1 = (int)lroundf(e * hp) - x0;
+                if (rx0 < 0) { rx0 = 0; } if (rx1 > W) { rx1 = W; }
+                const uint16_t c565 = rgb888_to_565(rgb);
+                for (int y = ry0; y < ry1; y++) {
+                    uint16_t *dst = s->comp_buf + y * W + rx0;
+                    for (int x = rx0; x < rx1; x++) { *dst++ = c565; }
+                }
+            }
+            gx = e;
+        }
+    }
+    s->comp_ex = (int)ex;
+    return true;
+}
+
+static void draw_pet(lv_layer_t *l, pf_t *s, float ox, float oy, ab_pet_expr_t ex)
 {
     const ab_pet_t *p = ab_pet(s->pet);
     const float px = s->px;
@@ -82,6 +148,18 @@ static void draw_pet(lv_layer_t *l, const pf_t *s, float ox, float oy, ab_pet_ex
         ab_fx_dot(l, ox + 12 * px, oy + 12 * px, 10 * px, 0x6B7280, LV_OPA_COVER);
         ab_fx_dot(l, ox + 12 * px, oy + 12 * px, 5 * px, 0x2A2F38, LV_OPA_COVER);
         return;
+    }
+    if (s->aura && !ab_fx_legacy && ex != AB_PEX_LISTEN) {
+        if (!l) { ab_fx_aura_draw(NULL, s->aura, ox, oy); return; }
+        if (ensure_comp(s, p, ex)) {
+            const int32_t x = (int32_t)lroundf(ox + s->comp_x0), y = (int32_t)lroundf(oy + s->comp_y0);
+            lv_draw_image_dsc_t d;
+            lv_draw_image_dsc_init(&d);
+            d.src = &s->comp_img;
+            lv_area_t ar = { x, y, x + s->comp_w - 1, y + s->comp_h - 1 };
+            lv_draw_image(l, &d, &ar);
+            return;
+        }
     }
     const int n = s->gn; const float hp = s->hpx;
     if (s->aura) { ab_fx_aura_draw(l, s->aura, ox, oy); }
@@ -103,7 +181,7 @@ static void draw_pet(lv_layer_t *l, const pf_t *s, float ox, float oy, ab_pet_ex
 }
 
 /* l == NULL: dry run, only grows the ab_fx dirty box */
-static void paint(const pf_t *s, lv_layer_t *l, const lv_area_t *ap)
+static void paint(pf_t *s, lv_layer_t *l, const lv_area_t *ap)
 {
     const lv_area_t a = *ap;
     const float cx = a.x1 + s->d / 2.0f, cy = a.y1 + s->d / 2.0f, k = s->d / 466.0f;
@@ -146,8 +224,14 @@ static void on_draw(lv_event_t *e)
     pf_t *s = st_of(o);
     if (!s) { return; }
     lv_area_t a; lv_obj_get_coords(o, &a);
-    ab_fx_bbox_begin(); paint(s, NULL, &a);                 /* what is on screen after this refresh (same state for every strip) */
-    ab_fx_drawn_note(&s->drawn, &s->fresh);
+    if (s->fresh) {
+        s->fresh = false;
+        if (s->has_next_drawn) { s->drawn = s->next_drawn; }
+        else { ab_fx_bbox_begin(); paint(s, NULL, &a); s->fresh = true; ab_fx_drawn_note(&s->drawn, &s->fresh); }
+    } else if (s->drawn.x2 < s->drawn.x1) {
+        ab_fx_bbox_begin(); paint(s, NULL, &a);
+        ab_fx_drawn_note(&s->drawn, &s->fresh);
+    }
     paint(s, lv_event_get_layer(e), &a);
     ab_fx_perf_mark();
 }
@@ -156,23 +240,27 @@ static void on_draw(lv_event_t *e)
 static void invalidate_next(pf_t *s)
 {
     s->fresh = true;
-    if (ab_fx_legacy) { lv_obj_invalidate(s->root); return; }
+    if (ab_fx_legacy) { s->has_next_drawn = false; lv_obj_invalidate(s->root); return; }
     lv_area_t a; lv_obj_get_coords(s->root, &a);
     lv_area_t nb;
     ab_fx_bbox_begin(); paint(s, NULL, &a);
-    ab_fx_invalidate_diff(s->root, &s->drawn, &nb, ab_fx_bbox_end(&nb));
+    const bool has = ab_fx_bbox_end(&nb);
+    s->has_next_drawn = has;
+    if (has) { s->next_drawn = nb; } else { s->next_drawn.x1 = 0; s->next_drawn.x2 = -1; }
+    ab_fx_invalidate_diff(s->root, &s->drawn, &nb, has);
 }
 
 static int frame_key(const pf_t *s)
 {
     const ab_pet_expr_t ex = cur_expr(s);
+    const uint32_t q = ab_fx_legacy ? 100u : 30u;
     int f = (int)ex * 1000;
-    if (ex == AB_PEX_LISTEN) { f += (int)((s->t_ms / 100) % 1000); }          /* ~10 fps ring */
+    if (ex == AB_PEX_LISTEN) { f += (int)((s->t_ms / q) % 1000); }
     else if (ex == AB_PEX_THINK) { f += (int)((s->t_ms / 400) % 3); }
-    else if (ex == AB_PEX_SLEEP) { f += (int)((s->t_ms / 150) % 1000); }
-    if ((int32_t)(s->hop_until - s->t_ms) > 0) { f += 500 + (int)((s->t_ms / 40) % 400); }
-    f = f * 31 + (int)((s->t_ms / 100) % 30);                                    /* breathing bob, ~10 fps */
-    if (s->mood_ms < 700) { f = f * 31 + (int)(s->t_ms / 33); }                  /* spring and accent stagger: every tick */
+    else if (ex == AB_PEX_SLEEP) { f += (int)((s->t_ms / (ab_fx_legacy ? 150u : 60u)) % 1000); }
+    if ((int32_t)(s->hop_until - s->t_ms) > 0) { f += 500 + (int)((s->t_ms / 30) % 400); }
+    f = f * 31 + (int)((s->t_ms / q) % 100);                                     /* breathing bob: smooth 33 Hz in 0.4.9 */
+    if (s->mood_ms < 700) { f = f * 31 + (int)(s->t_ms / 30); }                  /* spring and accent stagger: every tick */
     if (ex == AB_PEX_LISTEN) { f = f * 31 + s->level; }
     return f;
 }
@@ -210,6 +298,7 @@ static void on_delete(lv_event_t *e)
     pf_t *s = st_of(lv_event_get_target_obj(e));
     if (!s) { return; }
     if (s->tm) { lv_timer_delete(s->tm); }
+    if (s->comp_buf) { lv_image_cache_drop(&s->comp_img); lv_image_header_cache_drop(&s->comp_img); PF_PS_FREE(s->comp_buf); s->comp_buf = NULL; }
     if (s->aura) { s_aura_refs--; s->aura = NULL; }   /* the cached aura stays (s_aura) */
     s->magic = 0;
     lv_obj_set_user_data(s->root, NULL);
@@ -249,7 +338,7 @@ lv_obj_t *ab_petface_create(lv_obj_t *parent, int d, int pet_idx)
             if (s_aura && s_aura_pet == p && s_aura_d == d) { s->aura = s_aura; s_aura_refs++; }   /* else (another size in use): no aura, never a free under a live face */
         }
     }
-    s->base = s->shown = AB_MOOD_SOFT; s->accent = 0x2EE6A6; s->frame = -1;
+    s->base = s->shown = AB_MOOD_SOFT; s->accent = 0x2EE6A6; s->frame = -1; s->comp_ex = -1; s->drawn.x1 = 0; s->drawn.x2 = -1;
     schedule_blink(s);
     lv_obj_set_user_data(o, s);
     lv_obj_add_event_cb(o, on_draw, LV_EVENT_DRAW_MAIN, NULL);
@@ -266,7 +355,7 @@ void ab_petface_set_mood(lv_obj_t *face, ab_mood_t m)
     if (!s->oneshot_until && s->shown != m) { s->mood_ms = 0; }
     if (!s->oneshot_until) { s->shown = m; }
     schedule_blink(s);
-    s->frame = -1; lv_obj_invalidate(face);
+    s->frame = -1; s->fresh = true; s->has_next_drawn = false; lv_obj_invalidate(face);
 }
 
 void ab_petface_play(lv_obj_t *face, ab_anim_t a, ab_mood_t base)
@@ -281,14 +370,14 @@ void ab_petface_play(lv_obj_t *face, ab_anim_t a, ab_mood_t base)
     default: s->shown = base; s->oneshot_until = 0; break;
     }
     if (!s->oneshot_until) { s->oneshot_until = 0; }
-    s->frame = -1; lv_obj_invalidate(face);
+    s->frame = -1; s->fresh = true; s->has_next_drawn = false; lv_obj_invalidate(face);
 }
 
 void ab_petface_set_accent(lv_obj_t *face, uint32_t rgb)
 {
     pf_t *s = st_of(face);
     if (!s) { return; }
-    s->accent = rgb; lv_obj_invalidate(face);
+    s->accent = rgb; s->fresh = true; s->has_next_drawn = false; lv_obj_invalidate(face);
 }
 
 void ab_petface_debug_at(lv_obj_t *face, uint32_t t_ms, uint32_t mood_ms, int blink_off_ms)
@@ -296,5 +385,5 @@ void ab_petface_debug_at(lv_obj_t *face, uint32_t t_ms, uint32_t mood_ms, int bl
     pf_t *s = st_of(face);
     if (!s) { return; }
     s->frozen = true; s->t_ms = t_ms; s->mood_ms = mood_ms; s->level = ab_lockface_level(); s->blink_at = blink_off_ms >= 0 ? (int32_t)t_ms - blink_off_ms : (int32_t)t_ms - 1000000; s->ring_phase = 0.31f;
-    s->frame = -1; lv_obj_invalidate(face);
+    s->frame = -1; s->fresh = true; s->has_next_drawn = false; lv_obj_invalidate(face);
 }

@@ -8,6 +8,7 @@
 #if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #define FX_ALLOC(sz) heap_caps_malloc((sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define FX_FREE(p) heap_caps_free(p)
 #else
@@ -69,10 +70,41 @@ uint32_t ab_fx_clock_step(uint32_t *last, uint32_t nominal_ms)
 }
 volatile bool ab_fx_legacy;
 
-/* ------------------------------------------------------------------ frame monitor */
-static bool s_perf, s_marked;
+/* ------------------------------------------------------------------ frame monitor (0.4.9: +draw/flush ms +heap/DMA/PSRAM) */
+static volatile bool s_perf;
+static bool s_marked;
 static uint32_t s_last_face, s_win_t0, s_n, s_sum, s_worst, s_hitch;
+static uint32_t s_rf_n, s_draw_us_sum, s_draw_us_max, s_flush_us_sum, s_flush_us_max;
+static uint32_t s_win_int_min, s_win_dma_min;
+static int64_t s_ren_t0, s_fl_t0, s_fw_t0, s_fl_frame_us;
 static lv_display_t *s_perf_disp;
+static void perf_reset_win(uint32_t now)
+{
+    s_win_t0 = now;
+    s_n = s_sum = s_worst = s_hitch = 0;
+    s_rf_n = s_draw_us_sum = s_draw_us_max = s_flush_us_sum = s_flush_us_max = 0;
+    s_win_int_min = UINT32_MAX; s_win_dma_min = UINT32_MAX;
+}
+#if defined(ESP_PLATFORM)
+static void perf_render_start(lv_event_t *e) { (void)e; if (!s_perf) { return; } s_ren_t0 = esp_timer_get_time(); s_fl_frame_us = 0; s_fl_t0 = 0; s_fw_t0 = 0; }
+static void perf_flush_start(lv_event_t *e)  { (void)e; if (s_perf) { s_fl_t0 = esp_timer_get_time(); } }
+static void perf_flush_finish(lv_event_t *e) { (void)e; if (s_perf && s_fl_t0) { s_fl_frame_us += esp_timer_get_time() - s_fl_t0; s_fl_t0 = 0; } }
+static void perf_fwait_start(lv_event_t *e)  { (void)e; if (s_perf) { s_fw_t0 = esp_timer_get_time(); } }
+static void perf_fwait_finish(lv_event_t *e) { (void)e; if (s_perf && s_fw_t0) { s_fl_frame_us += esp_timer_get_time() - s_fw_t0; s_fw_t0 = 0; } }
+static void perf_render_ready(lv_event_t *e)
+{
+    (void)e;
+    if (!s_perf || !s_ren_t0) { return; }
+    const int64_t ren = esp_timer_get_time() - s_ren_t0;
+    s_ren_t0 = 0;
+    if (!s_marked) { return; }
+    const uint32_t fl = s_fl_frame_us > 0 ? (uint32_t)s_fl_frame_us : 0;
+    const uint32_t drw = ren > s_fl_frame_us ? (uint32_t)(ren - s_fl_frame_us) : 0;
+    s_rf_n++; s_draw_us_sum += drw; s_flush_us_sum += fl;
+    if (drw > s_draw_us_max) { s_draw_us_max = drw; }
+    if (fl > s_flush_us_max) { s_flush_us_max = fl; }
+}
+#endif
 static void perf_refr(lv_event_t *e)
 {
     (void)e;
@@ -89,22 +121,67 @@ static void perf_refr(lv_event_t *e)
         }
         s_last_face = now;
     }
+#if defined(ESP_PLATFORM)
+    {
+        const uint32_t fi = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        const uint32_t dm = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (fi < s_win_int_min) { s_win_int_min = fi; }
+        if (dm < s_win_dma_min) { s_win_dma_min = dm; }
+    }
+#endif
     if ((uint32_t)(now - s_win_t0) >= 3000) {
 #if defined(ESP_PLATFORM)
-        ESP_LOGI("AbPerf", "face frames %u avg %u.%u ms (%u fps) worst %u ms hitches>50ms %u legacy %d",
+        const uint32_t d_avg = s_rf_n ? s_draw_us_sum / s_rf_n : 0;
+        const uint32_t f_avg = s_rf_n ? s_flush_us_sum / s_rf_n : 0;
+        const uint32_t fi = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        const uint32_t fmin = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+        const uint32_t dma = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        const uint32_t ps = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        const uint32_t wmin = s_win_int_min == UINT32_MAX ? fi : s_win_int_min;
+        const uint32_t wdma = s_win_dma_min == UINT32_MAX ? dma : s_win_dma_min;
+        ESP_LOGI("AbPerf", "face frames %u avg %u.%u ms (%u fps) worst %u ms hitches>50ms %u draw %u.%u/%u.%u flush %u.%u/%u.%u ms int %u min %u winmin %u dma %u windma %u psram %u legacy %d",
                  (unsigned)s_n, (unsigned)(s_n ? s_sum / s_n : 0), (unsigned)(s_n ? (s_sum * 10 / s_n) % 10 : 0),
-                 (unsigned)(s_sum ? s_n * 1000 / s_sum : 0), (unsigned)s_worst, (unsigned)s_hitch, (int)ab_fx_legacy);
+                 (unsigned)(s_sum ? s_n * 1000 / s_sum : 0), (unsigned)s_worst, (unsigned)s_hitch,
+                 (unsigned)(d_avg / 1000), (unsigned)((d_avg / 100) % 10),
+                 (unsigned)(s_draw_us_max / 1000), (unsigned)((s_draw_us_max / 100) % 10),
+                 (unsigned)(f_avg / 1000), (unsigned)((f_avg / 100) % 10),
+                 (unsigned)(s_flush_us_max / 1000), (unsigned)((s_flush_us_max / 100) % 10),
+                 (unsigned)fi, (unsigned)fmin, (unsigned)wmin, (unsigned)dma, (unsigned)wdma, (unsigned)ps, (int)ab_fx_legacy);
 #endif
-        s_win_t0 = now; s_n = s_sum = s_worst = s_hitch = 0;
+        perf_reset_win(now);
     }
 }
-void ab_fx_perf_mark(void) { s_marked = true; }
+void ab_fx_perf_mark(void) { if (s_perf) { s_marked = true; } }
 bool ab_fx_perf_on(void) { return s_perf; }
 void ab_fx_perf_enable(bool on)
 {
     lv_display_t *d = lv_display_get_default();
-    if (on && d && s_perf_disp != d) { lv_display_add_event_cb(d, perf_refr, LV_EVENT_REFR_READY, NULL); s_perf_disp = d; }
-    s_perf = on; s_last_face = 0; s_win_t0 = lv_tick_get(); s_n = s_sum = s_worst = s_hitch = 0;
+    if (on && d && s_perf_disp != d) {
+#if defined(ESP_PLATFORM)
+        lv_display_add_event_cb(d, perf_render_start, LV_EVENT_RENDER_START, NULL);
+        lv_display_add_event_cb(d, perf_flush_start,  LV_EVENT_FLUSH_START, NULL);
+        lv_display_add_event_cb(d, perf_flush_finish, LV_EVENT_FLUSH_FINISH, NULL);
+        lv_display_add_event_cb(d, perf_fwait_start,  LV_EVENT_FLUSH_WAIT_START, NULL);
+        lv_display_add_event_cb(d, perf_fwait_finish, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
+        lv_display_add_event_cb(d, perf_render_ready, LV_EVENT_RENDER_READY, NULL);
+#endif
+        lv_display_add_event_cb(d, perf_refr, LV_EVENT_REFR_READY, NULL);
+        s_perf_disp = d;
+    }
+    s_perf = on; s_marked = false; s_last_face = 0; s_ren_t0 = s_fl_t0 = s_fw_t0 = s_fl_frame_us = 0;
+    perf_reset_win(lv_tick_get());
+}
+void ab_fx_perf_mem_log(const char *tag)
+{
+#if defined(ESP_PLATFORM)
+    ESP_LOGI("AbMem", "[%s] int %u min %u dma %u psram %u", tag ? tag : "now",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#else
+    (void)tag;
+#endif
 }
 
 #define FX_PI 3.14159265f
@@ -248,31 +325,183 @@ bool ab_fx_halo_layer(int i, float *pad, int *opa)
     return true;
 }
 
-void ab_fx_capsule(lv_layer_t *l, float cx, float cy, float w, float h, float tilt_deg, float k, int halo_scale, uint32_t rgb, lv_opa_t opa)
+/* 1-pass A8 halo cache (0.4.9): replaces 6 stacked translucent rects (or 156 triangles for tilted capsules) with a single
+ * distance-field A8 mask in PSRAM (recolored 0xFFFBFF for neutral greyscale on RGB565):
+ *   pad<=40:16, <=26:24, <=16:40, <=10:64, <=6:96, <=3.5:128 (exact multiples of 8, G6=2*R5+1).
+ * 6 LRU slots with active-strip pass guard prevent intra-frame buffer reuse while LVGL defers draw tasks. */
+static const uint8_t kH_a8[6] = { 16, 24, 40, 64, 96, 128 };
+enum { HALO_CACHE_N = 6 };
+typedef struct {
+    int kind;                          /* -1 = invalid, 0 = rounded rect, 1 = tilted tall capsule, 2 = tilted flat capsule */
+    int16_t w2, h2, r2, tilt4, k100;   /* quantized geometry keys */
+    uint8_t hollow;
+    uint32_t age, used_pass;
+    int w, h;
+    size_t cap;
+    uint8_t *buf;
+    lv_image_dsc_t img;
+} halo_slot_t;
+static halo_slot_t s_hcache[HALO_CACHE_N];
+static uint32_t s_hage, s_hpass;
+static const lv_layer_t *s_hcur_layer;
+static lv_area_t s_hcur_clip;
+
+static uint32_t halo_cur_pass(const lv_layer_t *l)
 {
-    const float t = tilt_deg * (FX_PI / 180.0f), st = sinf(t), ct = cosf(t);
-    float W, len, ax, ay;
-    if (h >= w) { W = w; len = h - w; ax = st; ay = ct; }          /* tall: axis runs top (left when tilted) to bottom */
-    else        { W = h; len = w - h; ax = ct; ay = -st; }         /* flat (a blink): axis runs sideways */
-    const float hx = ax * len / 2, hy = ay * len / 2;
-    if (len < 1.0f) {   /* a circle: a zero-length line draws nothing */
-        for (int i = 0; halo_scale > 0 && i < 6; i++) {
-            const int o = kH[i].opa * halo_scale / 256;
-            if (o >= 1) { ab_fx_dot(l, cx, cy, W / 2 + kH[i].pad * k, 0xFFE3FF, (lv_opa_t)o); }
-        }
-        ab_fx_dot(l, cx, cy, W / 2, rgb, opa);
-        return;
+    if (l != s_hcur_layer || l->_clip_area.x1 != s_hcur_clip.x1 || l->_clip_area.y1 != s_hcur_clip.y1 ||
+        l->_clip_area.x2 != s_hcur_clip.x2 || l->_clip_area.y2 != s_hcur_clip.y2) {
+        s_hcur_layer = l; s_hcur_clip = l->_clip_area;
+        if (++s_hpass == 0) { s_hpass = 1; }
     }
-    /* One halo layer must be ONE shape: a line with round caps is a rectangle plus two discs that overlap, and the overlap shows as a
-     * lighter band when the layer is translucent. Upright: a single rounded rectangle. Tilted: a fan of triangles from the centre
-     * (they share edges but do not overlap). */
-    const bool upright = fabsf(tilt_deg) < 0.4f;
-    for (int i = 0; halo_scale > 0 && i < 6; i++) {
+    return s_hpass;
+}
+static halo_slot_t *halo_slot_find(const lv_layer_t *l, int kind, int16_t w2, int16_t h2, int16_t r2, int16_t tilt4, int16_t k100, uint8_t hol, bool *hit)
+{
+    const uint32_t pass = halo_cur_pass(l);
+    int best = -1; uint32_t oldest = UINT32_MAX;
+    for (int i = 0; i < HALO_CACHE_N; i++) {
+        halo_slot_t *s = &s_hcache[i];
+        if (s->buf && s->kind == kind && s->w2 == w2 && s->h2 == h2 && s->r2 == r2 && s->tilt4 == tilt4 && s->k100 == k100 && s->hollow == hol) {
+            s->age = ++s_hage; s->used_pass = pass; *hit = true; return s;
+        }
+        if (!s->buf) { if (best < 0 || s_hcache[best].buf) { best = i; oldest = 0; } }
+        else if (s->used_pass != pass && s->age < oldest) { oldest = s->age; best = i; }
+    }
+    *hit = false;
+    return best >= 0 ? &s_hcache[best] : NULL;
+}
+static bool halo_slot_alloc(halo_slot_t *s, int W, int H)
+{
+    if (!s || W <= 0 || H <= 0) { return false; }
+    const size_t need = (size_t)W * H;
+    if (s->buf) { lv_image_cache_drop(&s->img); lv_image_header_cache_drop(&s->img); }
+    if (need > s->cap) {
+        uint8_t *nb = (uint8_t *)FX_ALLOC(need);
+        if (!nb) { return false; }
+        if (s->buf) { FX_FREE(s->buf); }
+        s->buf = nb; s->cap = need;
+    }
+    s->w = W; s->h = H;
+    memset(&s->img, 0, sizeof(s->img));
+    s->img.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s->img.header.cf = LV_COLOR_FORMAT_A8;
+    s->img.header.w = W; s->img.header.h = H; s->img.header.stride = W;
+    s->img.data = s->buf; s->img.data_size = (uint32_t)need;
+    return true;
+}
+static void halo_slot_commit(halo_slot_t *s, int kind, int16_t w2, int16_t h2, int16_t r2, int16_t tilt4, int16_t k100, uint8_t hol)
+{
+    s->kind = kind; s->w2 = w2; s->h2 = h2; s->r2 = r2; s->tilt4 = tilt4; s->k100 = k100; s->hollow = hol;
+    s->age = ++s_hage; s->used_pass = s_hpass;
+}
+static inline uint8_t halo_tier(float d2, const float r2[6])
+{
+    if (d2 > r2[0]) { return 0; }
+    if (d2 <= r2[5]) { return kH_a8[5]; }
+    if (d2 <= r2[4]) { return kH_a8[4]; }
+    if (d2 <= r2[3]) { return kH_a8[3]; }
+    if (d2 <= r2[2]) { return kH_a8[2]; }
+    if (d2 <= r2[1]) { return kH_a8[1]; }
+    return kH_a8[0];
+}
+static void halo_draw_slot(lv_layer_t *l, const halo_slot_t *s, float cx, float cy, int scale)
+{
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = &s->img;
+    d.recolor = lv_color_hex(0xFFFBFF);
+    d.recolor_opa = LV_OPA_COVER;
+    d.opa = (lv_opa_t)(scale >= 256 ? LV_OPA_COVER : (scale <= 0 ? 0 : (scale * 255) / 256));
+    const int32_t x0 = (int32_t)lroundf(cx - s->w * 0.5f), y0 = (int32_t)lroundf(cy - s->h * 0.5f);
+    lv_area_t ar = { x0, y0, x0 + s->w - 1, y0 + s->h - 1 };
+    lv_draw_image(l, &d, &ar);
+}
+static bool halo_rrect_fast(lv_layer_t *l, float cx, float cy, float w, float h, float radius, float k, int scale, bool hollow)
+{
+    const float gmax = kH[0].pad * k;
+    const float r = fminf(radius, fminf(w, h) * 0.5f);
+    const int W = (int)ceilf(w + 2.0f * gmax) + 2, H = (int)ceilf(h + 2.0f * gmax) + 2;
+    const int16_t w2 = (int16_t)lroundf(w * 2.0f), h2 = (int16_t)lroundf(h * 2.0f), r2k = (int16_t)lroundf(r * 2.0f), k100 = (int16_t)lroundf(k * 100.0f);
+    const uint8_t hol = hollow ? 1 : 0;
+    bool hit = false;
+    halo_slot_t *s = halo_slot_find(l, 0, w2, h2, r2k, 0, k100, hol, &hit);
+    if (!s) { return false; }
+    if (!hit) {
+        if (!halo_slot_alloc(s, W, H)) { return false; }
+        float r2[6];
+        for (int i = 0; i < 6; i++) { const float R = r + kH[i].pad * k; r2[i] = R * R; }
+        const float hw = w * 0.5f, hh = h * 0.5f, ix = fmaxf(0.0f, hw - r), iy = fmaxf(0.0f, hh - r);
+        const float rin = fmaxf(0.0f, r - 2.0f), rin2 = rin * rin;
+        const float hcx = (W - 1) * 0.5f, hcy = (H - 1) * 0.5f;
+        const int my = (H + 1) / 2, mx = (W + 1) / 2;
+        uint8_t *buf = s->buf;
+        for (int y = 0; y < my; y++) {
+            const float py = fabsf((float)y - hcy);
+            const float qy = py > iy ? (py - iy) : 0.0f;
+            const float qy2 = qy * qy;
+            uint8_t *row_t = buf + y * W, *row_b = buf + (H - 1 - y) * W;
+            for (int x = 0; x < mx; x++) {
+                const float px = fabsf((float)x - hcx);
+                const float qx = px > ix ? (px - ix) : 0.0f;
+                const float d2 = qx * qx + qy2;
+                uint8_t a;
+                if (hollow && px <= hw - 2.0f && py <= hh - 2.0f && (qx == 0.0f || qy == 0.0f || d2 <= rin2)) { a = 0; }
+                else { a = halo_tier(d2, r2); }
+                const int xr = W - 1 - x;
+                row_t[x] = a; row_t[xr] = a; row_b[x] = a; row_b[xr] = a;
+            }
+        }
+        halo_slot_commit(s, 0, w2, h2, r2k, 0, k100, hol);
+    }
+    halo_draw_slot(l, s, cx, cy, scale);
+    return true;
+}
+static bool halo_capsule_fast(lv_layer_t *l, float cx, float cy, float W_core, float len, float ax, float ay, float tilt_deg, bool tall, float k, int scale, bool hollow)
+{
+    const float gmax = kH[0].pad * k, Rmax = W_core * 0.5f + gmax;
+    const float hlen = len * 0.5f, hx = fabsf(ax) * hlen, hy = fabsf(ay) * hlen;
+    const int W = (int)ceilf(2.0f * (hx + Rmax)) + 2, H = (int)ceilf(2.0f * (hy + Rmax)) + 2;
+    const int kind = tall ? 1 : 2;
+    const int16_t w2 = (int16_t)lroundf(W_core * 2.0f), h2 = (int16_t)lroundf(len * 2.0f), tilt4 = (int16_t)lroundf(tilt_deg * 4.0f), k100 = (int16_t)lroundf(k * 100.0f);
+    const uint8_t hol = hollow ? 1 : 0;
+    bool hit = false;
+    halo_slot_t *s = halo_slot_find(l, kind, w2, h2, 0, tilt4, k100, hol, &hit);
+    if (!s) { return false; }
+    if (!hit) {
+        if (!halo_slot_alloc(s, W, H)) { return false; }
+        float r2[6];
+        for (int i = 0; i < 6; i++) { const float R = W_core * 0.5f + kH[i].pad * k; r2[i] = R * R; }
+        const float rin = fmaxf(0.0f, W_core * 0.5f - 2.0f), rin2 = rin * rin;
+        const float hcx = (W - 1) * 0.5f, hcy = (H - 1) * 0.5f;
+        const int my = (H + 1) / 2;
+        uint8_t *buf = s->buf;
+        for (int y = 0; y < my; y++) {
+            const float py = (float)y - hcy;
+            uint8_t *row_t = buf + y * W, *row_b = buf + (H - 1 - y) * W;
+            for (int x = 0; x < W; x++) {
+                const float px = (float)x - hcx;
+                float proj = px * ax + py * ay;
+                if (proj < -hlen) { proj = -hlen; } else if (proj > hlen) { proj = hlen; }
+                const float dx = px - proj * ax, dy = py - proj * ay, d2 = dx * dx + dy * dy;
+                const uint8_t a = (hollow && d2 <= rin2) ? 0 : halo_tier(d2, r2);
+                row_t[x] = a;
+                row_b[W - 1 - x] = a;   /* point symmetry about centre */
+            }
+        }
+        halo_slot_commit(s, kind, w2, h2, 0, tilt4, k100, hol);
+    }
+    halo_draw_slot(l, s, cx, cy, scale);
+    return true;
+}
+
+static void capsule_halo_legacy(lv_layer_t *l, float cx, float cy, float W, float len, float ax, float ay, float hx, float hy, bool tall, bool upright, float k, int halo_scale)
+{
+    for (int i = 0; i < 6; i++) {
         const int o = kH[i].opa * halo_scale / 256;
         if (o < 1) { continue; }
         const float g = kH[i].pad * k, R = W / 2 + g;
         if (upright) {
-            const float ex = (h >= w) ? R : (len / 2 + R), ey = (h >= w) ? (len / 2 + R) : R;
+            const float ex = tall ? R : (len / 2 + R), ey = tall ? (len / 2 + R) : R;
             ab_fx_rect(l, cx - ex, cy - ey, cx + ex, cy + ey, (int32_t)R, 0xFFE3FF, (lv_opa_t)o);
             continue;
         }
@@ -289,11 +518,65 @@ void ab_fx_capsule(lv_layer_t *l, float cx, float cy, float w, float h, float ti
             ab_fx_tri(l, cx, cy, vx[j], vy[j], vx[n], vy[n], 0xFFE3FF, (lv_opa_t)o);
         }
     }
-    ab_fx_line(l, cx - hx, cy - hy, cx + hx, cy + hy, W, rgb, opa);
+}
+
+void ab_fx_capsule(lv_layer_t *l, float cx, float cy, float w, float h, float tilt_deg, float k, int halo_scale, uint32_t rgb, lv_opa_t opa)
+{
+    const float t = tilt_deg * (FX_PI / 180.0f), st = sinf(t), ct = cosf(t);
+    const bool tall = h >= w;
+    float W, len, ax, ay;
+    if (tall) { W = w; len = h - w; ax = st; ay = ct; }          /* tall: axis runs top (left when tilted) to bottom */
+    else      { W = h; len = w - h; ax = ct; ay = -st; }         /* flat (a blink): axis runs sideways */
+    const float hx = ax * len / 2, hy = ay * len / 2;
+    if (len < 1.0f) {   /* a circle: a zero-length line draws nothing */
+        if (halo_scale > 0) {
+            if (!l) { const float R = W * 0.5f + kH[0].pad * k; bb_add(cx - R, cy - R, cx + R, cy + R); }
+            else if (ab_fx_legacy || !halo_rrect_fast(l, cx, cy, W, W, W * 0.5f, k, halo_scale, opa == LV_OPA_COVER)) {
+                for (int i = 0; i < 6; i++) {
+                    const int o = kH[i].opa * halo_scale / 256;
+                    if (o >= 1) { ab_fx_dot(l, cx, cy, W / 2 + kH[i].pad * k, 0xFFE3FF, (lv_opa_t)o); }
+                }
+            }
+        }
+        ab_fx_dot(l, cx, cy, W / 2, rgb, opa);
+        return;
+    }
+    const bool upright = fabsf(tilt_deg) < 0.4f;
+    if (halo_scale > 0) {
+        if (!l) {
+            const float R = W * 0.5f + kH[0].pad * k;
+            const float ex = upright ? (tall ? R : (len * 0.5f + R)) : (fabsf(hx) + R);
+            const float ey = upright ? (tall ? (len * 0.5f + R) : R) : (fabsf(hy) + R);
+            bb_add(cx - ex, cy - ey, cx + ex, cy + ey);
+        } else if (!ab_fx_legacy) {
+            const bool hollow = (opa == LV_OPA_COVER);
+            const bool ok = upright
+                ? halo_rrect_fast(l, cx, cy, tall ? W : (len + W), tall ? (len + W) : W, W * 0.5f, k, halo_scale, hollow)
+                : halo_capsule_fast(l, cx, cy, W, len, ax, ay, tilt_deg, tall, k, halo_scale, hollow);
+            if (!ok) { capsule_halo_legacy(l, cx, cy, W, len, ax, ay, hx, hy, tall, upright, k, halo_scale); }
+        } else {
+            capsule_halo_legacy(l, cx, cy, W, len, ax, ay, hx, hy, tall, upright, k, halo_scale);
+        }
+    }
+    if (upright) {
+        const float ex = tall ? W * 0.5f : (len + W) * 0.5f, ey = tall ? (len + W) * 0.5f : W * 0.5f;
+        ab_fx_rect(l, cx - ex, cy - ey, cx + ex, cy + ey, (int32_t)(W * 0.5f), rgb, opa);
+    } else {
+        ab_fx_line(l, cx - hx, cy - hy, cx + hx, cy + hy, W, rgb, opa);
+    }
 }
 
 void ab_fx_halo(lv_layer_t *l, float x0, float y0, float x1, float y1, float radius, float k, int scale)
 {
+    if (scale <= 0) { return; }
+    if (!l) {
+        const float g = kH[0].pad * k;
+        bb_add(x0 - g, y0 - g, x1 + g, y1 + g);
+        return;
+    }
+    if (!ab_fx_legacy && halo_rrect_fast(l, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, x1 - x0, y1 - y0, radius, k, scale, false)) {
+        return;
+    }
     for (int i = 0; i < 6; i++) {
         const float g = kH[i].pad * k;
         const int o = kH[i].opa * scale / 256;
@@ -302,23 +585,51 @@ void ab_fx_halo(lv_layer_t *l, float x0, float y0, float x1, float y1, float rad
     }
 }
 
+static bool s_ring_lut_ok;
+static float s_ring_ca[72], s_ring_sa[72];
+static void ring_lut_init(void)
+{
+    if (s_ring_lut_ok) { return; }
+    for (int i = 0; i < 72; i++) {
+        const float ang = ((float)i / 72.0f * 2.0f - 0.5f) * FX_PI;
+        s_ring_ca[i] = cosf(ang); s_ring_sa[i] = sinf(ang);
+    }
+    s_ring_lut_ok = true;
+}
 void ab_fx_audio_ring(lv_layer_t *l, float cx, float cy, float k, float phase, float level, uint32_t rgb)
 {
     const int n = 72;
-    const float w = fmaxf(2.0f, 4.0f * k);
+    const float w = fmaxf(2.0f, 4.0f * k), pad = w * 0.5f + 2.0f;
+    if (!l) {
+        const float rmax = (209.0f + 21.0f) * k + pad;
+        bb_add(cx - rmax, cy - rmax, cx + rmax, cy + rmax);
+        return;
+    }
+    ring_lut_init();
+    if (level < 0.0f) { level = 0.0f; }
+    const lv_area_t clip = l->_clip_area;
+    const float TP = 2.0f * FX_PI;
     for (int i = 0; i < n; i++) {
-        const float a = (float)i / n, TP = 2.0f * FX_PI;
+        const float ca = s_ring_ca[i], sa = s_ring_sa[i];
+        const float rmax_t = 230.0f * k, rmin_t = 188.0f * k;
+        /* quick strip cull before trig: skip ticks completely outside this partial render strip */
+        const float y_a = cy + sa * rmin_t, y_b = cy + sa * rmax_t;
+        const float y0 = y_a < y_b ? y_a : y_b, y1 = y_a < y_b ? y_b : y_a;
+        if (y1 + pad < clip.y1 || y0 - pad > clip.y2) { continue; }
+        const float x_a = cx + ca * rmin_t, x_b = cx + ca * rmax_t;
+        const float x0 = x_a < x_b ? x_a : x_b, x1 = x_a < x_b ? x_b : x_a;
+        if (x1 + pad < clip.x1 || x0 - pad > clip.x2) { continue; }
+        const float a = (float)i / n;
         float p = 0.5f + 0.5f * (0.55f * sinf(TP * (3 * a + phase)) + 0.30f * sinf(TP * (7 * a - phase * 1.7f) + 1.0f) + 0.15f * sinf(TP * (13 * a + phase * 2.3f) + 2.0f));
         float e = 0.10f + level * (0.18f + 0.82f * p);
         if (e > 1.0f) { e = 1.0f; }
         const float rc = 209.0f * k, len = (8.0f + 33.0f * e) * k, r0 = rc - len / 2;   /* ticks centred on r=209 (sheet: 188..230 at the longest) */
         const lv_opa_t opa = (lv_opa_t)(55 + 200 * e);
-        const float ang = (a * 2.0f - 0.5f) * FX_PI, ca = cosf(ang), sa = sinf(ang);
         ab_fx_line(l, cx + ca * r0, cy + sa * r0, cx + ca * (r0 + len), cy + sa * (r0 + len), w, rgb, opa);
     }
 }
 
-/* ------------------------------------------------------------------ aura (pets) */
+/* ------------------------------------------------------------------ aura (pets, 0.4.9: A8 mask = 1/4 PSRAM of ARGB8888) */
 struct ab_fx_aura { int w, h; int32_t x0, y0; lv_image_dsc_t img; };
 /* the v4 halo curve, white over distance from the edge in 466 px (see kH above): 111 @3, 57 @6, 40 @10, 28 @15, 16 @20, 7 @30, 4 @40 */
 static int aura_alpha(float d)
@@ -333,7 +644,7 @@ ab_fx_aura_t *ab_fx_aura_new(int mw, int mh, float px, float k, bool (*mask)(voi
     const float pad = 44.0f * k;
     const int W = (int)ceilf(mw * px + 2 * pad), H = (int)ceilf(mh * px + 2 * pad);
     ab_fx_aura_t *a = (ab_fx_aura_t *)FX_ALLOC(sizeof(ab_fx_aura_t));
-    uint8_t *buf = (uint8_t *)FX_ALLOC((size_t)W * H * 4);
+    uint8_t *buf = (uint8_t *)FX_ALLOC((size_t)W * H);
     uint16_t *dist = (uint16_t *)FX_ALLOC((size_t)W * H * 2);
     if (!a || !buf || !dist) { if (a) { FX_FREE(a); } if (buf) { FX_FREE(buf); } if (dist) { FX_FREE(dist); } return NULL; }
     /* chamfer 3-4 distance transform (in 1/3 px) from the silhouette edge, outside only */
@@ -352,18 +663,32 @@ ab_fx_aura_t *ab_fx_aura_new(int mw, int mh, float px, float k, bool (*mask)(voi
         if (y < H - 1) { DT(x, y + 1, 3); if (x < W - 1) { DT(x + 1, y + 1, 4); } if (x > 0) { DT(x - 1, y + 1, 4); } }
     }
 #undef DT
-    /* halo colour 0xFFE3FF (G6 = 56, neutral on the RGB565 panel, same as the v4 eyes); premultiplied would change the RGB565 rounding, so plain ARGB */
     for (int i = 0; i < W * H; i++) {
-        const int al = dist[i] == 0 ? 0 : aura_alpha(dist[i] / 3.0f / k);
-        uint8_t *q = buf + i * 4; q[0] = 0xFF; q[1] = 0xE3; q[2] = 0xFF; q[3] = (uint8_t)al;
+        buf[i] = (uint8_t)(dist[i] == 0 ? 0 : aura_alpha(dist[i] / 3.0f / k));
     }
     FX_FREE(dist);
     memset(a, 0, sizeof(*a));
     a->w = W; a->h = H; a->x0 = (int32_t)lroundf(-pad); a->y0 = (int32_t)lroundf(-pad);
-    a->img.header.magic = LV_IMAGE_HEADER_MAGIC; a->img.header.cf = LV_COLOR_FORMAT_ARGB8888;
-    a->img.header.w = W; a->img.header.h = H; a->img.header.stride = W * 4;
-    a->img.data = buf; a->img.data_size = (uint32_t)W * H * 4;
+    a->img.header.magic = LV_IMAGE_HEADER_MAGIC; a->img.header.cf = LV_COLOR_FORMAT_A8;
+    a->img.header.w = W; a->img.header.h = H; a->img.header.stride = W;
+    a->img.data = buf; a->img.data_size = (uint32_t)W * H;
     return a;
+}
+void ab_fx_aura_dims(const ab_fx_aura_t *a, int *w, int *h, int32_t *x0, int32_t *y0)
+{
+    if (!a) { return; }
+    if (w) { *w = a->w; } if (h) { *h = a->h; } if (x0) { *x0 = a->x0; } if (y0) { *y0 = a->y0; }
+}
+void ab_fx_aura_fill_rgb565(const ab_fx_aura_t *a, uint16_t *dst)
+{
+    if (!a || !dst || !a->img.data) { return; }
+    const uint8_t *al = a->img.data;
+    const int n = a->w * a->h;
+    /* neutral RGB565 greyscale glow over black: G6 = 2*R5 so 5-bit R/B and 6-bit G climb together with zero tint */
+    for (int i = 0; i < n; i++) {
+        const uint32_t r = ((uint32_t)al[i] * 31u + 127u) / 255u;
+        dst[i] = r ? (uint16_t)((r << 11) | ((r << 1) << 5) | r) : 0;
+    }
 }
 void ab_fx_aura_draw(lv_layer_t *l, const ab_fx_aura_t *a, float ox, float oy)
 {
@@ -373,6 +698,8 @@ void ab_fx_aura_draw(lv_layer_t *l, const ab_fx_aura_t *a, float ox, float oy)
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
     d.src = &a->img;
+    d.recolor = lv_color_hex(0xFFFBFF);
+    d.recolor_opa = LV_OPA_COVER;
     lv_area_t ar = { (int32_t)lroundf(x), (int32_t)lroundf(y), (int32_t)lroundf(x) + a->w - 1, (int32_t)lroundf(y) + a->h - 1 };
     lv_draw_image(l, &d, &ar);
 }

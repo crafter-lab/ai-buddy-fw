@@ -49,9 +49,9 @@ static bool out_open(void)
     esp_codec_dev_handle_t spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!spk || xSemaphoreTake(s_owner, 0) != pdTRUE) { return false; }
     if (s_stop || voice_or_music() || (int32_t)(s_mute_until - xTaskGetTickCount()) > 0) { xSemaphoreGive(s_owner); return false; }   /* re-check under ownership: a stop() that ran meanwhile wins */
-    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = SFX_RATE};
-    if (esp_codec_dev_open(spk, &fs) != ESP_CODEC_DEV_OK) {
-        ESP_LOGW(TAG, "speaker open failed");
+    int open_ret = ab_xz_codec_open(spk, SFX_RATE);
+    if (open_ret != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "speaker open failed (%d)", open_ret);
         esp_codec_dev_close(spk);   /* the codec may have set its opened flags before failing: leave it closed for xiaozhi and music */
         xSemaphoreGive(s_owner);
         return false;

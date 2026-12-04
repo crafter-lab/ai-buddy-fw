@@ -105,8 +105,8 @@ static bool out_open(void)
 #else
     esp_codec_dev_handle_t spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!spk) { return false; }
-    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = RATE};
-    if (esp_codec_dev_open(spk, &fs) != ESP_CODEC_DEV_OK) { return false; }
+    int open_ret = ab_xz_codec_open(spk, RATE);
+    if (open_ret != ESP_CODEC_DEV_OK) { ESP_LOGW("AbMusic", "speaker open failed (%d)", open_ret); return false; }
     esp_codec_dev_set_out_vol(spk, ab_xz_volume());
     return true;
 #endif

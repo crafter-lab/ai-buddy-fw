@@ -5,6 +5,9 @@
  */
 
 #include "bsp/esp-bsp.h"
+#ifndef AB_QEMU
+#include "bsp/touch.h"
+#endif
 #include "esp_brookesia.hpp"
 #include "boost/thread.hpp"
 #ifdef ESP_UTILS_LOG_TAG
@@ -65,6 +68,18 @@ static Stylesheet make_round_display_stylesheet()
 }
 constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
+#ifndef AB_QEMU
+/* CO5300 QSPI panel requires even start and odd end coordinates on every flushed area (same as Waveshare BSP rounder). */
+static void ab_co5300_rounder_cb(lv_event_t *e)
+{
+    lv_area_t *area = (lv_area_t *)lv_event_get_param(e);
+    area->x1 &= ~1;
+    area->y1 &= ~1;
+    area->x2 |= 1;
+    area->y2 |= 1;
+}
+#endif
+
 extern "C" void app_main(void)
 {
     const char *ver = esp_app_get_description()->version;   /* "ai-buddy-launcher-X.Y.Z": print the real version, not a literal */
@@ -98,10 +113,45 @@ extern "C" void app_main(void)
     display_config.touch_flags.mirror_x = 1;
     display_config.touch_flags.mirror_y = 1;
 
-    ESP_UTILS_CHECK_NULL_EXIT(
-        bsp_display_start_with_config(&display_config), "Start display failed"
-    );
+    /* 0.4.9 resources+fps: 2x24-row double draw buffers in internal DMA SRAM (44.7 KB fixed at boot; >8 KB so never RTC FAST).
+     * Eliminates PSRAM cache thrashing during LVGL blending and removes the transient ~46.6 KB spi_master DMA bounce-buffer
+     * malloc + CPU memcpy per flush. Note: bsp_display_get_input_dev() is unused (Brookesia uses lv_indev_get_next). */
+    constexpr uint16_t AB_DRAW_BUF_ROWS = 24;
+    static_assert(AB_DRAW_BUF_ROWS >= 12 && (AB_DRAW_BUF_ROWS % 2) == 0, "even rows >= 12 to stay in DMA DRAM and match CO5300 alignment");
+    ESP_UTILS_CHECK_ERROR_EXIT(esp_lv_adapter_init(&lv_adapter_config), "Init LVGL adapter failed");
+    const bsp_display_config_t panel_bus_cfg = {
+        .max_transfer_sz = BSP_LCD_H_RES * AB_DRAW_BUF_ROWS * BSP_LCD_BITS_PER_PIXEL / 8,
+    };
+    esp_lcd_panel_handle_t panel_handle = nullptr;
+    esp_lcd_panel_io_handle_t io_handle = nullptr;
+    ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_new(&panel_bus_cfg, &panel_handle, &io_handle), "Init display panel failed");
+
+    esp_lv_adapter_display_config_t disp_cfg = {};
+    disp_cfg.panel = panel_handle;
+    disp_cfg.panel_io = io_handle;
+    disp_cfg.profile.interface = ESP_LV_ADAPTER_PANEL_IF_OTHER;
+    disp_cfg.profile.rotation = display_config.rotation;
+    disp_cfg.profile.hor_res = BSP_LCD_H_RES;
+    disp_cfg.profile.ver_res = BSP_LCD_V_RES;
+    disp_cfg.profile.buffer_height = AB_DRAW_BUF_ROWS;
+    disp_cfg.profile.use_psram = false;
+    disp_cfg.profile.enable_ppa_accel = false;
+    disp_cfg.profile.require_double_buffer = true;
+    disp_cfg.tear_avoid_mode = display_config.tear_avoid_mode;
+    disp_cfg.te_sync = ESP_LV_ADAPTER_TE_SYNC_DISABLED();
+
+    lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
+    ESP_UTILS_CHECK_NULL_EXIT(disp, "Register LVGL display failed");
+    lv_display_add_event_cb(disp, ab_co5300_rounder_cb, LV_EVENT_INVALIDATE_AREA, nullptr);
+
+    esp_lcd_touch_handle_t tp = nullptr;
+    ESP_UTILS_CHECK_ERROR_EXIT(bsp_touch_new(&display_config, &tp), "Init touch failed");
+    const esp_lv_adapter_touch_config_t touch_cfg = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, tp);
+    ESP_UTILS_CHECK_NULL_EXIT(esp_lv_adapter_register_touch(&touch_cfg), "Register touch failed");
+
+    ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_brightness_init(), "Init display brightness failed");
     ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_backlight_on(), "Turn on display backlight failed");
+    ESP_UTILS_CHECK_ERROR_EXIT(esp_lv_adapter_start(), "Start LVGL adapter failed");
 
     /* Configure GUI lock */
     LvLock::registerCallbacks([](int timeout_ms) {

@@ -42,6 +42,7 @@ credentials*
 build/
 **/build/
 build-*/
+tools/host-preview/build*/
 managed_components/
 **/managed_components/
 .venv*/
