@@ -1,8 +1,11 @@
 """Lanzador del mcp_pipe.py oficial (78/mcp-calculator, sin modificar) con:
 - endpoint leído de XIAOZHI_MCP_ENDPOINT (entorno, nunca argv),
 - redacción del token en todo log/stderr,
-- el proceso hijo (server.py) no hereda el endpoint."""
-import asyncio, logging, os, re, signal, sys
+- el proceso hijo (server.py) no hereda el endpoint,
+- reconexión con backoff corto (2026-12-04): tope XIAOZHI_MAX_BACKOFF (30..60 s, por defecto 45), jitter, y el
+  backoff vuelve a 1 s tras una conexión que duró >= 60 s (el original crecía hasta 600 s y nunca se reiniciaba),
+- keepalive más tolerante (ping cada 20 s, espera 40 s) para cortar menos por "keepalive ping timeout"."""
+import asyncio, functools, logging, os, random, re, signal, sys, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(BASE)
@@ -57,6 +60,49 @@ def _build(target=None):
 
 
 mcp_pipe.build_server_command = _build
+
+# ---- reconexión corta (mcp_pipe.py sigue sin modificar: se reemplaza su bucle aquí)
+MAX_BACKOFF = min(60.0, max(30.0, float(os.environ.get("XIAOZHI_MAX_BACKOFF", "45") or 45)))
+STABLE_S = 60.0
+
+
+class _WsShim:
+    """mcp_pipe usa websockets.connect(uri); aquí se le pasan pings más tolerantes."""
+    def __init__(self, mod):
+        self._m = mod
+        self.connect = functools.partial(mod.connect, ping_interval=20, ping_timeout=40)
+    def __getattr__(self, n):
+        return getattr(self._m, n)
+
+
+mcp_pipe.websockets = _WsShim(mcp_pipe.websockets)
+
+
+def next_backoff(prev: float) -> float:
+    return min(max(1.0, prev * 2), MAX_BACKOFF)
+
+
+async def connect_with_retry(uri, target):
+    attempt, backoff = 0, 1.0
+    while True:
+        if attempt > 0:
+            wait = min(MAX_BACKOFF, backoff * random.uniform(0.8, 1.2))
+            mcp_pipe.logger.info(f"[{target}] Waiting {wait:.1f}s before reconnection attempt {attempt} (cap {MAX_BACKOFF:.0f}s)...")
+            await asyncio.sleep(wait)
+        t0 = time.monotonic()
+        try:
+            await mcp_pipe.connect_to_server(uri, target)
+        except Exception as e:
+            mcp_pipe.logger.warning(f"[{target}] Connection closed (attempt {attempt + 1}): {e}")
+        lived = time.monotonic() - t0
+        if lived >= STABLE_S:          # estuvo conectado un rato: empezar de nuevo desde 1 s
+            attempt, backoff = 1, 1.0
+        else:
+            attempt += 1
+            backoff = next_backoff(backoff) if attempt > 1 else 1.0
+
+
+mcp_pipe.connect_with_retry = connect_with_retry
 
 if __name__ == "__main__":
     if not ENDPOINT:
