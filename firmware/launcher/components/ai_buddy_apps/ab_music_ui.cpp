@@ -29,7 +29,7 @@ static void refresh()
     lv_label_set_text(s_title, t->title);
     lv_label_set_text(s_by, t->by);
     lv_label_set_text_fmt(s_time, "%d:%02d / %d:%02d", pos / 60000, pos / 1000 % 60, len / 60000, len / 1000 % 60);
-    lv_arc_set_value(s_arc, len ? (int)(1000LL * pos / len) : 0);
+    lv_bar_set_value(s_arc, len ? (int)(1000LL * pos / len) : 0, LV_ANIM_OFF);
     lv_label_set_text(s_play_lbl, on ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     const int e = ab_music_error();
     lv_label_set_text(s_msg, e == 1 ? "xiaozhi est\xC3\xA1 hablando" : e == 2 ? "Altavoz no disponible" : "");
@@ -37,7 +37,7 @@ static void refresh()
     const uint32_t k = lv_tick_get() / 90;
     for (int b = 0; b < 5; b++) {
         const int h = on ? 8 + (int)((k * (b * 7 + 3) + b * 13) % 26) : 6;
-        lv_obj_set_height(s_bars[b], h); lv_obj_set_y(s_bars[b], 330 - h);
+        lv_obj_set_height(s_bars[b], h); lv_obj_set_y(s_bars[b], 324 - h);
     }
 }
 
@@ -102,18 +102,17 @@ void init()
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
 
-    s_arc = lv_arc_create(s_root);   /* progress along the bezel */
-    lv_obj_set_size(s_arc, 440, 440);
-    lv_obj_center(s_arc);
-    lv_arc_set_range(s_arc, 0, 1000);
-    lv_arc_set_bg_angles(s_arc, 0, 360);
-    lv_arc_set_rotation(s_arc, 270);
-    lv_obj_remove_style(s_arc, nullptr, LV_PART_KNOB);
+    s_arc = lv_bar_create(s_root);   /* progress (LV_USE_ARC is off to keep the image small) */
+    lv_obj_set_size(s_arc, 200, 6);
+    lv_obj_set_pos(s_arc, 133, 336);
+    lv_bar_set_range(s_arc, 0, 1000);
+    lv_obj_set_style_radius(s_arc, 3, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_arc, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_arc, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_arc, lv_color_hex(0x262626), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_arc, lv_color_hex(sys::accent()), LV_PART_INDICATOR);
     lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(s_arc, 6, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x262626), LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s_arc, 6, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_arc, lv_color_hex(sys::accent()), LV_PART_INDICATOR);
 
     lv_obj_t *hd = lv_label_create(s_root);
     lv_label_set_text(hd, "M\xC3\xBAsica");
@@ -145,18 +144,18 @@ void init()
         lv_obj_set_style_bg_color(s_bars[b], lv_color_hex(sys::accent()), 0);
         lv_obj_set_style_radius(s_bars[b], 3, 0);
         lv_obj_set_size(s_bars[b], 8, 6);
-        lv_obj_set_pos(s_bars[b], 233 - 34 + b * 14, 324);
+        lv_obj_set_pos(s_bars[b], 233 - 34 + b * 14, 318);
     }
 
     s_time = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_time, &ab_font_hanken_16, 0);
     lv_obj_set_style_text_color(s_time, lv_color_hex(0xF5F5F7), 0);
-    lv_obj_align(s_time, LV_ALIGN_TOP_MID, 0, 346);
+    lv_obj_align(s_time, LV_ALIGN_TOP_MID, 0, 350);
 
     s_msg = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_msg, &ab_font_hanken_16, 0);
     lv_obj_set_style_text_color(s_msg, lv_color_hex(0xFCA5A5), 0);
-    lv_obj_align(s_msg, LV_ALIGN_TOP_MID, 0, 374);
+    lv_obj_align(s_msg, LV_ALIGN_TOP_MID, 0, 378);
     lv_label_set_text(s_msg, "");
 
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
@@ -167,7 +166,7 @@ void open()
 {
     if (!s_root) { return; }
     /* accent may have changed in Ajustes since boot */
-    lv_obj_set_style_arc_color(s_arc, lv_color_hex(sys::accent()), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_arc, lv_color_hex(sys::accent()), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s_play, lv_color_hex(sys::accent()), 0);
     for (int b = 0; b < 5; b++) { lv_obj_set_style_bg_color(s_bars[b], lv_color_hex(sys::accent()), 0); }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
