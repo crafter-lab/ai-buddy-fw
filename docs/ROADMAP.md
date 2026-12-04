@@ -54,7 +54,7 @@ En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin
 
 ## Estado actual (2026-12-04)
 
-- En `factory` está el launcher **0.4.7** (`ai-buddy-launcher-0.4.7`, 1,80 MB de 4,13 MB). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4 y el **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext). La piel de Meta Muse está oculta hasta que quede bien dibujada.
+- En `factory` está el launcher **0.4.8** (`ai-buddy-launcher-0.4.8`, 1,83 MB de 4,13 MB). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4 y el **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext). 0.4.8 (4 dic): piel de Meta Muse (Jolly) visible, con rejilla 48×48 en la Cara grande y aura; sonidos del anillo v2 (tick por paso y cambio de categoría); caras más fluidas (solo se redibuja la zona que cambia, reloj de animación en tiempo real, temporizador de 30 ms).
 - El Asistente (xiaozhi) sigue como firmware aparte en `ota_0`, como referencia viva.
 - Herramientas: `tools/host-preview/` genera las caras y pieles como PNG en segundos (sin QEMU, píxel por píxel igual a QEMU); QEMU queda solo para la comprobación final antes de flashear.
 - Se parte de aquí: el orden de trabajo vigente está en "Orden vigente" más abajo.
@@ -66,9 +66,9 @@ En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin
 | **1. Base del OS** | Brookesia 0.8 (o 0.6 si el spike falla), xiaozhi como app, gesto Home, salida universal sin depender de GPIO0 | spike 0.8, o continuar el linaje 0.3.x / 0.4.0 |
 | **2. Bloqueo, estados y energía** | Reloj configurable, cara RoboEyes blanca y jugetona, ciclo de caras con el botón, PWR bloquea, BOOT escucha, PIN después | build de caras y energía |
 | **3. Apps base** | App de agentes (tap-hablar-tap y aprobaciones en el aparato), túnel WSS, Entorno IA | 0.4.x + router en el box |
-| **4. Apps túnel** | Granola, Beeper, lector (clientes delgados) | mismo launcher + documentos de UI |
+| **4. Apps túnel** | Modo Escuchar (protocolo Omi + Minutes en el Mac, micrófono compartido con xiaozhi), Beeper, lector (clientes delgados) | mismo launcher + documentos de UI |
 | **5. App Store** | Niveles puente, script y firmware completo; instalador web después | catálogo fuera del aparato |
-| **6. Juegos de agentes** | Mascota tipo PokePET con skins de los agentes (issue #2), Tilt-a-tron empezando por Echo (issue #3) | paquetes del Store |
+| **6. Juegos de agentes** | Mascota tipo PokePET con skins de los agentes (issue #2), Tilt-a-tron con todos sus juegos (issue #3) | paquetes del Store |
 
 Aparcado: Mi Band 5 vía Gadgetbridge (issue #1); puerto a un smartwatch ESP32.
 
@@ -204,12 +204,20 @@ La plantilla de agentes prevista (se pueden ir cerrando uno a uno): Grok Bot, Or
 
 ### Objetivo
 
-Granola, Beeper y un lector ligero en el aparato, como clientes delgados. El aparato dibuja y dicta; el puente hace el trabajo.
+Modo Escuchar, Beeper y un lector ligero en el aparato, como clientes delgados. El aparato dibuja y dicta; el puente hace el trabajo.
 
 ### Entregables
 
 - Un renderizador genérico de documentos de UI (lista, texto, botón, imagen, progreso) sobre el túnel WSS de la fase 3. Es también el nivel "puente" del Store. ([#30](https://github.com/crafter-lab/ai-buddy-fw/issues/30))
-- **Granola:** reuniones recientes, resumen, preguntar por voz a través del MCP de Granola en el puente. ([#31](https://github.com/crafter-lab/ai-buddy-fw/issues/31))
+- **Modo Escuchar (protocolo Omi + Minutes en el Mac, micrófono compartido con xiaozhi):** decidido el 4 dic 2026 (Ignacio, t1201u); diseño pendiente. Reemplaza al antiguo cliente de Granola. ([#31](https://github.com/crafter-lab/ai-buddy-fw/issues/31))
+  - Decisiones de Ignacio (4 dic 2026):
+    - Sesión de 4 h como máximo; se detiene sola al 10 % de batería.
+    - Opus a 32 kb/s (unos 70 min sin conexión en 16 MiB).
+    - Mientras graba: punto rojo fijo en el borde, con deriva de 1-2 px contra el quemado (burn-in), y cara atenta.
+    - Activación manual (launcher o gesto). Nunca siempre encendido.
+    - Notas: Markdown de Minutes en el Mac y un resumen a Notion (el primero lo aprueba Ignacio).
+    - El audio crudo se borra a los 7 días.
+    - Una sola conexión BLE a la vez hasta medir la RAM con BLE activo.
 - **Beeper:** lista de chats, últimos mensajes (solo texto), dictar una respuesta; **enviar exige un toque** en el aparato. El token de Beeper no sale del puente ni entra en este repo. ([#32](https://github.com/crafter-lab/ai-buddy-fw/issues/32))
 - **Lector:** el puente trae la URL, extrae el texto legible y devuelve páginas de texto más, como máximo, una imagen ya escalada a 466 px. Enlaces numerados, se abren con un toque. No hay motor de navegador ni JavaScript en el aparato. ([#33](https://github.com/crafter-lab/ai-buddy-fw/issues/33))
 - Cualquier envío o acción hacia afuera pide toque físico. Los encargos de voz no confirman.
@@ -239,7 +247,7 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 ### Entregables
 
 - Tres niveles: ([#34](https://github.com/crafter-lab/ai-buddy-fw/issues/34))
-  - **Puente:** la UI se pinta desde documentos que manda el puente. Sin código nativo nuevo. Primeras en salir (Granola, Beeper, lector, consolas de agentes).
+  - **Puente:** la UI se pinta desde documentos que manda el puente. Sin código nativo nuevo. Primeras en salir (Modo Escuchar, Beeper, lector, consolas de agentes).
   - **Script:** paquete (Lua o JS, WASM después) en un runtime acotado, heap en PSRAM, sin acceso crudo a flash ni nvs.
   - **Firmware completo:** una imagen entera para una ranura. Caso raro, con desgaste y tiempo de copia. Watt es el **primer candidato** de este nivel, solo si el autor lo permite y el build respeta la tabla Q (no sustituye la nuestra). Sin ese permiso, el mecanismo se prueba con imágenes nuestras.
 - Formato de paquete (propuesta `.abp`), firma ECDSA P-256, permisos concedidos con un toque al instalar, instalación atómica y un rollback. ([#35](https://github.com/crafter-lab/ai-buddy-fw/issues/35))
@@ -277,22 +285,23 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 ### Entregables
 
 - **Mascota tipo PokePET** con skins de los agentes de Ignacio (([#2](https://github.com/crafter-lab/ai-buddy-fw/issues/2))). La actividad de los agentes (encargos resueltos, rachas) puede alimentar a la mascota. Arte propio, sin sprites con marca ajena.
-- **Tilt-a-tron**, empezando por **Echo** (([#3](https://github.com/crafter-lab/ai-buddy-fw/issues/3))). El resto de esa familia puede entrar después, como paquetes aparte.
+- **Tilt-a-tron**, con todos sus juegos (([#3](https://github.com/crafter-lab/ai-buddy-fw/issues/3))), como paquetes del Store.
 - Un juego redondo **offline** cuando el puente no está (idea: pong circular u otro mínimo), para que el aparato no quede mudo. ([#39](https://github.com/crafter-lab/ai-buddy-fw/issues/39))
 - Pocas **caras genéricas parametrizables** nuestras (bola, medidor, panel, radar) que un juego script pueda manejar por mensajes. No se portan Torch, Pants, Catch, Tasks, Hamlet ni Tower. ([#40](https://github.com/crafter-lab/ai-buddy-fw/issues/40))
 - Ideas anteriores (podómetro con la IMU, un radar de encargos pendientes) pueden alimentar la mascota o una cara nuestra. Ya no son entregables con marca de Tamagotchi, Pokéwalker o Dragon Radar.
+- **Aparcado:** Emulador retro-go (GB/GBC/NES), app aparte en overlay privado por ser GPL. Controles: táctil, giroscopio o mando BLE. Solo homebrew o copias propias. (Ignacio, t1203u, 4 dic 2026)
 
 ### Listo cuando
 
 - La mascota se instala desde el Store (nivel script o puente), abre y cierra 10 veces sin fugas, guarda estado tras un reinicio y funciona sin red.
-- Echo se instala igual, se juega sin red si aplica, y vuelve al launcher con el gesto Home.
+- Tilt-a-tron se instala igual, se juega sin red si aplica, y vuelve al launcher con el gesto Home.
 - Hay al menos un fallback offline jugable en la pantalla redonda (≥ 20 fps basta; no se exige 60).
 - El arte publicado es propio o con licencia libre compatible. Cero sprites o nombres registrados ajenos en el repo público.
 
 ### Incógnitas
 
 - Qué agentes y skins salen primero. ([#59](https://github.com/crafter-lab/ai-buddy-fw/issues/59))
-- Nivel del paquete (script en el aparato vs puente) para la mascota y para Echo. ([#60](https://github.com/crafter-lab/ai-buddy-fw/issues/60))
+- Nivel del paquete (script en el aparato vs puente) para la mascota y para Tilt-a-tron. ([#60](https://github.com/crafter-lab/ai-buddy-fw/issues/60))
 - Presupuesto de PSRAM para sprites. ([#61](https://github.com/crafter-lab/ai-buddy-fw/issues/61))
 - Licencias de arte: hay que encargar o dibujar en limpio. ([#62](https://github.com/crafter-lab/ai-buddy-fw/issues/62))
 
@@ -340,7 +349,7 @@ Valores de partida medidos en el `puck.js` público y en cadenas del producto, p
 | Voz | STT en el Mac, al agente solo texto, autostop 20 s / 5 min | STT en Mac o box, misma regla de privacidad | 3 |
 | Aprobar | Hook local tipo `PermissionRequest`, toque permite, giro atrás deniega, silencio no decide | Hook genérico para todos los agentes del router | 3 |
 | Caras | Botón lateral recorre utilidades (timer, dados) | Reloj, cara, temporizador, dados, en Ajustes y con el botón | 2 |
-| Juegos | Caras genéricas parametrizables; un pong circular offline | Caras nuestras; mascota y Echo como paquetes; pong u otro mínimo offline | 6 |
+| Juegos | Caras genéricas parametrizables; un pong circular offline | Caras nuestras; mascota y Tilt-a-tron como paquetes; pong u otro mínimo offline | 6 |
 | Instalar | Página web con Web Serial | Instalador web después del Store; flash con OK explícito | después de 5 |
 
 Tiempos de referencia (unidad 466, a adaptar):
@@ -367,7 +376,7 @@ Tiempos de referencia (unidad 466, a adaptar):
 - El plan v3 tenía **tres fases** (F1 base, F2 agentes, F3 juegos). El orden vigente tiene **seis**, porque Ignacio aprobó después la lista de `OS-BASE-SPEC` §11 (base, bloqueo, apps base, túnel, Store, juegos).
 - v3 dejaba xiaozhi 2.5.2 **completo en `ota_0`**, con vuelta por BOOT 3 s (parche ab1). Ahora xiaozhi es **una app del launcher**. ab1 queda solo como recuperación. Eso también responde la decisión 2 de v3.
 - v3 partía de portar Settings sobre **Brookesia 0.6**. Ahora el camino principal es **0.8**; 0.6 es el respaldo si el spike falla. Lo ya hecho en 0.3.0-base2 (Ajustes, barra redonda, SNTP, gesto) se conserva y se porta.
-- Los juegos de v3 eran Tamagotchi (Pana), Pokéwalker y Dragon Radar, soldados a una imagen 0.5.x. Pasan a ser **apps del Store**: mascota tipo PokePET con skins de agentes, Tilt-a-tron con Echo primero. El podómetro o un radar de encargos pueden alimentar esas apps, sin esas marcas.
+- Los juegos de v3 eran Tamagotchi (Pana), Pokéwalker y Dragon Radar, soldados a una imagen 0.5.x. Pasan a ser **apps del Store**: mascota tipo PokePET con skins de agentes, Tilt-a-tron con todos sus juegos. El podómetro o un radar de encargos pueden alimentar esas apps, sin esas marcas.
 - El roster y los estados de F2 (Listo, Escuchando, etc.) se mantienen, dentro de la fase 3.
 - La salida de emergencia ya no puede depender solo de GPIO0 (lección de quedar atrapado en el Asistente y de probar firmware en una ranura).
 - La decisión 1 de v3 (Wi-Fi compartido vs `nvs_ext`) en la práctica ya está resuelta en 0.3.0-base2 (Wi-Fi compartido). Se revisa solo si el puerto a 0.8 obliga a cambiarlo.
@@ -383,8 +392,8 @@ Este bloque manda sobre las listas de abajo. Las listas numeradas siguen como de
 
 **AHORA**
 
-1. **Sonidos del sistema estilo XMB** (se queda ahora, no se mueve): tick al girar el anillo, abrir, cerrar, volver; sonidos propios sintetizados, sin audio de Sony (ver nota t1171u).
-2. **Piel de Meta Muse** (en curso por el Reverse Engineering Bot): colores reales de Jolly, tomados de las imágenes de referencia, no los de nuestro estilo v4 (corrige la nota anterior que decía "estilo v4"). Oculta en 0.4.7 hasta que Ignacio la apruebe.
+1. ~~**Sonidos del sistema estilo XMB**~~ **Hecho y aprobado el 4 dic 2026** (Ignacio eligió el tick v2, t1198u): en 0.4.8 suena el tick de scroll v2 en cada paso del anillo y el de cambio de categoría; confirmar, volver y error quedan como provisionales. Original: tick al girar el anillo, abrir, cerrar, volver; sonidos propios sintetizados, sin audio de Sony (ver nota t1171u).
+2. ~~**Piel de Meta Muse**~~ **Hecho y aprobado el 4 dic 2026** (t1198u): visible en 0.4.8, rejilla 48×48 en la Cara, placa #FEE8D0 (contraste medio), pelo sin cambios, con aura. Original: colores reales de Jolly, tomados de las imágenes de referencia, no los de nuestro estilo v4 (corrige la nota anterior que decía "estilo v4"). Oculta en 0.4.7 hasta que Ignacio la apruebe.
 3. **Terminar el núcleo de la etapa 2:** bloqueo, estados y energía; medición del giroscopio (ruido de gz del QMI8658); y gestos de giroscopio.
 
 **SIGUIENTE**
@@ -395,9 +404,12 @@ Este bloque manda sobre las listas de abajo. Las listas numeradas siguen como de
 **MOVIDO PARA DESPUÉS** de app de Mac + giroscopio + apps base (siguen escritos, solo más tarde):
 
 - **Alarma** (nota de la etapa 2).
+- Resto de sonidos PSP (confirmar, volver, error, alarma) para después; requiere video de referencia con esos sonidos.
 - **Apps de fidget:** laberinto, fidget spinner, burbujas (detalle en la fase 2).
 - **Todos los personajes con todas sus expresiones** (criterio de cierre de Ignacio, t1188u y t1191u): cada piel de agente con su set completo de parches (reposo, parpadeo, feliz, sueño, sorpresa, guiño, y el resto de ánimos), no solo el ganso recoloreado. **Además: el aura (resplandor suave) alrededor de los ojos de la cara base v4 tiene que estar en TODA cara y TODA expresión en el aparato real.** Hoy la sonrisa y otras expresiones sin ese halo se ven planas, como un SVG recortado. Medición con `tools/host-preview/` (4 dic, relojes congelados t=1000 ms, mood_ms=2000; anillo de 2 a 8 px fuera del núcleo brillante, filas < 425; un aura real llena ese anillo: en v4 reposo cobertura 1,00, luma media 83, máximo 125; un borde plano solo deja anti-alias, luma media 14–20, máximo 17–31):
-  - **v4 (cara base), SIN aura (se ven planas):** feliz (cov 0,29, media 14, máx 17), celebrando (igual que feliz), risa (0,43 / 16 / 30), amor (0,32 / 16 / 46), sorpresa (0,46 / 20 / 31).
+  - **v4 (cara base), SIN aura (se ven planas), medido en 0.4.7:** feliz (cov 0,29, media 14, máx 17), celebrando (igual que feliz), risa (0,43 / 16 / 30), amor (0,32 / 16 / 46), sorpresa (0,46 / 20 / 31).
+  - **0.4.8 (4 dic):** v4 usa el halo ajustado también en sonrisa, anillo y corazones: feliz 0,94 / 78 / 125, celebrando 0,94, sorpresa 0,95 / 81; risa 0,73 / 88 (la boca negra recorta el halo); amor sigue parcial (0,55 / 56 / 166) en v4 y Grok Bot. **Meta Muse (Jolly)** tiene aura (resplandor por campo de distancia alrededor de la silueta). Siguen sin aura: mascota propia y las otras 14 pieles de agentes.
+  - **Fluidez (0.4.8):** antes se redibujaba la cara entera (466 px) en cada cuadro (~21,7 ms de envío por QSPI) con un reloj de pasos fijos; ahora solo la zona que cambia, reloj real y temporizador de 30 ms. En el host la zona redibujada baja a 25–117 mil px por cuadro (antes 217 mil), salvo escuchando (95 %) y Meta Muse (~90 %, el aura se mueve con el balanceo). En el aparato todavía no hay una medición limpia: el banco AbPerf cuenta intervalos entre redibujados (7–11 fps en v4, peor intervalo ~190–400 ms) y no el tiempo de render. **Pendiente (siguiente tanda de optimización):** medir el tiempo de dibujo y de envío por cuadro en el aparato y llegar a 30 fps estables.
   - **v4, CON aura:** reposo, escuchando, hablando, pensando, concentrado, confundido, parpadeo (abierto y a 95 ms), sueño (todas cov 1,00, media 81–87, máx 125); decidido (0,72 / 86 / 125); guiño (0,64 / 68 / 125, un ojo cerrado); triste (presente pero más tenue: 1,00 / 42 / 127).
   - **Grok Bot:** el aura está en 15 de 16 expresiones (feliz, risa, sorpresa y celebrando sí la tienen, a diferencia de v4). Falta o queda débil solo en **amor** (cov 0,95, media 33, máx 107: hay algo de resplandor en los corazones, mucho más tenue que el de las pastillas).
   - **Mascota propia (mine):** ninguna de las 16 tiene el aura suave de v4 (sprite 24×24 de píxeles duros; los ojos son puntos negros sin halo).
@@ -444,7 +456,7 @@ Notas por etapa, tal como las dio Ignacio. Son propuestas por etapa; no abren tr
   - Procedurales (generados por código) o WAV cortos propios; cuidar el presupuesto de flash.
   - Solo anotado: no se empieza antes de terminar las caras.
 - **Etapa 2 (nota t1176u): selector de estilo de cara** en el menú del anillo (parada Caras). Opciones: «v4 (propio)» (por defecto, no cambia), «Grok Bot» (ronda 5: parpadeo de 260 ms, reposo en 3/4 con ojos inclinados 18°, óvalos tranquilos al escuchar, tres puntos al pensar), «Mascota propia» y una piel por agente. La elección se guarda en la clave `face_style` de nvs_ext (0 v4, 1 Grok Bot, 2 mascota propia, 3 + n piel del agente n) y se lee al bloquear; los valores no van en el repo. Solo QEMU, sin flashear.
-- **Etapa 6 (notas t1176u, t1177u-t1180u): pieles de agentes.** Cada agente del anillo Agentes es una piel elegible en el selector de estilo de la Cara. **Meta Muse** es un agente más de esta capa (no forma parte de la ronda de caras). **Corrección (t1190u):** no usa nuestro estilo v4 recoloreado; usa los colores reales de Jolly tomados de las imágenes de referencia (en curso por el Reverse Engineering Bot; oculta en 0.4.7 hasta entonces). Su personaje es Jolly (Jollybot, diseño de Alex Cornell), la mascota de la IA Muse de Meta, no el logo ni el gadget de gadgets.muse.ai (t1182u corrige el primer intento). Del personaje real solo se toma la identidad (capucha de pelo que enmarca una cara lisa, dos ojos redondos pequeños, sonrisa mínima, mejillas rosadas, cuerpo en forma de pera, brazos y pies cortos); el arte (24x24, parches de reposo/parpadeo/feliz/sueño/sorpresa/guiño) es un redibujo propio que vive en el overlay privado, y en el repo público solo está el nombre. Pendiente: confirmar con Ignacio el diseño, y parches de expresión propios para el resto de pieles (hoy reutilizan el cuerpo del ganso con su paleta); el set completo de expresiones por personaje (t1188u) queda para después de la app de Mac, el giroscopio y las apps base.
+- **Etapa 6 (notas t1176u, t1177u-t1180u): pieles de agentes.** Cada agente del anillo Agentes es una piel elegible en el selector de estilo de la Cara. **Meta Muse** es un agente más de esta capa (no forma parte de la ronda de caras). **Corrección (t1190u):** no usa nuestro estilo v4 recoloreado; usa los colores reales de Jolly tomados de las imágenes de referencia (aprobada por Ignacio el 4 dic 2026, t1198u; visible desde 0.4.8 con rejilla 48×48 en la Cara). Su personaje es Jolly (Jollybot, diseño de Alex Cornell), la mascota de la IA Muse de Meta, no el logo ni el gadget de gadgets.muse.ai (t1182u corrige el primer intento). Del personaje real solo se toma la identidad (capucha de pelo que enmarca una cara lisa, dos ojos redondos pequeños, sonrisa mínima, mejillas rosadas, cuerpo en forma de pera, brazos y pies cortos); el arte (24x24, parches de reposo/parpadeo/feliz/sueño/sorpresa/guiño) es un redibujo propio que vive en el overlay privado, y en el repo público solo está el nombre. Pendiente: confirmar con Ignacio el diseño, y parches de expresión propios para el resto de pieles (hoy reutilizan el cuerpo del ganso con su paleta); el set completo de expresiones por personaje (t1188u) queda para después de la app de Mac, el giroscopio y las apps base.
 - **Etapa 3 (app de Mac):**
   - Gestionar el servidor MCP de xiaozhi desde la app.
   - Instalador automático de versiones nuevas, en Ajustes.
