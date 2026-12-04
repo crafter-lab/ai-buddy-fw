@@ -16,12 +16,28 @@ static const ab_pet_t k_roster[] = {
     {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
     {"mascota", "Tu mascota"},
 };
-static const ab_pet_t *s_pets = k_roster;
-static int s_n = (int)(sizeof(k_roster) / sizeof(k_roster[0]));
+/* Skins that are drafted but not ready (Meta Muse, t1184u): kept in the roster sources and the private art, but left out of the lists
+ * (Agentes ring, style selector). Define AB_PETS_SHOW_METAMUSE to bring it back. */
+#define AB_PETS_MAX 24
+static const ab_pet_t *s_src = k_roster;
+static int s_src_n = (int)(sizeof(k_roster) / sizeof(k_roster[0]));
+static ab_pet_t s_view[AB_PETS_MAX];
+static int s_n = -1;
 
-void ab_pets_register(const ab_pet_t *pets, int n) { if (pets && n > 0) { s_pets = pets; s_n = n; } }
-int ab_pets_count(void) { return s_n; }
-const ab_pet_t *ab_pet(int idx) { return (idx >= 0 && idx < s_n) ? &s_pets[idx] : NULL; }
+static void build_view(void)
+{
+    s_n = 0;
+    for (int i = 0; i < s_src_n && s_n < AB_PETS_MAX; i++) {
+#if !defined(AB_PETS_SHOW_METAMUSE)
+        if (s_src[i].id && !strcmp(s_src[i].id, "metamuse")) { continue; }
+#endif
+        s_view[s_n++] = s_src[i];
+    }
+}
+
+void ab_pets_register(const ab_pet_t *pets, int n) { if (pets && n > 0) { s_src = pets; s_src_n = n; s_n = -1; } }
+int ab_pets_count(void) { if (s_n < 0) { build_view(); } return s_n; }
+const ab_pet_t *ab_pet(int idx) { if (s_n < 0) { build_view(); } return (idx >= 0 && idx < s_n) ? &s_view[idx] : NULL; }
 
 const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
 {
@@ -32,7 +48,7 @@ const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
     return p->rows[row];
 }
 
-int ab_pet_mine(void) { return s_n - 1; }
+int ab_pet_mine(void) { return ab_pets_count() - 1; }
 
 static uint32_t key_rgb(const ab_pet_t *p, char k, bool *ok)
 {
