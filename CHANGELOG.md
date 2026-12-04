@@ -2,6 +2,15 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.4.2 - 2026-12-03 (voice, Wi-Fi hardening, weather, Música)
+- **Voice:** native xiaozhi.me client in the launcher (WebSocket v1, Opus 16 kHz, MCP), reusing the activation in the shared NVS. Never logs the token. Long press on the Cara, BOOT short on Home, or ring > Agentes > xiaozhi opens it. Escuchando, Pensando, and Hablando drive the face.
+- **Wi-Fi:** WPA3 SAE H2E and hunt-and-peck, no RSSI floor, directed probe of saved networks (hidden SSIDs and sleeping phone hotspots), retry backoff 30 s to 300 s, TX power 20 dBm, reason codes in the log (never the SSID), and clearer errors (2.4 GHz hotspot, WPA3-only, weak signal).
+- **Location and weather:** IP geolocation (`ipwho.is`) sets the time zone; Arequipa (America/Lima, UTC-5) is the fallback. Before 0.4.2 the zone was fixed to UTC-5 and the weather was never shown. Open-Meteo current weather every 30 min. No GPS, no keys. The city appears only in Ajustes > Acerca de.
+- **Digital clock:** weather icon and temperature now sit above the date.
+- **Acerca de:** AI Buddy OS, created by Ignacio Velásquez (TheVeller). Page scrolls, shows location and third-party licenses.
+- **Música:** new ring stop with four built-in tunes (three public domain, one original) rendered by a small synth. The voice assistant takes the speaker when you talk.
+- Common CA bundle instead of the full one. Image 1,775,968 B (96 % of the 1.75 MiB budget).
+
 ## 0.4.0-lock2.1 - 2026-12-03 (safe-exit release; Asistente hidden)
 - **Why:** on 2026-12-03 Ignacio tapped Asistente in lock2 and got stuck in xiaozhi (ota_0 marks itself valid; no safe exit exists until the Y-lite bootloader is flashed). Recovery was an otadata erase over USB.
 - **Asistente is not registered** in this build (`AB_ENABLE_ASSISTANT=0`, `components/ai_buddy_apps/CMakeLists.txt`): the launcher shows Ajustes + Reloj only and no code path can reach ota_0. Y-lite variant: `-DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1` (needs the hardened bootloader flashed first).
