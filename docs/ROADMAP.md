@@ -144,6 +144,7 @@ El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se 
 - El digital respeta el layout de referencia (HH/MM a la izquierda, icono + `MM·DD` + temperatura a la derecha). La variante AOD no muestra icono de color ni temperatura.
 - La cara por defecto es la alegre: en 60 s de reposo se ve al menos un parpadeo y una mirada. Un toque o un saludo dispara un ánimo juguetón (risa o salto).
 - El botón lateral recorre reloj, cara, temporizador y dados, en bucle, y vuelve a la cara elegida en Ajustes tras un tiempo de espera.
+- **Apps de fidget (Ignacio, 4 dic; sin implementar):** laberinto con bolita que se mueve inclinando el giroscopio (QMI8658); fidget spinner que gira con el dedo por el borde, con inercia; burbujas para reventar con el touch, con sonido (ES8311) como feedback (la placa no tiene motor de vibración en el esquemático revisado; confirmar). Dibujadas por código, dentro del presupuesto. Referencia de Ignacio: instagram.com/whatsabilly (sin verificar).
 - PWR corto desde Home o desde una app lleva a LOCK. BOOT corto desde LOCK abre el Asistente en escucha.
 - LOCK nunca deja la pantalla en negro vacío: el reloj sigue visible (AOD o reloj mínimo).
 - Hay medición de corriente o, como mínimo, un registro de que PWR despierta el aparato (IRQ del AXP2101 o el camino equivalente).
