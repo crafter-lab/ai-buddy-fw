@@ -50,7 +50,7 @@ static void mcp(const cJSON *payload, const char *session, int volume, xz_msg_t 
     char res[300];
     if (!strcmp(method, "initialize"))
         snprintf(res, sizeof res, "\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},"
-                 "\"serverInfo\":{\"name\":\"ai-buddy\",\"version\":\"0.4.2\"}}");
+                 "\"serverInfo\":{\"name\":\"ai-buddy\",\"version\":\"0.4.3\"}}");
     else if (!strcmp(method, "tools/list"))
         snprintf(res, sizeof res, "\"result\":{\"tools\":[{\"name\":\"self.get_device_status\",\"description\":\"Volumen actual del altavoz (0-100)\","
                  "\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}");

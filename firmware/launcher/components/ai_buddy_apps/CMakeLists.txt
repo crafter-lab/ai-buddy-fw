@@ -24,7 +24,7 @@ idf_component_register(
     SRCS ${PROJ_SRCS_C} ${PROJ_SRCS_CPP}
     INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}
     PRIV_REQUIRES app_update esp_partition esp_system freertos nvs_flash esp_wifi esp_netif esp_event lwip
-                  esp_driver_gpio esp_driver_i2c esp_timer esp_http_client mbedtls
+                  esp_driver_gpio esp_driver_i2c esp_timer esp_http_client mbedtls hal
     WHOLE_ARCHIVE
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_SHOW_AGENTS=${AB_SHOW_AGENTS} AB_ENABLE_ASSISTANT=${AB_ENABLE_ASSISTANT})

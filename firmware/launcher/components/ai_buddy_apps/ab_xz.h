@@ -22,6 +22,7 @@ bool ab_xz_has_activation(void);
 void ab_xz_start(void);           /* open a conversation (no-op if one is open) */
 void ab_xz_tap(void);             /* listening: end my turn now; speaking: interrupt and listen again */
 void ab_xz_stop(void);            /* close the conversation */
+void ab_xz_debug_hook(void);      /* device: "xz start|stop|tap" over the USB console (bench tests) */
 ab_xz_state_t ab_xz_state(void);
 bool ab_xz_poll(ab_xz_event_t *ev);
 const char *ab_xz_activation_code(void);

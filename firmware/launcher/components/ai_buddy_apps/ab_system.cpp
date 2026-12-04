@@ -885,6 +885,7 @@ void init_services()
     worker_start();
     nvs_shared_init();
     if (s_nvs_ok) { flash_call([] { ab_xz_boot_load(); }); }   /* xiaozhi activation (uuid, websocket) from the shared nvs, read-only */
+    ab_xz_debug_hook();                  /* "xz start|stop|tap" on the USB console, for bench tests */
     flash_call([] {
         ext_init();
         const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
