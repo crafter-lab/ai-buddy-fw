@@ -54,7 +54,7 @@ En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin
 
 ## Estado actual (2026-12-04)
 
-- En `factory` está el launcher **0.4.8** (`ai-buddy-launcher-0.4.8`, 1,83 MB de 4,13 MB). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4 y el **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext). 0.4.8 (4 dic): piel de Meta Muse (Jolly) visible, con rejilla 48×48 en la Cara grande y aura; sonidos del anillo v2 (tick por paso y cambio de categoría); caras más fluidas (solo se redibuja la zona que cambia, reloj de animación en tiempo real, temporizador de 30 ms).
+- En `factory` está el launcher **0.4.9** (`ai-buddy-launcher-0.4.9`, 1,80 MB de 4,13 MB; tag local `checkpoint-20261204-resources`). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4, **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext), piel de Meta Muse (Jolly) 48×48 con aura, sonidos del anillo v2, telemetría `AbPerf v2` (`draw`/`flush`/RAM/DMA) y optimización de recursos (mínimo interno 101 KB en reposo / 94,6 KB en voz activa, DMA 90 KB, `grok_think` 32 fps, `v4_talk` 18 fps, `0 E i2s_common`).
 - El Asistente (xiaozhi) sigue como firmware aparte en `ota_0`, como referencia viva.
 - Herramientas: `tools/host-preview/` genera las caras y pieles como PNG en segundos (sin QEMU, píxel por píxel igual a QEMU); QEMU queda solo para la comprobación final antes de flashear.
 - Se parte de aquí: el orden de trabajo vigente está en "Orden vigente" más abajo.
@@ -209,15 +209,52 @@ Modo Escuchar, Beeper y un lector ligero en el aparato, como clientes delgados. 
 ### Entregables
 
 - Un renderizador genérico de documentos de UI (lista, texto, botón, imagen, progreso) sobre el túnel WSS de la fase 3. Es también el nivel "puente" del Store. ([#30](https://github.com/crafter-lab/ai-buddy-fw/issues/30))
-- **Modo Escuchar (protocolo Omi + Minutes en el Mac, micrófono compartido con xiaozhi):** decidido el 4 dic 2026 (Ignacio, t1201u); diseño pendiente. Reemplaza al antiguo cliente de Granola. ([#31](https://github.com/crafter-lab/ai-buddy-fw/issues/31))
-  - Decisiones de Ignacio (4 dic 2026):
-    - Sesión de 4 h como máximo; se detiene sola al 10 % de batería.
-    - Opus a 32 kb/s (unos 70 min sin conexión en 16 MiB).
-    - Mientras graba: punto rojo fijo en el borde, con deriva de 1-2 px contra el quemado (burn-in), y cara atenta.
-    - Activación manual (launcher o gesto). Nunca siempre encendido.
-    - Notas: Markdown de Minutes en el Mac y un resumen a Notion (el primero lo aprueba Ignacio).
-    - El audio crudo se borra a los 7 días.
-    - Una sola conexión BLE a la vez hasta medir la RAM con BLE activo.
+- **Modo Escuchar (protocolo Omi + Minutes en el Mac, micrófono compartido con xiaozhi):** decidido el 4 dic 2026 (Ignacio, t1201u y decisiones 14:35 Lima). Reemplaza al antiguo cliente de Granola. ([#31](https://github.com/crafter-lab/ai-buddy-fw/issues/31))
+
+  **Producto (cerrado)**
+  - Activación a mano, desde el launcher (app «Escuchar» en el anillo) o con un gesto deliberado (el gesto concreto, tras medir el ruido de `gz`, issue #47). Nunca siempre encendido ni por palabra clave. El micrófono de Escuchar solo se abre mientras el modo está activo.
+  - Consentimiento: al iniciar una sesión, el equipo muestra el aviso «Estoy grabando».
+  - Sesión de 4 h como máximo; se detiene sola al 10 % de batería (`reason=max_duration` o `reason=battery`).
+  - Opus códec 21, 16 kHz mono, tramas de 20 ms, 32 kb/s VBR, complejidad 3, DTX y FEC apagados (unos 70 min sin conexión en 16 MiB de `storage`; unos 35 min si el tope de Escuchar es 8 MiB) [estimado].
+  - Mientras graba: punto rojo en el borde, en la capa superior de LVGL, visible también en bloqueo y en AOD mínimo; deriva de 1–2 px contra el quemado. Cara atenta (ánimo de escuchar sostenido). El punto no se puede ocultar mientras hay captura.
+  - Transporte (cerrado 14:35 Lima): el audio sale por **BLE**, o por **Wi-Fi solo al puente emparejado en la red local (con HMAC)**. Nunca a xiaozhi.me ni a internet.
+  - Notas (cerrado 14:35 Lima): el Markdown de Minutes se queda en el Mac. A Notion va solo un resumen al **Meetings Ledger existente** (base `Voice Notes`, `Source = Escuchar`, título `{Escuchar} …`, dedupe por `Source + External ID = session_id`, resumen y acciones bajo `H2 Resumen`; sin crear base nueva), nunca la transcripción completa. El primer resumen se le muestra a Ignacio y no se escribe en Notion sin su sí explícito.
+  - El audio crudo se borra 7 días después de transcribirlo (existe el Markdown). Si la transcripción falla, se conserva y se avisa. En el aparato, el pendiente se borra cuando el puente confirma la sincronización.
+  - Una sola conexión BLE a la vez, hasta medir la RAM con BLE activo.
+
+  **Contrato con el puente (escuchar-if-v1)**
+  - BLE, ruta principal: servicio de audio Omi (`19B10000-E8F2-537E-4F6C-D104768A1214`, datos `…0001`, códec `…0002` = 21), cabecera de 3 bytes (contador uint16 LE + índice) y payload Opus. Solo está anunciado mientras Escuchar graba. Enlace cifrado con passkey (LE Secure Connections). El control va por el protocolo de línea del aparato (JSON UTF-8 en una línea): `escuchar.start`, `escuchar.mark` (pausa o marca de TTS del buddy), `escuchar.pause`, `escuchar.stop`, y del puente `escuchar.ack` y `escuchar.cursor`.
+  - Identificador de sesión: `esc-YYYYMMDDTHHMMSSZ-<4 hex>`. No usar ni registrar el id del puck emparejado.
+  - Sin conexión y al reanudar tras una caída: chunks `ABEC` v1 de 250 tramas (5,000 s, unos 20 KB) [estimado], numerados con `seq` uint32 desde 0. El puente expone un cursor (`next_seq`) y acepta `PUT` idempotentes. El detalle binario, los endpoints locales y el HMAC están en el diseño del lado fuera del equipo (box: `escuchar-backend/DESIGN.md`).
+  - Subida Wi-Fi local (aprobada 14:35 Lima): solo al puente ya emparejado en la LAN (con HMAC-SHA256 en `X-AB-Mac`), nunca a un host público ni a xiaozhi.me. Sin conexión, el firmware escribe `ABEC` en `storage` y los vacía al reconectar usando el cursor.
+  - Durante el TTS del buddy (el launcher no tiene AEC): marcar y no transcribir esa pista. AEC queda para después.
+
+  **Lado fuera del equipo (paso A, sin tocar el firmware; lo lleva Grok Bot)**
+  - Un cliente de puente (hoy un prototipo en el box; en producto, el Mac) decodifica Opus a PCM 16 kHz, escribe un WAV por sesión (Minutes acepta WAV; el soporte de Opus en OGG de Minutes sigue sin verificar) y, si Minutes está instalado, lo deja en su bandeja.
+  - Transcripción local: Minutes en el Mac, o faster-whisper en el box (modelos ya presentes, sin red y sin cuentas nuevas). Sin diarización de locutor en v0 (cortes por pausa solamente).
+  - Job de borrado a 7 días y borrador de Notion en Meetings Ledger (`Voice Notes`), nunca un escrito automático.
+  - El prototipo del 4 dic 2026 en el box ya recorre muestra sintética → ABEC → reanudación → transcripción → resumen → borrador. No se midió en el aparato.
+
+  **Firmware (pasos B y C, lote 0.5.0)**
+  - B1. Servicio único de captura, dueño del micrófono; GATT de audio estilo Omi sobre NimBLE; aviso «Estoy grabando», punto rojo con deriva y cara atenta; límites autónomos de 4 h y 10 % de batería. Si el enlace cae, se pausa, se avisa y se reanuda con el cursor; no se tira la sesión.
+  - B2. Modo dual: un anillo PCM en PSRAM de bloques de 20 ms; Escuchar consume siempre; xiaozhi solo durante un turno abierto. Preferible un solo encoder y recosido 3×20 ms → 60 ms para xiaozhi, si el repaquetizador y el servidor lo aceptan [no verificado]. Si no, segundo `esp_opus_enc` en PSRAM.
+  - C. Buffer sin conexión en `storage` (LittleFS), formato ABEC, mismos límites de 70 min / 35 min de arriba, y subida Wi-Fi local autenticada por HMAC al puente emparejado en LAN.
+
+  **Listo cuando**
+  - Se inicia y se detiene a mano, muestra «Estoy grabando», el punto rojo (con deriva) se ve en todas las pantallas y la cara pasa a atenta. Nunca arranca solo. Corta solo a las 4 h o al 10 % de batería.
+  - Una sesión de 30 min llega al puente sin huecos irrecuperables, queda como WAV (y Markdown de Minutes si corre en el Mac) y se transcribe en local.
+  - El resumen se le muestra a Ignacio; no se escribe en Notion sin su sí. El escrito, cuando exista, va al Meetings Ledger (`Voice Notes`) y no lleva la transcripción.
+  - El audio crudo con más de 7 días desde su transcripción ya no está en el puente ni en la bandeja.
+  - Un turno de xiaozhi a mitad de grabación funciona, la grabación sigue y el TTS queda marcado.
+  - Se cumplen los criterios de memoria y CPU medidos en el aparato con `AbPerf v2`: mínimo interno ≥ 40 KB con BLE prendido y grabando (≥ 25 KB en modo dual si aplica, objetivo mantener ≥ 40 KB), sin fuga mayor a 2 KB tras 30 ciclos, ninguna trama de 20 ms que tarde más de 40 ms en codificarse, y fps de la cara medidos mientras graba.
+
+  **Incógnitas que siguen abiertas**
+  - Si el repaquetizador está disponible y si el servidor de xiaozhi acepta un paquete de 3 tramas (en `esp_audio_codec` actual no se expone `opus_repacketizer`, así que el camino seguro inicial es un segundo `esp_opus_enc` en PSRAM).
+  - Si cerrar el micrófono de `esp_codec_dev` afecta al I2S del altavoz.
+  - Si el controlador BLE desde flash aguanta escrituras de flash en `storage` a la vez (paso C, con `SPIRAM_XIP_FROM_PSRAM=y`).
+  - Coste real de RAM interna y flash de NimBLE en *este* launcher (los 35 a 70 KB de RAM salen de terceros; en flash `0.4.9` está a 30 KB del presupuesto blando de 1,75 MiB aunque el slot es de 4,13 MiB) [no verificado aquí].
+  - Si Minutes decodifica Opus dentro de OGG. Mientras no se sepa, el puente escribe WAV.
+  - El gesto de activación, tras la medición de `gz`.
 - **Beeper:** lista de chats, últimos mensajes (solo texto), dictar una respuesta; **enviar exige un toque** en el aparato. El token de Beeper no sale del puente ni entra en este repo. ([#32](https://github.com/crafter-lab/ai-buddy-fw/issues/32))
 - **Lector:** el puente trae la URL, extrae el texto legible y devuelve páginas de texto más, como máximo, una imagen ya escalada a 466 px. Enlaces numerados, se abren con un toque. No hay motor de navegador ni JavaScript en el aparato. ([#33](https://github.com/crafter-lab/ai-buddy-fw/issues/33))
 - Cualquier envío o acción hacia afuera pide toque físico. Los encargos de voz no confirman.
