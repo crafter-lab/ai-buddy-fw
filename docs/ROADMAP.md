@@ -52,12 +52,12 @@ Las ideas no tienen copyright: las reimplementamos en limpio, con nuestro códig
 
 En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin pánico ni reinicio). Eso no cambia la licencia: no es un paquete publicable del Store salvo permiso expreso del autor, y jamás se sube su binario a este repo.
 
-## Estado actual (2026-12-02)
+## Estado actual (2026-12-04)
 
-- En `factory` está el launcher **0.3.0-base2** (linaje Brookesia 0.6): arranca, Ajustes (Wi-Fi, brillo, volumen, Acerca de), barra de estado redonda, SNTP en zona America/Lima.
-- El Asistente todavía es un firmware aparte en `ota_0`. Si ese firmware no implementa la vuelta, no hay salida por gesto. La fase 1 elimina ese camino.
-- El spike de Brookesia 0.8 aún no tiene veredicto (la sección 14 del spec está pendiente).
-- Hay un prototipo de cara de bloqueo en `firmware/lockface/` (aún no enlazado al build) y renders en `docs/renders/lockface/`.
+- En `factory` está el launcher **0.4.7** (`ai-buddy-launcher-0.4.7`, 1,80 MB de 4,13 MB). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4 y el **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext). La piel de Meta Muse está oculta hasta que quede bien dibujada.
+- El Asistente (xiaozhi) sigue como firmware aparte en `ota_0`, como referencia viva.
+- Herramientas: `tools/host-preview/` genera las caras y pieles como PNG en segundos (sin QEMU, píxel por píxel igual a QEMU); QEMU queda solo para la comprobación final antes de flashear.
+- Se parte de aquí: el orden de trabajo vigente está en "Orden vigente" más abajo.
 
 ## Orden de fases
 
@@ -144,7 +144,7 @@ El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se 
 - El digital respeta el layout de referencia (HH/MM a la izquierda, icono + `MM·DD` + temperatura a la derecha). La variante AOD no muestra icono de color ni temperatura.
 - La cara por defecto es la alegre: en 60 s de reposo se ve al menos un parpadeo y una mirada. Un toque o un saludo dispara un ánimo juguetón (risa o salto).
 - El botón lateral recorre reloj, cara, temporizador y dados, en bucle, y vuelve a la cara elegida en Ajustes tras un tiempo de espera.
-- **Apps de fidget (Ignacio, 4 dic; sin implementar):** laberinto con bolita que se mueve inclinando el giroscopio (QMI8658); fidget spinner que gira con el dedo por el borde, con inercia; burbujas para reventar con el touch, con sonido (ES8311) como feedback (la placa no tiene motor de vibración en el esquemático revisado; confirmar). Dibujadas por código, dentro del presupuesto. Referencias de Ignacio (sin verificar): https://www.instagram.com/whatsabilly/ y https://www.instagram.com/p/DgVk2olTyjW/.
+- **Apps de fidget (Ignacio, 4 dic; sin implementar; movidas para después de app de Mac + giroscopio + apps base, t1189u):** laberinto con bolita que se mueve inclinando el giroscopio (QMI8658); fidget spinner que gira con el dedo por el borde, con inercia; burbujas para reventar con el touch, con sonido (ES8311) como feedback (la placa no tiene motor de vibración en el esquemático revisado; confirmar). Dibujadas por código, dentro del presupuesto. Referencias de Ignacio (sin verificar): https://www.instagram.com/whatsabilly/ y https://www.instagram.com/p/DgVk2olTyjW/.
 - PWR corto desde Home o desde una app lleva a LOCK. BOOT corto desde LOCK abre el Asistente en escucha.
 - LOCK nunca deja la pantalla en negro vacío: el reloj sigue visible (AOD o reloj mínimo).
 - Hay medición de corriente o, como mínimo, un registro de que PWR despierta el aparato (IRQ del AXP2101 o el camino equivalente).
@@ -268,6 +268,8 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 
 ## Fase 6. Juegos de agentes, como apps del Store
 
+> Movida para después de la app de Mac, el giroscopio y las apps base (t1189u).
+
 ### Objetivo
 
 Los juegos se instalan como paquetes, no van soldados al OS. Están basados en agentes, no son un puerto de los minijuegos de Watt.
@@ -312,6 +314,10 @@ Anotado a pedido de Ignacio. No se trabaja hasta que lo priorice; respeta el ord
 - **Regla ultra eficiente.** `scripts/check-size.sh` corre en cada build; ningún build se da por bueno sin su informe de tamaño.
 
 ---
+
+## Herramientas de desarrollo
+
+- **Vista previa en el host** (`tools/host-preview/`, 4 dic): compila LVGL y el código de caras y pieles de forma nativa (RGB565, mismo `lv_conf` del firmware) y escribe PNG en ~0,06 s por cuadro, con modo de relojes congelados para animaciones. Los cuadros congelados y las pieles estáticas salen idénticos a QEMU (0 píxeles distintos). Lee el arte privado del overlay por ruta. QEMU queda solo para la comprobación final antes de flashear.
 
 ## Aparcado
 
@@ -371,6 +377,32 @@ Tiempos de referencia (unidad 466, a adaptar):
 
 Fuente: decisiones de Ignacio del 4 dic 2026. Este orden manda sobre las listas anteriores cuando choquen.
 
+### Orden de trabajo (Ignacio, t1189u y t1190u, 4 dic 2026)
+
+Este bloque manda sobre las listas de abajo. Las listas numeradas siguen como detalle de cada punto.
+
+**AHORA**
+
+1. **Sonidos del sistema estilo XMB** (se queda ahora, no se mueve): tick al girar el anillo, abrir, cerrar, volver; sonidos propios sintetizados, sin audio de Sony (ver nota t1171u).
+2. **Piel de Meta Muse** (en curso por el Reverse Engineering Bot): colores reales de Jolly, tomados de las imágenes de referencia, no los de nuestro estilo v4 (corrige la nota anterior que decía "estilo v4"). Oculta en 0.4.7 hasta que Ignacio la apruebe.
+3. **Terminar el núcleo de la etapa 2:** bloqueo, estados y energía; medición del giroscopio (ruido de gz del QMI8658); y gestos de giroscopio.
+
+**SIGUIENTE**
+
+4. **Etapa 3:** app de Mac + emparejamiento + herramientas MCP del aparato.
+5. **Apps base del núcleo** (fase 3: Ajustes > Almacenamiento, agentes, Entorno IA, etc.).
+
+**MOVIDO PARA DESPUÉS** de app de Mac + giroscopio + apps base (siguen escritos, solo más tarde):
+
+- **Alarma** (nota de la etapa 2).
+- **Apps de fidget:** laberinto, fidget spinner, burbujas (detalle en la fase 2).
+- **Todos los personajes con todas sus expresiones** (criterio de cierre de Ignacio, t1188u): cada piel de agente con su set completo de parches (reposo, parpadeo, feliz, sueño, sorpresa, guiño, y el resto de ánimos), no solo el ganso recoloreado.
+- **Juegos de agentes** (fase 6: mascota tipo PokePET, Tilt-a-tron, fallback offline).
+
+**App Store = catálogo de conectores MCP** (Ignacio, t1183u; etapas 4 y 5): sobre la conexión de xiaozhi, el Store del aparato es un catálogo de conectores MCP (Composio, Maritime, Granola), no un repositorio de firmware. Ya anotado en el backlog (Conectar apps y pasarela MCP del puente). Además, el buddy se expone como servidor MCP hacia los bots (`self.*` del aparato), de modo que los agentes también lo usan. Conectar sigue pidiendo toque físico; la voz no conecta ni aprueba.
+
+### Detalle del orden anterior (aprobado el 2026-12-04)
+
 0. **xiaozhi estable (prioridad).** Hecho en 0.4.3: el envio de audio ya no corta la conversacion (timeout de escritura de 200 ms a 3 s). 0.4.5: reintento con espera (1,5 s y 3 s) solo cuando el usuario llama a xiaozhi, refresco del OTA en el ultimo intento, mensajes claros (sin Wi-Fi, servidor que no responde, reintentando), reposo tras 12 s de silencio. xiaozhi nunca se abre ni reconecta solo: se llama con BOOT corto en la Cara o el Inicio, pulsacion larga en la Cara o xiaozhi en Agentes. Tras cada respuesta vuelve a escuchar sin boton.
 1. **Base 0.4.x entregada:** anillo, Agentes, Musica, idioma, Wi-Fi, reloj y clima.
 2. **Caras v4** (hoja "AI buddy caras y expresiones v4"): Escuchando primero (dos ojos verticales de reposo y anillo de puntos verdes #2EE6A6 animado), luego las 16 expresiones A ligadas a los estados de xiaozhi, despues las 12 del ganso propio (24x24, nunca el sprite de Petdex). Dibujadas por codigo, dentro del presupuesto de tamano.
@@ -389,13 +421,13 @@ Fuente: decisiones de Ignacio del 4 dic 2026. Este orden manda sobre las listas 
 
 Notas por etapa, tal como las dio Ignacio. Son propuestas por etapa; no abren trabajo nuevo y no cambian el orden vigente de arriba.
 
-- **Etapa 2:** alarma (sin temporizador).
+- **Etapa 2:** alarma (sin temporizador). **Movida para después** de la app de Mac, el giroscopio y las apps base (t1189u).
 - **Etapa 2 (nota t1171u): sonidos del sistema** inspirados en la sensación del XMB de la PSP: un tick suave al girar entre apps en el anillo, abrir, cerrar y volver.
   - No se usa audio de Sony (tiene derechos de autor y este repo es MIT). Se mide la referencia solo como guía de sensación (duración en ms, frecuencia fundamental en Hz, ataque y caída, LUFS) y se sintetizan sonidos propios con esa sensación.
   - Procedurales (generados por código) o WAV cortos propios; cuidar el presupuesto de flash.
   - Solo anotado: no se empieza antes de terminar las caras.
 - **Etapa 2 (nota t1176u): selector de estilo de cara** en el menú del anillo (parada Caras). Opciones: «v4 (propio)» (por defecto, no cambia), «Grok Bot» (ronda 5: parpadeo de 260 ms, reposo en 3/4 con ojos inclinados 18°, óvalos tranquilos al escuchar, tres puntos al pensar), «Mascota propia» y una piel por agente. La elección se guarda en la clave `face_style` de nvs_ext (0 v4, 1 Grok Bot, 2 mascota propia, 3 + n piel del agente n) y se lee al bloquear; los valores no van en el repo. Solo QEMU, sin flashear.
-- **Etapa 6 (notas t1176u, t1177u-t1180u): pieles de agentes.** Cada agente del anillo Agentes es una piel elegible en el selector de estilo de la Cara. **Meta Muse** es un agente más de esta capa (no forma parte de la ronda de caras) y usa NUESTRO estilo v4: fondo negro, ojos de pastilla blancos, acento #2EE6A6 y nuestros valores de movimiento. Su personaje es Jolly (Jollybot, diseño de Alex Cornell), la mascota de la IA Muse de Meta, no el logo ni el gadget de gadgets.muse.ai (t1182u corrige el primer intento). Del personaje real solo se toma la identidad (capucha de pelo que enmarca una cara lisa, dos ojos redondos pequeños, sonrisa mínima, mejillas rosadas, cuerpo en forma de pera, brazos y pies cortos); el arte (24x24, parches de reposo/parpadeo/feliz/sueño/sorpresa/guiño) es un redibujo propio que vive en el overlay privado, y en el repo público solo está el nombre. Pendiente: confirmar con Ignacio el diseño, y parches de expresión propios para el resto de pieles (hoy reutilizan el cuerpo del ganso con su paleta).
+- **Etapa 6 (notas t1176u, t1177u-t1180u): pieles de agentes.** Cada agente del anillo Agentes es una piel elegible en el selector de estilo de la Cara. **Meta Muse** es un agente más de esta capa (no forma parte de la ronda de caras). **Corrección (t1190u):** no usa nuestro estilo v4 recoloreado; usa los colores reales de Jolly tomados de las imágenes de referencia (en curso por el Reverse Engineering Bot; oculta en 0.4.7 hasta entonces). Su personaje es Jolly (Jollybot, diseño de Alex Cornell), la mascota de la IA Muse de Meta, no el logo ni el gadget de gadgets.muse.ai (t1182u corrige el primer intento). Del personaje real solo se toma la identidad (capucha de pelo que enmarca una cara lisa, dos ojos redondos pequeños, sonrisa mínima, mejillas rosadas, cuerpo en forma de pera, brazos y pies cortos); el arte (24x24, parches de reposo/parpadeo/feliz/sueño/sorpresa/guiño) es un redibujo propio que vive en el overlay privado, y en el repo público solo está el nombre. Pendiente: confirmar con Ignacio el diseño, y parches de expresión propios para el resto de pieles (hoy reutilizan el cuerpo del ganso con su paleta); el set completo de expresiones por personaje (t1188u) queda para después de la app de Mac, el giroscopio y las apps base.
 - **Etapa 3 (app de Mac):**
   - Gestionar el servidor MCP de xiaozhi desde la app.
   - Instalador automático de versiones nuevas, en Ajustes.
