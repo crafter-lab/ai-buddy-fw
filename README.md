@@ -1,91 +1,106 @@
-# ai-buddy-fw
+<div align="center">
 
-Firmware, tooling and docs for the **AI buddy**: a round-AMOLED desk companion that talks to a
-fleet of AI agents (Pana, Grok Bot, Cue, Instinct, OpenBot, Orca, T3 Code) through a voice bridge.
+# AI Buddy OS
 
-> Status: 2026-12-02. Launcher `0.3.0-base2` is flashed in `factory` and boots cleanly. The device
-> still runs the original xiaozhi 2.5.2 in `ota_0`. The patched xiaozhi (`ab1`) is built but not flashed.
+**A tiny operating system for a round AMOLED desk companion.**<br>
+Made by Ignacio Velásquez (TheVeller).
+
+<img src="docs/screens/0.4.2/hero.png" width="760" alt="AI Buddy OS in QEMU: face lock screen, ring launcher, digital clock with weather, and Música">
+
+<sub>Every screenshot on this page is a real framebuffer frame from the QEMU harness, not a mockup.</sub>
+
+</div>
+
+## What it is
+
+AI Buddy OS runs on the Waveshare ESP32-S3-Touch-AMOLED-1.75C, a 466 × 466 round screen with a speaker, two mics, and a battery.
+It boots into a face that blinks, looks around, and reacts.
+Swipe up and a ring launcher opens.
+Turn your finger along the edge to move through the apps.
+Hold the face, or press BOOT, and you talk to the assistant (xiaozhi.me) without leaving the OS.
+
+Everything you see is drawn in code at runtime: the face, the icons, the clock, and the weather.
+The whole image is about 1.7 MiB.
+
+## Screens
+
+| Lock screen | Ring launcher | Clock and weather |
+|:---:|:---:|:---:|
+| <img src="docs/screens/0.4.2/lock-face.png" width="240"> | <img src="docs/screens/0.4.2/ring.png" width="240"> | <img src="docs/screens/0.4.2/digital-weather.png" width="240"> |
+| The face blinks, looks around, and changes mood. Swipe sideways for the analog clock, the digital clock, and usage. | Thirteen stops on one ring. Swipe, or slide a finger along the bezel. **Agentes** opens a second ring. | Time from SNTP. Timezone and weather from your IP address, with Arequipa as the fallback. |
+
+| Voice | Música | Ajustes |
+|:---:|:---:|:---:|
+| <img src="docs/screens/0.4.2/voice-listening.png" width="240"> | <img src="docs/screens/0.4.2/music.png" width="240"> | <img src="docs/screens/0.4.2/about.png" width="240"> |
+| The face listens, thinks, and speaks with the assistant's emotion. Tap to cut in. Swipe down to hang up. | A small player with built-in tunes rendered by a synth. No files, no network. | Wi-Fi, screen, sound, lock screen, accent colour, gyroscope, and **Acerca de**. |
+
+## Features
+
+- **Face lock screen.** Moods, blinks, gaze, and small animations. Five lock screens: face, analog, digital, usage, and always-on.
+- **Ring launcher.** One-finger navigation made for a round screen.
+- **Voice.** A native xiaozhi.me client (WebSocket, Opus at 16 kHz). It reuses the device's existing activation. It never logs the token.
+- **Weather and time zone.** IP geolocation through `ipwho.is` and current weather from Open-Meteo, refreshed every 30 minutes. No GPS and no API keys.
+- **Wi-Fi that survives phone hotspots.** WPA2 and WPA3 (SAE H2E), hidden networks, hotspots that sleep, maximum TX power, and clear error text. Logs show reason codes, never network names.
+- **Música.** Play, pause, previous, and next. BOOT toggles play while the player is open. The assistant takes the speaker when you talk.
+- **Small by rule.** Procedural art first. `scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget.
 
 ## Hardware
 
 | Part | Detail |
 |---|---|
 | Board | Waveshare ESP32-S3-Touch-AMOLED-1.75C |
-| SoC / memory | ESP32-S3, **32 MB flash**, 8 MB octal PSRAM |
-| Display | CO5300 AMOLED, 466x466, round (SPI/QSPI) |
+| SoC and memory | ESP32-S3, 32 MB flash, 8 MB octal PSRAM |
+| Display | CO5300 AMOLED, 466 × 466, round |
 | Touch | CST9217 |
-| PMU | AXP2101 (battery, power key) |
-| Buttons | BOOT (GPIO0), PWR |
+| Audio | ES8311 speaker codec, ES7210 microphone ADC |
+| Power | AXP2101 PMU, BOOT and PWR keys |
 
-## Software layout
+## Build and run
 
-- **Launcher** (`firmware/launcher`): ESP-IDF 5.5.5 + LVGL 9.5 + ESP-Brookesia phone UI. Lives in the `factory` slot.
-  Home with agent icons, Ajustes (Wi-Fi shared with xiaozhi through NVS, brightness, volume, About), Asistente (hands over to xiaozhi).
-- **xiaozhi** (stock `78/xiaozhi-esp32` v2.5.2, ES-es, IDF 6.1.1): the voice assistant, lives in `ota_0`.
-  `firmware/xiaozhi/*.patch` (`ab1`) adds BOOT-hold-3-s to return to the launcher.
-- **Voice bridge** (`bridge/`): MCP server that lets the device leave errands for the agents (runs on the Grok Bot box, not on the device).
-- **QEMU harness** (`qemu/`): boots images in `qemu-system-xtensa` to catch crashes before flashing.
+You need Docker. The build uses the `espressif/idf:v5.5.5` image, so you do not install ESP-IDF.
 
-## Partition table Q (32 MB)
+```sh
+scripts/wtbuild.sh "$PWD" main          # firmware image + size check
+scripts/wtq3.sh "$PWD" demo 480         # same sources in QEMU, frames decoded to PNG
+```
 
-`firmware/partitions/ai-buddy-32m-Q.csv`
+The QEMU harness drives a scripted tour of the UI and dumps each frame.
+A run passes when it has zero `E (` log lines, no panic, and zero stale pixels.
+Details are in [docs/QEMU.md](docs/QEMU.md).
 
-| Name | Type | Offset | Size |
-|---|---|---|---|
-| nvs | data/nvs | 0x9000 | 0x4000 |
-| otadata | data/ota | 0xd000 | 0x2000 |
-| phy_init | data/phy | 0xf000 | 0x1000 |
-| nvs_ext | data/nvs | 0x10000 | 0x10000 |
-| ota_0 | app/ota_0 | 0x20000 | 0x3f0000 |
-| factory | app/factory | 0x410000 | 0x3f0000 |
-| assets | data/spiffs | 0x800000 | 0x800000 |
-| storage | data/spiffs | 0x1000000 | 0x1000000 |
+To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first.
+The OS lives in the `factory` slot at `0x410000`. Back up the whole flash before you write anything.
 
-Everything executable or mmap'd stays below 0x1000000. The bootloader must carry a 32 MB flash header.
-
-## Boot logic
-
-The bootloader reads `otadata`:
-
-- **otadata blank/invalid** -> boots `factory` = the **launcher**.
-- **otadata valid, seq pointing to ota_0** -> boots `ota_0` = **xiaozhi**.
-
-Today the otadata slice is erased, so the device boots the launcher. Restoring the otadata slice
-brings xiaozhi back (this is the rollback). With the `ab1` xiaozhi, holding BOOT for 3 s and releasing
-returns to the launcher. With stock xiaozhi there is no way back to the launcher except a serial flash.
-
-## Repository map
+## Layout
 
 ```
-firmware/launcher/     our launcher sources (main/, components/ai_buddy_apps/, tools/) , history replayed commit by commit
-firmware/xiaozhi/      patch over xiaozhi-esp32 49b4380 + partition CSV
-firmware/partitions/   partition table Q
+firmware/launcher/     the OS: main/, components/ai_buddy_apps/, tools/, tests/
+firmware/partitions/   partition table Q (32 MB)
 qemu/                  QEMU run script, framebuffer decoder, harness patch
-bridge/                voice MCP bridge + voz-watch (sources only, no secrets)
-dist/                  SHA256SUMS + IMAGE-INFO.txt of every image (binaries live in GitHub Releases)
-docs/                  build, QEMU, flash/rollback, upstreams, council reviews, history, renders
-scripts/               backup-commit.sh, sync-from-workspace.sh
+bridge/                MCP bridge that lets the assistant leave errands for desktop agents
+dist/                  SHA256SUMS and IMAGE-INFO.txt for each image (binaries go to Releases)
+docs/                  roadmap, build, QEMU, flash and rollback, upstreams, renders
+scripts/               build, QEMU, and size-check scripts
 ```
 
-## Docs
+## Roadmap
 
-- [docs/ROADMAP.md](docs/ROADMAP.md) approved phase plan (base OS, lock/power, apps, store, games)
-- [docs/BUILD.md](docs/BUILD.md) build with Docker `espressif/idf:v5.5.5` (launcher) and `v6.1.1` (xiaozhi)
-- [docs/QEMU.md](docs/QEMU.md) QEMU harness
-- [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) flash and rollback procedures (placeholders only)
-- [docs/UPSTREAMS.md](docs/UPSTREAMS.md) pinned upstreams and what is vendored
-- [docs/BRIDGE.md](docs/BRIDGE.md) voice bridge
-- [docs/council/](docs/council) Orca reviews and COUNCIL-LOG
-- [CHANGELOG.md](CHANGELOG.md)
+The phase plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
+Next up: tilt navigation and raise-to-wake with the IMU, then a Mac companion app that pairs over BLE.
+The companion keeps tokens in the Keychain, and any outside action needs a tap on the device.
 
-## What is never in this repo
+## What this repo never holds
 
-Flash backups and slices (they hold Wi-Fi credentials in NVS), serial logs (contain the SSID), `.env` files and tokens,
-build output, vendored upstream checkouts, and firmware binaries (these go to GitHub Releases).
-Do not add Watt (the puck) code, art, name or binaries: it is a third-party reference only.
+Flash backups, serial logs, `.env` files, tokens, Wi-Fi names, and firmware binaries.
+It also holds no code, art, or binaries from third-party devices that were used as design references.
+
+## Credits
+
+AI Buddy OS is designed and built by **Ignacio Velásquez (TheVeller)**.
+
+It stands on open source work: ESP-IDF, the Waveshare board support package, and ESP-Brookesia (Apache-2.0, Espressif and Waveshare), LVGL (MIT), the xiaozhi-esp32 protocol (MIT), and Hanken Grotesk (OFL).
+Pinned versions are in [docs/UPSTREAMS.md](docs/UPSTREAMS.md).
 
 ## License
 
-This repository is licensed under the MIT License. See [LICENSE](LICENSE).
-
-Watt, the puck, is a third-party product used as a UX reference only. It is **not** part of this project and is **not** covered by this MIT license. Do not copy or redistribute its code, art, name or binaries here. See [docs/ROADMAP.md](docs/ROADMAP.md).
+MIT. See [LICENSE](LICENSE).
