@@ -1,0 +1,13 @@
+--- a/systems/phone/esp_brookesia_phone.cpp	2026-12-03 00:04:28
++++ b/systems/phone/esp_brookesia_phone.cpp	2026-12-03 00:04:28
+@@ -17,7 +17,9 @@
+ 
+ namespace esp_brookesia::systems::phone {
+ 
+-const Stylesheet Phone::_default_stylesheet_dark = ESP_BROOKESIA_PHONE_DEFAULT_DARK_STYLESHEET();
++/* ai-buddy slim patch: the upstream default dark stylesheet drags in 21 fonts and ~40 PNG-sized images (~700 KB).
++ * ai-buddy always adds its own stylesheet (firmware/launcher/main/ab_stylesheet), so the fallback is empty. */
++const Stylesheet Phone::_default_stylesheet_dark = {};
+ 
+ Phone::Phone(lv_display_t *display):
+     base::Context(_active_stylesheet.core, _display, _manager, display),

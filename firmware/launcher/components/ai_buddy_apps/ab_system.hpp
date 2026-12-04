@@ -14,6 +14,7 @@ namespace ai_buddy::sys {
  * attach_ui(): after phone->begin(), with the LVGL lock held: status bar + BOOT timers only. */
 void init_services();
 void attach_ui(esp_brookesia::systems::phone::Phone *phone);
+void go_home();   /* LVGL lock held: foreground app to the background (Home = ring) */
 
 /* All NVS / partition access must go through the flash worker (internal-DRAM stack; the LVGL stack is in PSRAM). */
 void flash_call(const std::function<void()> &fn);   /* synchronous; inline when already on the worker */
@@ -29,7 +30,7 @@ bool nvs_ok();                    /* false: shared "nvs" unreadable -> networks 
 bool wifi_enabled();
 void wifi_set_enabled(bool en);
 WifiState wifi_state();
-void wifi_fail_reason(char *out, size_t len);   /* short Spanish text, valid while FAILED */
+void wifi_fail_reason(char *out, size_t len);   /* short text in the UI language, valid while FAILED */
 bool wifi_save_failed();          /* last successful connection could not be saved (nvs full or error) */
 bool wifi_connected_ssid(char *out, size_t len);
 int  wifi_rssi();
@@ -50,5 +51,32 @@ void set_brightness(int pct);
 int  volume();                                /* xiaozhi's audio/output_volume (10..100) */
 bool set_volume(int pct);
 bool time_synced();
+int32_t ext_int(const char *key, int32_t def);   /* nvs_ext integer (launcher-only partition), RAM cached by callers */
+bool ext_set_int(const char *key, int32_t v);
+/* voice-wx: location from IP geolocation (ipwho.is), fallback Arequipa (America/Lima); weather from Open-Meteo every 30 min */
+bool weather(int &kind, int &temp_c);          /* kind = ab_weather_t; false until the first reading */
+const char *location_text();                   /* "Arequipa (por IP)", "Arequipa (predeterminada)" */
+void set_weather_for_test(int kind, int temp_c);
+void set_time_synced_for_test();                /* QEMU: no SNTP there */
+
+/* ---- Ajustes > Pantalla de bloqueo (nvs_ext, launcher only; keys lk_def, clk_sec, lk_aod) ---- */
+enum LockScreen : int { LOCK_FACE = 0, LOCK_ANALOG = 1, LOCK_DIGITAL = 2, LOCK_USAGE = 3, LOCK_COUNT = 4 };
+int  lock_default();                          /* LockScreen shown first (default LOCK_FACE) */
+bool set_lock_default(int screen);            /* false: applied in RAM only, nvs_ext write failed */
+bool clock_seconds();                         /* seconds hand / digits on the clock screens (default off) */
+bool set_clock_seconds(bool on);
+bool lock_aod();                              /* always-on look: dim, no colour, no seconds (default off) */
+bool set_lock_aod(bool on);
+
+/* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
+bool gyro_enabled();
+/* ---- Ajustes > Color (nvs_ext key "accent", index 0..8, default 0 = Lima) ---- */
+struct Accent { int name_id; uint32_t rgb; };   /* name_id: StrId (ab_i18n.hpp) */
+constexpr int kAccentCount = 9;
+const Accent &accent_info(int idx);
+int  accent_index();
+uint32_t accent();
+bool set_accent_index(int idx);
+bool set_gyro_enabled(bool on);
 
 } // namespace ai_buddy::sys

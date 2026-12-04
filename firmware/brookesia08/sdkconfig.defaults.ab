@@ -1,0 +1,10 @@
+# ai-buddy spike: 32 MB flash + table Q-b8
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_ab_q.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_ab_q.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x8000
+
+# SWE review item 2: never ship TLS without server certificate verification (the Super example's defaults enable it)
+CONFIG_ESP_TLS_INSECURE=n
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=n

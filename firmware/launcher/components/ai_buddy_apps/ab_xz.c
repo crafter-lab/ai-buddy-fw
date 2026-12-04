@@ -1,0 +1,369 @@
+#include "ab_xz.h"
+#include "ab_xz_proto.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "cJSON.h"
+
+static const char *TAG = "AbXz";
+#define EVQ_LEN 16
+static QueueHandle_t s_evq;
+static volatile ab_xz_state_t s_state = AB_XZ_OFF;
+static volatile int s_volume = 70;
+static char s_act_code[16];
+static char *s_uuid, *s_url, *s_token;   /* PSRAM copies; s_token is secret */
+static int s_ws_version = 1;
+
+static void *ps_malloc(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); return p ? p : malloc(n); }
+static char *ps_strdup(const char *s) { size_t n = strlen(s) + 1; char *d = ps_malloc(n); if (d) memcpy(d, s, n); return d; }
+static void ps_set(char **dst, const char *s) { char *old = *dst; *dst = s ? ps_strdup(s) : NULL; if (old) { memset(old, 0, strlen(old)); free(old); } }
+
+static void post(ab_xz_ev_kind_t k, int state, int err, const char *text)
+{
+    if (!s_evq) return;
+    ab_xz_event_t e = {.kind = k, .state = state, .err = err};
+    if (text) snprintf(e.text, sizeof e.text, "%s", text);
+    if (xQueueSend(s_evq, &e, 0) != pdTRUE) { ab_xz_event_t drop; xQueueReceive(s_evq, &drop, 0); xQueueSend(s_evq, &e, 0); }
+}
+static void set_state(ab_xz_state_t st) { if (s_state != st) { s_state = st; post(AB_XZ_EV_STATE, st, 0, NULL); ESP_LOGI(TAG, "state %d", st); } }
+static void fail(ab_xz_err_t err) { s_state = AB_XZ_OFF; post(AB_XZ_EV_ERROR, AB_XZ_OFF, err, NULL); post(AB_XZ_EV_STATE, AB_XZ_OFF, 0, NULL); ESP_LOGW(TAG, "error %d", err); }
+
+static void *cj_malloc(size_t n) { return ps_malloc(n); }
+static void ensure_queue(void)
+{
+    if (!s_evq) s_evq = xQueueCreateWithCaps(EVQ_LEN, sizeof(ab_xz_event_t), MALLOC_CAP_SPIRAM);
+}
+
+static char *nvs_str(const char *ns, const char *key)
+{
+    nvs_handle_t h; size_t n = 0; char *v = NULL;
+    if (nvs_open(ns, NVS_READONLY, &h) != ESP_OK) return NULL;
+    if (nvs_get_str(h, key, NULL, &n) == ESP_OK && n > 1 && n < 512 && (v = ps_malloc(n)) && nvs_get_str(h, key, v, &n) != ESP_OK) { free(v); v = NULL; }
+    nvs_close(h);
+    return v;
+}
+
+void ab_xz_boot_load(void)
+{
+    cJSON_Hooks hk = {.malloc_fn = cj_malloc, .free_fn = free};   /* cJSON trees go to PSRAM (internal RAM is for DMA) */
+    cJSON_InitHooks(&hk);
+    ensure_queue();
+    s_uuid = nvs_str("board", "uuid");
+    s_url = nvs_str("websocket", "url");
+    s_token = nvs_str("websocket", "token");
+    nvs_handle_t h; int32_t v = 0;
+    if (nvs_open("websocket", NVS_READONLY, &h) == ESP_OK) { if (nvs_get_i32(h, "version", &v) == ESP_OK && v > 0) s_ws_version = v; nvs_close(h); }
+    ESP_LOGI(TAG, "xiaozhi activation: uuid %s, websocket url %s, token %s", s_uuid ? "yes" : "no", s_url ? "yes" : "no", s_token ? "yes" : "no");
+}
+bool ab_xz_has_activation(void) { return s_uuid != NULL; }
+ab_xz_state_t ab_xz_state(void) { return s_state; }
+bool ab_xz_poll(ab_xz_event_t *ev) { return s_evq && xQueueReceive(s_evq, ev, 0) == pdTRUE; }
+const char *ab_xz_activation_code(void) { return s_act_code; }
+void ab_xz_set_volume(int pct) { s_volume = pct < 10 ? 10 : pct > 100 ? 100 : pct; }
+
+#ifdef AB_QEMU
+/* ------------------------------------------------------------ QEMU: UI only, the scenario plays the server */
+void ab_xz_start(void) { ensure_queue(); if (s_state == AB_XZ_OFF) set_state(AB_XZ_CONNECTING); }
+void ab_xz_tap(void) { if (s_state == AB_XZ_LISTENING) set_state(AB_XZ_THINKING); else if (s_state == AB_XZ_SPEAKING) set_state(AB_XZ_LISTENING); }
+void ab_xz_stop(void) { set_state(AB_XZ_OFF); }
+void ab_xz_sim_state(ab_xz_state_t st) { set_state(st); }
+void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text) { post(kind, s_state, 0, text); }
+#else
+/* ------------------------------------------------------------ device */
+#include "esp_mac.h"
+#include "esp_wifi.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_websocket_client.h"
+#include "esp_opus_enc.h"
+#include "esp_opus_dec.h"
+#include "esp_codec_dev.h"
+#include "bsp/esp32_s3_touch_amoled_1_75c.h"
+
+#define BOARD_NAME "esp32-s3-touch-amoled-1.75c"
+#define XZ_VERSION "2.5.2"
+#define OTA_URL "https://api.tenclass.net/xiaozhi/ota/"
+#define RATE 16000
+#define FRAME_SAMPLES (RATE / 1000 * 60)
+#define LISTEN_IDLE_US (20 * 1000000LL)   /* no words for 20 s while listening -> close */
+
+typedef enum { C_START = 1, C_TAP, C_STOP, C_HELLO, C_TTS_START, C_TTS_STOP, C_STT, C_DRAINED, C_CLOSED } cmd_t;
+typedef struct { uint16_t len; uint8_t data[]; } pkt_t;
+
+static QueueHandle_t s_cmd, s_playq;
+static esp_websocket_client_handle_t s_ws;
+static esp_codec_dev_handle_t s_spk, s_mic;
+static void *s_enc, *s_dec;
+static TaskHandle_t s_mic_task, s_play_task;
+static volatile bool s_mic_on, s_tts_stopping, s_audio_open;
+static char s_session[48];
+static char s_mac[18];
+static bool s_ota_done;
+static char *s_rx; static int s_rx_len, s_rx_cap;   /* websocket fragment reassembly (ws task only) */
+static int64_t s_listen_since;
+
+static void cmd(cmd_t c) { if (s_cmd) xQueueSend(s_cmd, &c, pdMS_TO_TICKS(50)); }
+static void flush_play(void) { pkt_t *p; while (s_playq && xQueueReceive(s_playq, &p, 0) == pdTRUE) free(p); }
+static void send_text(const char *s) { if (s_ws && esp_websocket_client_is_connected(s_ws)) esp_websocket_client_send_text(s_ws, s, strlen(s), pdMS_TO_TICKS(1000)); }
+
+static void on_json(const char *js, int n)
+{
+    static xz_msg_t m;   /* ws task only */
+    xz_parse(js, n, s_session, s_volume, &m);
+    switch (m.type) {
+    case XZ_MSG_HELLO: snprintf(s_session, sizeof s_session, "%s", m.session_id); cmd(C_HELLO); break;
+    case XZ_MSG_STT: post(AB_XZ_EV_USER_TEXT, s_state, 0, m.text); cmd(C_STT); break;
+    case XZ_MSG_LLM: post(AB_XZ_EV_EMOTION, s_state, xz_emotion_mood(m.emotion), m.emotion); break;
+    case XZ_MSG_TTS_START: cmd(C_TTS_START); break;
+    case XZ_MSG_TTS_SENTENCE: post(AB_XZ_EV_BOT_TEXT, s_state, 0, m.text); break;
+    case XZ_MSG_TTS_STOP: cmd(C_TTS_STOP); break;
+    case XZ_MSG_MCP: if (m.mcp_reply[0]) send_text(m.mcp_reply); break;
+    case XZ_MSG_GOODBYE: cmd(C_CLOSED); break;
+    default: break;
+    }
+}
+static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    esp_websocket_event_data_t *d = data;
+    if (id == WEBSOCKET_EVENT_DISCONNECTED || id == WEBSOCKET_EVENT_CLOSED || id == WEBSOCKET_EVENT_ERROR) { cmd(C_CLOSED); return; }
+    if (id != WEBSOCKET_EVENT_DATA || !d || (d->op_code != 1 && d->op_code != 2 && d->op_code != 0)) return;
+    /* reassemble one websocket message (payload_offset/payload_len) */
+    static uint8_t op;
+    int total = d->payload_len > 0 ? d->payload_len : d->data_len;
+    if (d->payload_offset == 0) { s_rx_len = 0; op = d->op_code; }
+    if (total > 16384) return;
+    if (total > s_rx_cap) { free(s_rx); s_rx = ps_malloc(total + 1); s_rx_cap = s_rx ? total : 0; if (!s_rx) return; }
+    if (s_rx_len + d->data_len > s_rx_cap) return;
+    memcpy(s_rx + s_rx_len, d->data_ptr, d->data_len); s_rx_len += d->data_len;
+    if (s_rx_len < total) return;
+    if (op == 1 || (op == 0 && s_rx[0] == '{')) { s_rx[s_rx_len] = 0; on_json(s_rx, s_rx_len); }
+    else if (s_state == AB_XZ_SPEAKING || s_state == AB_XZ_THINKING) {   /* Opus packet from the TTS */
+        pkt_t *p = ps_malloc(sizeof(pkt_t) + s_rx_len);
+        if (p) { p->len = s_rx_len; memcpy(p->data, s_rx, s_rx_len); if (xQueueSend(s_playq, &p, 0) != pdTRUE) free(p); }
+    }
+    s_rx_len = 0;
+}
+
+static bool audio_open(void)
+{
+    if (s_audio_open) return true;
+    if (!s_spk) s_spk = (esp_codec_dev_handle_t)ab_xz_speaker();
+    if (!s_mic) s_mic = bsp_audio_codec_microphone_init();
+    if (!s_spk || !s_mic) return false;
+    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = RATE};
+    if (esp_codec_dev_open(s_spk, &fs) != ESP_CODEC_DEV_OK) return false;
+    if (esp_codec_dev_open(s_mic, &fs) != ESP_CODEC_DEV_OK) { esp_codec_dev_close(s_spk); return false; }
+    esp_codec_dev_set_out_vol(s_spk, s_volume);
+    esp_codec_dev_set_in_gain(s_mic, 30.0f);
+    if (!s_enc) {
+        esp_opus_enc_config_t ec = {.sample_rate = ESP_AUDIO_SAMPLE_RATE_16K, .channel = ESP_AUDIO_MONO, .bits_per_sample = ESP_AUDIO_BIT16,
+            .bitrate = ESP_OPUS_BITRATE_AUTO, .frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS, .application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO,
+            .complexity = 0, .enable_fec = false, .enable_dtx = true, .enable_vbr = true};
+        if (esp_opus_enc_open(&ec, sizeof ec, &s_enc) != ESP_AUDIO_ERR_OK) s_enc = NULL;
+    }
+    if (!s_dec) {
+        esp_opus_dec_cfg_t dc = {.sample_rate = RATE, .channel = ESP_AUDIO_MONO, .frame_duration = ESP_OPUS_DEC_FRAME_DURATION_60_MS, .self_delimited = false};
+        if (esp_opus_dec_open(&dc, sizeof dc, &s_dec) != ESP_AUDIO_ERR_OK) s_dec = NULL;
+    }
+    if (!s_enc || !s_dec) { esp_codec_dev_close(s_mic); esp_codec_dev_close(s_spk); return false; }
+    s_audio_open = true;
+    return true;
+}
+void *ab_xz_speaker(void) { if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); return s_spk; }
+int ab_xz_volume(void) { return s_volume; }
+
+static void audio_close(void)
+{
+    if (!s_audio_open) return;
+    s_audio_open = false;
+    vTaskDelay(pdMS_TO_TICKS(120));   /* let the mic/player loops leave the codec */
+    esp_codec_dev_close(s_mic); esp_codec_dev_close(s_spk);
+}
+
+static void mic_task(void *arg)
+{
+    int in_size = FRAME_SAMPLES * 2, out_size = 1024;
+    if (s_enc) esp_opus_enc_get_frame_size(s_enc, &in_size, &out_size);
+    int16_t *pcm = ps_malloc(in_size); uint8_t *opus = ps_malloc(out_size);
+    for (;;) {
+        if (!s_mic_on || !s_audio_open) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200)); continue; }
+        if (esp_codec_dev_read(s_mic, pcm, in_size) != ESP_CODEC_DEV_OK) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+        if (!s_mic_on) continue;
+        esp_audio_enc_in_frame_t in = {.buffer = (uint8_t *)pcm, .len = in_size};
+        esp_audio_enc_out_frame_t out = {.buffer = opus, .len = out_size};
+        if (esp_opus_enc_process(s_enc, &in, &out) == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0 && s_ws && esp_websocket_client_is_connected(s_ws))
+            esp_websocket_client_send_bin(s_ws, (const char *)opus, out.encoded_bytes, pdMS_TO_TICKS(200));
+    }
+}
+static void play_task(void *arg)
+{
+    int16_t *pcm = ps_malloc(FRAME_SAMPLES * 2 * 2);   /* room for a 120 ms frame */
+    for (;;) {
+        pkt_t *p = NULL;
+        if (xQueueReceive(s_playq, &p, pdMS_TO_TICKS(100)) != pdTRUE) {
+            if (s_tts_stopping) { s_tts_stopping = false; cmd(C_DRAINED); }
+            continue;
+        }
+        if (s_audio_open && s_dec) {
+            esp_audio_dec_in_raw_t raw = {.buffer = p->data, .len = p->len};
+            esp_audio_dec_out_frame_t of = {.buffer = (uint8_t *)pcm, .len = FRAME_SAMPLES * 2 * 2};
+            esp_audio_dec_info_t info;
+            if (esp_opus_dec_decode(s_dec, &raw, &of, &info) == ESP_AUDIO_ERR_OK && of.decoded_size > 0) esp_codec_dev_write(s_spk, pcm, of.decoded_size);
+        }
+        free(p);
+    }
+}
+
+static bool wifi_up(void) { wifi_ap_record_t ap; return esp_wifi_sta_get_ap_info(&ap) == ESP_OK; }
+
+/* xiaozhi's OTA/activation check: refreshes the websocket url/token in RAM (nvs is left as xiaozhi wrote it). */
+static int ota_check(void)
+{
+    char *body = ps_malloc(512), *resp = ps_malloc(4096); int ret = -1;
+    if (!body || !resp) goto out;
+    xz_ota_body(body, 512, s_mac, s_uuid, BOARD_NAME, XZ_VERSION);
+    esp_http_client_config_t c = {.url = OTA_URL, .method = HTTP_METHOD_POST, .timeout_ms = 8000, .crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 2048};
+    esp_http_client_handle_t h = esp_http_client_init(&c);
+    if (!h) goto out;
+    esp_http_client_set_header(h, "Activation-Version", "1");
+    esp_http_client_set_header(h, "Device-Id", s_mac);
+    esp_http_client_set_header(h, "Client-Id", s_uuid);
+    esp_http_client_set_header(h, "User-Agent", BOARD_NAME "/" XZ_VERSION);
+    esp_http_client_set_header(h, "Accept-Language", "es-ES");
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    int n = strlen(body), got = 0;
+    if (esp_http_client_open(h, n) == ESP_OK && esp_http_client_write(h, body, n) == n && esp_http_client_fetch_headers(h) >= 0 &&
+        esp_http_client_get_status_code(h) == 200) {
+        int r; while (got < 4095 && (r = esp_http_client_read(h, resp + got, 4095 - got)) > 0) got += r;
+        resp[got] = 0;
+        xz_ota_t *o = ps_malloc(sizeof *o);
+        if (o && xz_parse_ota(resp, got, o)) {
+            snprintf(s_act_code, sizeof s_act_code, "%s", o->activation_code);
+            if (o->ws_url[0]) ps_set(&s_url, o->ws_url);
+            if (o->ws_token[0]) ps_set(&s_token, o->ws_token);
+            if (o->ws_version > 0) s_ws_version = o->ws_version;
+            ret = o->activation_code[0] ? 1 : 0;
+            memset(o, 0, sizeof *o);
+        }
+        free(o);
+        ESP_LOGI(TAG, "ota check: http 200, %s", ret == 1 ? "needs activation" : ret == 0 ? "activated" : "unparsed");
+    } else ESP_LOGW(TAG, "ota check failed (status %d)", esp_http_client_get_status_code(h));
+    esp_http_client_cleanup(h);
+out:
+    if (resp) { memset(resp, 0, 4096); free(resp); }
+    free(body);
+    return ret;
+}
+
+static bool ws_connect(void)
+{
+    char *hdr = ps_malloc(512);
+    if (!hdr) return false;
+    const char *bearer = strchr(s_token ? s_token : "", ' ') ? "" : "Bearer ";
+    snprintf(hdr, 512, "Authorization: %s%s\r\nProtocol-Version: %d\r\nDevice-Id: %s\r\nClient-Id: %s\r\n", bearer, s_token ? s_token : "", s_ws_version, s_mac, s_uuid);
+    esp_websocket_client_config_t c = {.uri = s_url, .headers = hdr, .task_stack = 6144, .buffer_size = 2048, .network_timeout_ms = 10000,
+        .disable_auto_reconnect = true, .crt_bundle_attach = esp_crt_bundle_attach, .ping_interval_sec = 30};
+    s_ws = esp_websocket_client_init(&c);
+    memset(hdr, 0, 512); free(hdr);
+    if (!s_ws) return false;
+    esp_websocket_register_events(s_ws, WEBSOCKET_EVENT_ANY, ws_event, NULL);
+    if (esp_websocket_client_start(s_ws) != ESP_OK) return false;
+    for (int i = 0; i < 100 && !esp_websocket_client_is_connected(s_ws); i++) vTaskDelay(pdMS_TO_TICKS(100));
+    return esp_websocket_client_is_connected(s_ws);
+}
+static void ws_close(void)
+{
+    if (!s_ws) return;
+    esp_websocket_client_handle_t w = s_ws; s_ws = NULL;
+    if (esp_websocket_client_is_connected(w)) esp_websocket_client_close(w, pdMS_TO_TICKS(1000));
+    esp_websocket_client_destroy(w);
+}
+
+static void end_session(ab_xz_err_t err)
+{
+    s_mic_on = false; s_tts_stopping = false;
+    ws_close(); flush_play(); audio_close(); s_session[0] = 0;
+    if (err) fail(err); else set_state(AB_XZ_OFF);
+}
+static void listen_again(void)
+{
+    char b[160]; xz_listen(b, sizeof b, s_session, true); send_text(b);
+    s_listen_since = esp_timer_get_time(); s_mic_on = true; xTaskNotifyGive(s_mic_task);
+    set_state(AB_XZ_LISTENING);
+}
+
+static void ctl_task(void *arg)
+{
+    for (;;) {
+        cmd_t c;
+        if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(500)) != pdTRUE) {
+            if (s_state == AB_XZ_LISTENING && esp_timer_get_time() - s_listen_since > LISTEN_IDLE_US) { ESP_LOGI(TAG, "no words, closing"); end_session(AB_XZ_OK); }
+            continue;
+        }
+        switch (c) {
+        case C_START: {
+            if (s_state != AB_XZ_OFF) break;
+            set_state(AB_XZ_CONNECTING);
+            if (!s_uuid) { fail(AB_XZ_ERR_NO_ACTIVATION); break; }
+            if (!wifi_up()) { fail(AB_XZ_ERR_NO_WIFI); break; }
+            uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
+            snprintf(s_mac, sizeof s_mac, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+            if (!s_ota_done) { int r = ota_check(); if (r == 1) { fail(AB_XZ_ERR_ACTIVATE); break; } if (r == 0) s_ota_done = true; }
+            if (!s_url) { fail(AB_XZ_ERR_CONNECT); break; }
+            if (!audio_open()) { fail(AB_XZ_ERR_AUDIO); break; }
+            s_session[0] = 0;
+            if (!ws_connect()) { end_session(AB_XZ_ERR_CONNECT); break; }
+            char b[200]; xz_hello(b, sizeof b); send_text(b);
+            /* the server hello arrives as C_HELLO; give it 10 s */
+            int64_t t0 = esp_timer_get_time(); bool ok = false;
+            while (esp_timer_get_time() - t0 < 10000000LL) {
+                if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(200)) == pdTRUE) { if (c == C_HELLO) { ok = true; break; } if (c == C_STOP || c == C_CLOSED) break; }
+            }
+            if (!ok) { end_session(c == C_STOP ? AB_XZ_OK : AB_XZ_ERR_HELLO); break; }
+            listen_again();
+            break;
+        }
+        case C_TAP:
+            if (s_state == AB_XZ_LISTENING) { char b[120]; xz_listen(b, sizeof b, s_session, false); send_text(b); s_mic_on = false; set_state(AB_XZ_THINKING); }
+            else if (s_state == AB_XZ_SPEAKING) { char b[120]; xz_abort(b, sizeof b, s_session); send_text(b); flush_play(); s_tts_stopping = false; listen_again(); }
+            break;
+        case C_STOP: if (s_state != AB_XZ_OFF) end_session(AB_XZ_OK); break;
+        case C_STT: if (s_state == AB_XZ_LISTENING) { s_mic_on = false; set_state(AB_XZ_THINKING); } break;
+        case C_TTS_START: if (s_state != AB_XZ_OFF) { s_mic_on = false; s_tts_stopping = false; set_state(AB_XZ_SPEAKING); } break;
+        case C_TTS_STOP: if (s_state == AB_XZ_SPEAKING) s_tts_stopping = true; break;
+        case C_DRAINED: if (s_state == AB_XZ_SPEAKING) listen_again(); break;
+        case C_CLOSED: if (s_state != AB_XZ_OFF && s_state != AB_XZ_CONNECTING) end_session(AB_XZ_ERR_CLOSED); break;
+        default: break;
+        }
+    }
+}
+
+static bool ensure_tasks(void)
+{
+    if (s_cmd) return true;
+    s_cmd = xQueueCreateWithCaps(12, sizeof(cmd_t), MALLOC_CAP_SPIRAM);
+    s_playq = xQueueCreateWithCaps(40, sizeof(pkt_t *), MALLOC_CAP_SPIRAM);
+    if (!s_cmd || !s_playq) return false;
+    /* PSRAM stacks: these tasks never write flash. The Opus encoder needs a deep stack. */
+    if (xTaskCreatePinnedToCoreWithCaps(ctl_task, "xz_ctl", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;
+    if (xTaskCreatePinnedToCoreWithCaps(mic_task, "xz_mic", 32768, NULL, 5, &s_mic_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;
+    if (xTaskCreatePinnedToCoreWithCaps(play_task, "xz_play", 16384, NULL, 5, &s_play_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;
+    return true;
+}
+
+void ab_xz_start(void)
+{
+    ensure_queue();
+    if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }
+    cmd(C_START);
+}
+void ab_xz_tap(void) { cmd(C_TAP); }
+void ab_xz_stop(void) { cmd(C_STOP); }
+#endif

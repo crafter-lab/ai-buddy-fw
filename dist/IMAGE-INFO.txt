@@ -118,3 +118,27 @@ Validation hash: c20b968787b3023daf7c0d41a5b5454cc5351258e2dd61c1cd0e7e6f7dc4700
 Project name: esp-brookesia
 App version: ai-buddy-launcher-0.3.0-base2
 ESP-IDF: v5.5.5
+== factory-launcher-ai-buddy-0.4.0-lock1
+Image size: 3237328 bytes (slot 0x3f0000, 22% free)
+Done! You can now compile ESP-IDF projects.
+Flash size: 32MB
+Flash freq: 80m
+Flash mode: DIO
+Validation hash: bf45ae960d3a8b363b454f949f30e20f8f47ac7a3cff0abaac3ae50e96396a82 (valid)
+App version: ai-buddy-launcher-0.4.0-lock1
+ESP-IDF: v5.5.5
+== factory-launcher-ai-buddy-0.4.0-lock2
+Image size: 1355008 bytes (slot 0x3f0000, 67% free)
+Flash size: 32MB
+Flash freq: 80m
+Flash mode: DIO
+Validation hash: 47a6dfe97d56c880d8d2ea87486fe10d5b128aa99df48baa889882ea94074084 (valid)
+Project name: esp-brookesia
+App version: ai-buddy-launcher-0.4.0-lock2
+ESP-IDF: v5.5.5
+
+factory-launcher-ai-buddy-0.4.0-lock2.1.bin  1,345,728 B  sha256 8fb222cf70ba300c22eadc8b8ec07d5f9990a6ea40f71bd7550e148d1305adbb
+  Asistente hidden (AB_ENABLE_ASSISTANT=0), no Y-lite token path active. Flashed to factory 0x410000 on 2026-12-03 (America/Lima); verify-flash OK; boot: App version ai-buddy-launcher-0.4.0-lock2.1, 0 E lines, no panic.
+
+bootloader-ylite-idf5.5.5-32MBhdr.bin  23,376 B  sha256 cb7c757246dd0221991e0b7f37ddcf4e48eb89892e69bd3b0a342db0ac820c16
+  Same config as bootloader-ALT-idf5.5.5-32MBhdr.bin (32MB, dio, 80m, rollback on, table at 0x8000; built from the launcher-175c-q sdkconfig) plus the hardened ylite/ab_exit hook. Flashed at 0x0 on 2026-12-03 (America/Lima); only 0x0..0x5c4f written. Rollback: write the previous bootloader-ALT back at 0x0.
