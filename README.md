@@ -5,7 +5,7 @@
 **A tiny operating system for a round AMOLED desk companion.**<br>
 Made by Ignacio Velásquez (TheVeller).
 
-<img src="docs/screens/0.4.2/hero.png" width="760" alt="AI Buddy OS in QEMU: face lock screen, ring launcher, digital clock with weather, and Música">
+<img src="docs/screens/0.4.2/hero.png" width="900" alt="AI Buddy OS in QEMU: face lock screen, ring launcher, digital clock with weather, and Música">
 
 <sub>Every screenshot on this page is a real framebuffer frame from the QEMU harness, not a mockup.</sub>
 
