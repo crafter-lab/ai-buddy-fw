@@ -1,5 +1,6 @@
 /* host test for components/ai_buddy_apps/ab_xz_proto.c: cc -I stub -I <cjson> ... (see run.sh) */
 #include "ab_xz_proto.h"
+#include "cJSON.h"
 #include "ab_lockface.h"
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +31,30 @@ int main(void)
     CHECK(strstr(m.mcp_reply, "\\\"volume\\\":70") != NULL, "mcp tools/call returns the volume");
     P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}}", &m); CHECK(m.mcp_reply[0] == 0, "mcp notification: no reply");
     P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":4,\"params\":{\"name\":\"self.reboot\"}}}", &m); CHECK(strstr(m.mcp_reply, "-32601") != NULL, "unknown tool refused");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":5}}", &m);
+    CHECK(strstr(m.mcp_reply, "self.open_app") && strstr(m.mcp_reply, "self.go_home") && strstr(m.mcp_reply, "self.list_apps") && m.mcp_reply[strlen(m.mcp_reply)-1] == '}', "tools/list has open_app, go_home, list_apps (not truncated)");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":6,\"params\":{\"name\":\"self.open_app\",\"arguments\":{\"name\":\"M\u00fasica\"}}}}", &m);
+    CHECK(m.action == XZ_ACT_MUSIC && strstr(m.mcp_reply, "\"isError\":false"), "open_app Musica -> MUSIC");
+    CHECK(xz_app_action("reproductor") == XZ_ACT_MUSIC && xz_app_action("la m\xC3\xBAsica") == XZ_ACT_MUSIC && xz_app_action("Ajustes") == XZ_ACT_SETTINGS && xz_app_action("reloj") == XZ_ACT_CLOCK && xz_app_action("agentes") == XZ_ACT_AGENTS, "app names es/en, accents");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":7,\"params\":{\"name\":\"self.open_app\",\"arguments\":{\"name\":\"borrar todo\"}}}}", &m);
+    CHECK(m.action == XZ_ACT_FAIL && strstr(m.mcp_reply, "\"isError\":true"), "unknown app: no action, FAIL face");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":8,\"params\":{\"name\":\"self.go_home\"}}}", &m);
+    CHECK(m.action == XZ_ACT_HOME, "go_home -> HOME");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":9,\"params\":{\"name\":\"self.set_volume\",\"arguments\":{\"level\":40}}}}", &m);
+    CHECK(m.action == XZ_ACT_VOLUME && m.value == 40, "set_volume 40");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":10,\"params\":{\"name\":\"self.set_brightness\",\"arguments\":{\"level\":500}}}}", &m);
+    CHECK(m.action == XZ_ACT_FAIL && strstr(m.mcp_reply, "\"isError\":true"), "set_brightness out of range refused");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":11,\"params\":{\"name\":\"self.set_mood\",\"arguments\":{\"mood\":\"amor\"}}}}", &m);
+    CHECK(m.action == XZ_ACT_MOOD && m.value == AB_MOOD_HEART, "set_mood amor");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":12,\"params\":{\"name\":\"self.lock\"}}}", &m);
+    CHECK(m.action == XZ_ACT_LOCK, "lock");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":13,\"params\":{\"name\":\"self.unlock\"}}}", &m);
+    CHECK(m.action == XZ_ACT_UNLOCK, "unlock");
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":14}}", &m);
+    CHECK(strstr(m.mcp_reply, "self.set_mood") && !strcmp(m.mcp_reply + strlen(m.mcp_reply) - 4, "]}}}"), "full tools/list fits");
+    { cJSON *j = cJSON_Parse(m.mcp_reply); CHECK(j != NULL, "tools/list reply is valid JSON"); cJSON_Delete(j); }
+    P("{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"id\":15,\"params\":{\"name\":\"self.open_app\",\"arguments\":{\"name\":\"x\"}}}}", &m);
+    CHECK(m.action == XZ_ACT_FAIL, "refused tool -> FAIL feedback");
     P("not json", &m); CHECK(m.type == XZ_MSG_BAD, "garbage -> BAD");
     P("{\"type\":\"goodbye\",\"session_id\":\"s-9\"}", &m); CHECK(m.type == XZ_MSG_GOODBYE, "goodbye");
     const char *ota = "{\"server_time\":{\"timestamp\":1},\"firmware\":{\"version\":\"2.5.3\",\"url\":\"\"},\"websocket\":{\"url\":\"wss://api.tenclass.net/xiaozhi/v1/\",\"token\":\"tok-123\"},\"mqtt\":{\"endpoint\":\"x\"}}";

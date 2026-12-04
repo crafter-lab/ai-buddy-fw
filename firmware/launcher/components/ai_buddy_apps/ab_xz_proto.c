@@ -39,6 +39,37 @@ int xz_ota_body(char *out, size_t n, const char *mac, const char *uuid, const ch
     return w;
 }
 
+/* ---- voice -> OS: the apps of the main ring that really open (the rest show "pronto") */
+static const struct { const char *name; int act; } kApps[] = {
+    {"ajustes", XZ_ACT_SETTINGS}, {"settings", XZ_ACT_SETTINGS}, {"configuracion", XZ_ACT_SETTINGS},
+    {"reloj", XZ_ACT_CLOCK}, {"clock", XZ_ACT_CLOCK}, {"hora", XZ_ACT_CLOCK},
+    {"uso", XZ_ACT_USAGE}, {"usage", XZ_ACT_USAGE}, {"bateria", XZ_ACT_USAGE},
+    {"musica", XZ_ACT_MUSIC}, {"music", XZ_ACT_MUSIC}, {"reproductor", XZ_ACT_MUSIC}, {"player", XZ_ACT_MUSIC},
+    {"agentes", XZ_ACT_AGENTS}, {"agents", XZ_ACT_AGENTS},
+    {"inicio", XZ_ACT_HOME}, {"home", XZ_ACT_HOME}, {"anillo", XZ_ACT_HOME},
+};
+const char *xz_app_list(void) { return "ajustes, reloj, uso, musica, agentes"; }
+int xz_app_action(const char *name)
+{
+    if (!name) return 0;
+    char k[24]; size_t j = 0;
+    for (const unsigned char *s = (const unsigned char *)name; *s && j < sizeof k - 1; s++) {
+        unsigned char c = *s;
+        if (c == 0xC3 && s[1]) {   /* fold the Spanish accents (UTF-8 C3 xx) */
+            unsigned char d = *++s;
+            c = (d == 0xA1 || d == 0x81) ? 'a' : (d == 0xA9 || d == 0x89) ? 'e' : (d == 0xAD || d == 0x8D) ? 'i' : (d == 0xB3 || d == 0x93) ? 'o' :
+                (d == 0xBA || d == 0x9A) ? 'u' : (d == 0xB1 || d == 0x91) ? 'n' : '?';
+        } else if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+        if (c == ' ' || c == '_' || c == '-') continue;
+        k[j++] = (char)c;
+    }
+    k[j] = 0;
+    if (!strncmp(k, "la", 2) && j > 4) memmove(k, k + 2, j - 1);   /* "la musica" */
+    else if (!strncmp(k, "el", 2) && j > 4) memmove(k, k + 2, j - 1);
+    for (size_t i = 0; i < sizeof kApps / sizeof kApps[0]; i++) if (!strcmp(k, kApps[i].name)) return kApps[i].act;
+    return 0;
+}
+
 /* MCP (JSON-RPC 2.0 inside {"type":"mcp","payload":...}): we expose one tool, the speaker volume, and answer the rest. */
 static void mcp(const cJSON *payload, const char *session, int volume, xz_msg_t *m)
 {
@@ -47,20 +78,65 @@ static void mcp(const cJSON *payload, const char *session, int volume, xz_msg_t 
     m->mcp_reply[0] = 0;
     if (!method || !cJSON_IsNumber(id)) return;   /* notifications (no id) need no reply */
     int i = id->valueint;
-    char res[300];
+    static char res[3072];   /* ws task only; static: the websocket task stack is small */
+    enum { RES_N = sizeof res };
     if (!strcmp(method, "initialize"))
-        snprintf(res, sizeof res, "\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},"
-                 "\"serverInfo\":{\"name\":\"ai-buddy\",\"version\":\"0.4.3\"}}");
+        snprintf(res, RES_N, "\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},"
+                 "\"serverInfo\":{\"name\":\"ai-buddy\",\"version\":\"0.4.5\"}}");
     else if (!strcmp(method, "tools/list"))
-        snprintf(res, sizeof res, "\"result\":{\"tools\":[{\"name\":\"self.get_device_status\",\"description\":\"Volumen actual del altavoz (0-100)\","
-                 "\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}");
+        snprintf(res, RES_N, "\"result\":{\"tools\":["
+                 "{\"name\":\"self.get_device_status\",\"description\":\"Lee el volumen actual del altavoz (0 a 100). Ej: que volumen tienes.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ","
+                 "{\"name\":\"self.list_apps\",\"description\":\"Dice que apps del AI buddy se pueden abrir por voz. Ej: que apps tienes, que puedes abrir.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ","
+                 "{\"name\":\"self.open_app\",\"description\":\"Abre una app del AI buddy en la pantalla. Usala cuando pidan abrir o mostrar algo. Ej: abre el reproductor, pon musica, abre ajustes, muestra la hora, muestra la bateria, abre agentes. La app se abre cuando terminas de hablar: responde corto (por ejemplo: listo, lo abro).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"musica = reproductor, reloj = hora, uso = bateria y memoria\",\"enum\":[\"ajustes\",\"reloj\",\"uso\",\"musica\",\"agentes\"]}},\"required\":[\"name\"]}}" ","
+                 "{\"name\":\"self.go_home\",\"description\":\"Vuelve al inicio, el anillo de apps. Ej: ve al inicio, vuelve al menu.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ","
+                 "{\"name\":\"self.lock\",\"description\":\"Bloquea la pantalla y muestra la cara. Ej: bloquea, modo reposo.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ","
+                 "{\"name\":\"self.unlock\",\"description\":\"Desbloquea y va al inicio. Ej: desbloquea, abre el menu.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ","
+                 "{\"name\":\"self.set_volume\",\"description\":\"Cambia el volumen del altavoz de 10 a 100. Ej: sube el volumen (actual + 20), baja el volumen (actual - 20), volumen al 50.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"level\":{\"type\":\"integer\",\"minimum\":10,\"maximum\":100}},\"required\":[\"level\"]}}" ","
+                 "{\"name\":\"self.set_brightness\",\"description\":\"Cambia el brillo de la pantalla de 10 a 100. Ej: brillo al maximo (100), baja el brillo (30), brillo al 60.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"level\":{\"type\":\"integer\",\"minimum\":10,\"maximum\":100}},\"required\":[\"level\"]}}" ","
+                 "{\"name\":\"self.set_mood\",\"description\":\"Cambia la expresion de la cara. Ej: pon cara feliz, haz cara de amor, ponte triste.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"mood\":{\"type\":\"string\",\"enum\":[\"feliz\",\"risa\",\"amor\",\"sorpresa\",\"triste\",\"enojo\",\"neutral\"]}},\"required\":[\"mood\"]}}"
+                 "]}");
     else if (!strcmp(method, "tools/call")) {
         const cJSON *p = cJSON_GetObjectItemCaseSensitive(payload, "params");
         const char *name = p ? str(p, "name") : NULL;
         if (name && !strcmp(name, "self.get_device_status"))
-            snprintf(res, sizeof res, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"audio_speaker\\\":{\\\"volume\\\":%d}}\"}],\"isError\":false}", volume);
-        else snprintf(res, sizeof res, "\"error\":{\"code\":-32601,\"message\":\"Unknown tool\"}");
-    } else snprintf(res, sizeof res, "\"error\":{\"code\":-32601,\"message\":\"Method not found\"}");
+            snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"audio_speaker\\\":{\\\"volume\\\":%d}}\"}],\"isError\":false}", volume);
+        else if (name && (!strcmp(name, "self.lock") || !strcmp(name, "self.unlock"))) {
+            m->action = name[5] == 'l' ? XZ_ACT_LOCK : XZ_ACT_UNLOCK;
+            snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo, al terminar de hablar.\"}],\"isError\":false}");
+        } else if (name && (!strcmp(name, "self.set_volume") || !strcmp(name, "self.set_brightness"))) {
+            const cJSON *a = cJSON_GetObjectItemCaseSensitive(p, "arguments");
+            const cJSON *l = a ? cJSON_GetObjectItemCaseSensitive(a, "level") : NULL;
+            int v = cJSON_IsNumber(l) ? l->valueint : -1;
+            if (v < 0 || v > 100) snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Nivel invalido (10 a 100).\"}],\"isError\":true}");
+            else {
+                if (v < 10) v = 10;
+                m->action = name[9] == 'v' ? XZ_ACT_VOLUME : XZ_ACT_BRIGHTNESS; m->value = v;
+                snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo: %d.\"}],\"isError\":false}", v);
+            }
+        } else if (name && !strcmp(name, "self.set_mood")) {
+            const cJSON *a = cJSON_GetObjectItemCaseSensitive(p, "arguments");
+            const char *md = a ? str(a, "mood") : NULL;
+            static const struct { const char *n; int m; } kM[] = {{"feliz", AB_MOOD_HAPPY}, {"risa", AB_MOOD_JOY}, {"amor", AB_MOOD_HEART}, {"sorpresa", AB_MOOD_SURPRISED},
+                {"triste", AB_MOOD_TIRED}, {"enojo", AB_MOOD_ANGRY}, {"neutral", AB_MOOD_NEUTRAL}};
+            int mo = -1; for (size_t k = 0; md && k < sizeof kM / sizeof kM[0]; k++) if (!strcmp(md, kM[k].n)) mo = kM[k].m;
+            if (mo < 0) snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Expresion desconocida.\"}],\"isError\":true}");
+            else { m->action = XZ_ACT_MOOD; m->value = mo; snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo.\"}],\"isError\":false}"); }
+        }
+        else if (name && !strcmp(name, "self.list_apps"))
+            snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Apps: %s. Inicio = anillo.\"}],\"isError\":false}", xz_app_list());
+        else if (name && !strcmp(name, "self.go_home")) {
+            m->action = XZ_ACT_HOME;
+            snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo, vuelvo al inicio.\"}],\"isError\":false}");
+        } else if (name && !strcmp(name, "self.open_app")) {
+            const cJSON *a = cJSON_GetObjectItemCaseSensitive(p, "arguments");
+            int act = xz_app_action(a ? str(a, "name") : NULL);
+            if (act && act != XZ_ACT_HOME) { m->action = act; snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo, la abro al terminar de hablar.\"}],\"isError\":false}"); }
+            else if (act == XZ_ACT_HOME) { m->action = act; snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Listo, vuelvo al inicio.\"}],\"isError\":false}"); }
+            else snprintf(res, RES_N, "\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"No existe esa app. Disponibles: %s.\"}],\"isError\":true}", xz_app_list());
+        }
+        else snprintf(res, RES_N, "\"error\":{\"code\":-32601,\"message\":\"Unknown tool\"}");
+    } else snprintf(res, RES_N, "\"error\":{\"code\":-32601,\"message\":\"Method not found\"}");
+    if (!strcmp(method, "tools/call") && !m->action && strstr(res, "\"isError\":true")) m->action = XZ_ACT_FAIL;
     snprintf(m->mcp_reply, sizeof m->mcp_reply, "{\"session_id\":\"%s\",\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"id\":%d,%s}}", session ? session : "", i, res);
 }
 

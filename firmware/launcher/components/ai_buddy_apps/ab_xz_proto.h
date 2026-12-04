@@ -18,8 +18,16 @@ typedef struct {
     int sample_rate, frame_ms;          /* HELLO (0 when absent) */
     char text[192];                     /* STT, TTS_SENTENCE, LLM (emoji) */
     char emotion[20];                   /* LLM */
-    char mcp_reply[384];                /* MCP: complete reply line to send back ("" = nothing to send) */
+    char mcp_reply[3328];               /* MCP: complete reply line to send back ("" = nothing to send) */
+    int action;                         /* MCP tools/call that drives the OS: XZ_ACT_* (0 = none) */
+    int value;                          /* its argument (volume / brightness 10..100, mood AB_MOOD_*) */
 } xz_msg_t;
+
+/* Voice -> OS actions (0.4.4). Voice is untrusted: navigation and reading only (no delete, flash, send or new network). */
+enum { XZ_ACT_NONE = 0, XZ_ACT_HOME, XZ_ACT_SETTINGS, XZ_ACT_CLOCK, XZ_ACT_USAGE, XZ_ACT_MUSIC, XZ_ACT_AGENTS,
+       XZ_ACT_LOCK, XZ_ACT_UNLOCK, XZ_ACT_VOLUME, XZ_ACT_BRIGHTNESS, XZ_ACT_MOOD, XZ_ACT_FAIL };   /* FAIL: a tool call was refused (face feedback) */   /* VOLUME..MOOD run at once, the rest when it finishes talking */
+const char *xz_app_list(void);              /* "ajustes, reloj, uso, musica, agentes" */
+int xz_app_action(const char *name);        /* app name (es/en, accents and case ignored) -> XZ_ACT_*, 0 = unknown */
 
 typedef struct {
     char ws_url[160];

@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include "lvgl.h"
 #include "esp_lib_utils.h"
 #include "ab_voice.hpp"
@@ -10,6 +11,8 @@
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
+#include "ab_ring.hpp"
+#include "ab_xz_proto.h"
 
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -23,6 +26,8 @@ static Origin s_from = FROM_LOCK;
 static bool s_active;
 static int s_mood = AB_MOOD_HAPPY;
 static lv_point_t s_p0; static uint32_t s_t0;
+static int s_pending;                 /* XZ_ACT_* asked by xiaozhi (MCP open_app / go_home), run when it finishes talking */
+static lv_timer_t *s_act_tm;
 
 const char *home_agent() { return "xiaozhi"; }
 bool active() { return s_active; }
@@ -30,6 +35,8 @@ bool active() { return s_active; }
 static void hide_now()
 {
     if (s_close_tm) { lv_timer_delete(s_close_tm); s_close_tm = nullptr; }
+    if (s_act_tm) { lv_timer_delete(s_act_tm); s_act_tm = nullptr; }
+    s_pending = 0;
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_active = false;
     ab_lockface_set_look(0, 0);
@@ -40,6 +47,26 @@ static void close_later(uint32_t ms)
 {
     if (s_close_tm) { lv_timer_delete(s_close_tm); }
     s_close_tm = lv_timer_create([](lv_timer_t *) { s_close_tm = nullptr; hide_now(); }, ms, nullptr);
+    lv_timer_set_repeat_count(s_close_tm, 1);
+}
+
+/* Voice -> OS (0.4.4): hang up, close the layer, then open the app on the ring. Navigation only. */
+static void run_action()
+{
+    const int act = s_pending; s_pending = 0;
+    if (s_act_tm) { lv_timer_delete(s_act_tm); s_act_tm = nullptr; }
+    if (!act || !s_active) { return; }
+    ESP_UTILS_LOGI("voice: action %d", act);
+    ab_xz_stop();
+    lv_label_set_text(s_state_lbl, "");
+    if (s_close_tm) { lv_timer_delete(s_close_tm); }
+    s_close_tm = lv_timer_create([](lv_timer_t *t) {
+        const int a = (int)(intptr_t)lv_timer_get_user_data(t);
+        s_close_tm = nullptr;
+        if (a == XZ_ACT_LOCK) { s_from = FROM_LOCK; hide_now(); lock::show(); return; }
+        s_from = FROM_RING; hide_now();   /* FROM_RING: leaves the lock for the ring */
+        ring::voice_open(a == XZ_ACT_UNLOCK ? XZ_ACT_HOME : a);
+    }, 700, (void *)(intptr_t)act);   /* the speaker is released by then (Música shares it) */
     lv_timer_set_repeat_count(s_close_tm, 1);
 }
 
@@ -79,6 +106,24 @@ static void poll_cb(lv_timer_t *)
         case AB_XZ_EV_STATE:
             if (ev.state == AB_XZ_OFF) { if (!s_close_tm) { lv_label_set_text(s_state_lbl, tr(T_V_BYE)); ab_lockface_play(AB_ANIM_WINK); close_later(1200); } }
             else { show_state(ev.state); if (ev.state == AB_XZ_LISTENING) { s_mood = AB_MOOD_HAPPY; } }
+            if (s_pending && (ev.state == AB_XZ_LISTENING || ev.state == AB_XZ_OFF)) { run_action(); }   /* done talking */
+            break;
+        case AB_XZ_EV_RETRY: {
+            static char rb[48]; snprintf(rb, sizeof rb, tr(T_V_RETRY), ev.err);
+            lv_label_set_text(s_state_lbl, rb);
+            break;
+        }
+        case AB_XZ_EV_ACTION:
+            /* face feedback until the v4 Celebrando / Confundido faces: success = joy, refused = surprised */
+            s_mood = ev.err == XZ_ACT_FAIL ? AB_MOOD_SURPRISED : AB_MOOD_JOY; ab_lockface_set_mood((ab_mood_t)s_mood);
+            if (ev.err == XZ_ACT_FAIL) { ESP_UTILS_LOGI("voice: tool refused"); break; }
+            if (ev.err == XZ_ACT_VOLUME) { sys::set_volume(ev.state); ab_xz_set_volume(ev.state); ESP_UTILS_LOGI("voice: volume %d", ev.state); break; }
+            if (ev.err == XZ_ACT_BRIGHTNESS) { sys::set_brightness(ev.state); ESP_UTILS_LOGI("voice: brightness %d", ev.state); break; }
+            if (ev.err == XZ_ACT_MOOD) { s_mood = ev.state; ab_lockface_set_mood((ab_mood_t)s_mood); ESP_UTILS_LOGI("voice: mood %d", ev.state); break; }
+            s_pending = ev.err;
+            if (s_act_tm) { lv_timer_delete(s_act_tm); }
+            s_act_tm = lv_timer_create([](lv_timer_t *) { s_act_tm = nullptr; run_action(); }, 12000, nullptr);   /* never wait forever */
+            lv_timer_set_repeat_count(s_act_tm, 1);
             break;
         case AB_XZ_EV_USER_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0x9CA3AF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
         case AB_XZ_EV_BOT_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFFFFFF), 0); lv_label_set_text(s_text_lbl, ev.text); break;

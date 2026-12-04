@@ -11,6 +11,7 @@
 #include "ab_ring.hpp"
 #include <cstring>
 #include "ab_voice.hpp"
+#include "ab_xz_proto.h"
 #include "ab_music_ui.hpp"
 #include "ab_icons.h"
 #include "ab_pets.h"
@@ -218,6 +219,23 @@ void back()
     paint();
 }
 void home() { s_level = MAIN; paint(); }
+void voice_open(int act)
+{
+    int want = -1;
+    switch (act) {
+    case XZ_ACT_SETTINGS: want = A_SETTINGS; break;
+    case XZ_ACT_CLOCK: want = A_CLOCK; break;
+    case XZ_ACT_USAGE: want = A_USAGE; break;
+    case XZ_ACT_MUSIC: want = A_MUSIC; break;
+    case XZ_ACT_AGENTS: want = A_AGENTS; break;
+    default: break;   /* XZ_ACT_HOME: just the main ring */
+    }
+    s_level = MAIN;
+    for (int i = 0; i < kMainN; i++) { if (kMain[i].act == want) { s_idx_main = i; break; } }
+    paint();
+    ESP_UTILS_LOGI("ring: voice open %d -> '%s'", act, want < 0 ? "home" : name());
+    if (want >= 0) { open(); }
+}
 void reset() { s_level = MAIN; s_idx_main = 0; s_idx_ag = 0; paint(); }   /* Agentes always opens on xiaozhi (the Home agent) */
 
 void on_gesture(int dx, int dy, int dt_ms)

@@ -26,6 +26,8 @@ int  index();                      /* index in the current level */
 int  count();                      /* stops in the current level */
 const char *name();                /* name of the highlighted stop */
 
+void voice_open(int act);          /* xiaozhi MCP (XZ_ACT_*): Inicio, Ajustes, Reloj, Uso, Música, Agentes; navigation only */
+
 void on_gesture(int dx, int dy, int dt_ms);
 
 } // namespace ai_buddy::ring

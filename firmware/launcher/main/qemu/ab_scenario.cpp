@@ -14,6 +14,7 @@
 #include "ab_lockscreen.hpp"
 #include "ab_voice.hpp"
 #include "ab_xz.h"
+#include "ab_xz_proto.h"
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
 #include "ab_music.h"
@@ -114,6 +115,15 @@ static void voice_phase()
     xz_state(AB_XZ_LISTENING);
     xz_state(AB_XZ_OFF); wait(1800); voice_log("session ended"); ab_qemu_dump("47-voz-fin-sigue-en-cara");
     swipe_up(); ring_reset(); voice_log("back home");
+    /* 0.4.4: xiaozhi opens an app by voice (MCP self.open_app "musica"): runs when it finishes talking */
+    while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
+    ab_qemu_tap(233, 215); wait(900); ab_qemu_tap(233, 215); wait(900); voice_log("open xiaozhi for open_app");
+    xz_state(AB_XZ_LISTENING); xz_text(AB_XZ_EV_USER_TEXT, "Abre el reproductor");
+    xz_state(AB_XZ_THINKING); ab_xz_sim_action(XZ_ACT_MUSIC, 0); wait(200);
+    xz_state(AB_XZ_SPEAKING); xz_text(AB_XZ_EV_BOT_TEXT, "Listo, abro el reproductor."); ab_qemu_dump("48a-voz-abre-reproductor-hablando");
+    xz_state(AB_XZ_LISTENING); wait(1800);
+    ESP_LOGW("QEMU", "AB_VOICE_ACTION music visible=%d", ai_buddy::music::visible()); voice_log("after open_app musica"); ab_qemu_dump("48b-voz-abrio-reproductor");
+    swipe_down(); wait(900); ring_reset(); voice_log("back home after open_app");
 }
 static void log_state(const char *what)
 {
