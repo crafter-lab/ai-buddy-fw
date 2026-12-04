@@ -336,7 +336,7 @@ static bool s_net_task = false;
 bool weather(int &kind, int &temp_c) { if (!s_wx_ok) { return false; } kind = s_wx_kind; temp_c = s_wx_temp; return true; }
 const char *location_text()
 {
-    static char b[56]; Lock l;
+    static char b[56];   /* no Lock: the mutex only exists once Wi-Fi is up; a torn city name is cosmetic and heals on the next paint */
     if (s_loc_ip) { snprintf(b, sizeof b, tr(T_LOC_IP), s_city); } else { snprintf(b, sizeof b, "%s", tr(T_LOC_DEFAULT)); }
     return b;
 }
