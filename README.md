@@ -36,7 +36,7 @@ Made by [Ignacio Velásquez (TheVeller)](https://github.com/TheVeller).
 <img src="docs/assets/logos/ipwhois.png" height="28" alt="ipwho.is">
 </p>
 
-Voice talks to [xiaozhi.me](https://xiaozhi.me). Timezone comes from [ipwho.is](https://ipwho.is). Weather comes from [Open-Meteo](https://open-meteo.com).
+Voice is built to talk to [xiaozhi.me](https://xiaozhi.me). The on-device UI is in, but the live round trip is still in testing on the device. Timezone comes from [ipwho.is](https://ipwho.is). Weather comes from [Open-Meteo](https://open-meteo.com).
 
 <img src="docs/screens/0.4.2/hero.png" width="900" alt="AI Buddy OS in QEMU: lock face, ring launcher, digital clock with weather, voice, and Música">
 
@@ -48,7 +48,7 @@ Voice talks to [xiaozhi.me](https://xiaozhi.me). Timezone comes from [ipwho.is](
 
 Phones are a lot of computer for a desk that only needs a face, a clock, a bit of music, and a way to talk to an assistant. AI Buddy OS is a small system for one job: sit on the desk, look alive, and stay out of the way until you reach for it.
 
-It runs on the Waveshare ESP32-S3-Touch-AMOLED-1.75C: a 466 × 466 round screen, a speaker, two mics, and a battery. It boots into a face that blinks, looks around, and changes mood. Swipe up and a ring launcher opens. Turn your finger along the edge to move through the apps. Hold the face, or press BOOT, and you talk to the assistant without leaving the OS.
+It runs on the Waveshare ESP32-S3-Touch-AMOLED-1.75C: a 466 × 466 round screen, a speaker, two mics, and a battery. It boots into a face that blinks, looks around, and changes mood. Swipe up and a ring launcher opens. Turn your finger along the edge to move through the apps. Hold the face, or press BOOT, and the voice UI opens without leaving the OS. The live round trip with xiaozhi.me is still in testing on the device.
 
 Everything you see is drawn in code at runtime: the face, the icons, the clock, and the weather. The whole firmware image is about 1.7 MiB.
 
@@ -56,11 +56,11 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 |---|---|
 | Face lock screen | Moods, blinks, gaze, and small animations. Five lock screens: face, analog, digital, usage, and always-on. |
 | Ring launcher | Thirteen stops on one ring, sized for a finger on a round bezel. **Agentes** opens a second ring. |
-| Voice | A native xiaozhi.me client (WebSocket, Opus at 16 kHz). It reuses the device's existing activation and never logs the token. |
+| Voice | A native xiaozhi.me client (WebSocket, Opus at 16 kHz) is in the launcher. The listening, thinking, and speaking UI works. The live round trip with xiaozhi.me is still in testing on the device. It reuses the device's existing activation and never logs the token. |
 | Weather and time zone | IP geolocation through `ipwho.is` and current weather from Open-Meteo, refreshed every 30 minutes. No GPS and no API keys. Arequipa is the fallback. |
 | Wi-Fi that survives phone hotspots | WPA2 and WPA3 (SAE H2E), hidden networks, hotspots that sleep, maximum TX power, and clear error text. Logs show reason codes, never network names. |
 | Two languages | Español (default) and English, chosen in **Ajustes > Idioma**. All text lives in one table, `ab_strings.def`. The choice survives a reboot. |
-| Música | Play, pause, previous, and next, with built-in tunes rendered by a small synth. No files and no network. The assistant takes the speaker when you talk. |
+| Música | Play, pause, previous, and next, with built-in tunes rendered by a small synth. No files and no network. When voice is active it takes the speaker. |
 | Small by rule | Procedural art first. `scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget. |
 
 ## 🖼️ Screens
@@ -105,7 +105,7 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 |---|---|---|---|
 | <img src="docs/assets/logos/surface-lock.png" width="20" alt=""> | Lock face | Idle face, clocks, usage, and always-on | In 0.4.2 |
 | <img src="docs/assets/logos/surface-ring.png" width="20" alt=""> | Ring launcher | One-finger app ring and the Agentes sub-ring | In 0.4.2 |
-| <img src="docs/assets/logos/surface-voice.png" width="20" alt=""> | Voice | Native xiaozhi.me client on the face | In 0.4.2 |
+| <img src="docs/assets/logos/surface-voice.png" width="20" alt=""> | Voice | Native xiaozhi.me client on the face. The UI is in; the live round trip is not confirmed on hardware yet. | In testing on device |
 | <img src="docs/assets/logos/surface-music.png" width="20" alt=""> | Música | Built-in synth player, shared speaker | In 0.4.2 |
 | <img src="docs/assets/logos/surface-bridge.png" width="20" alt=""> | Voice bridge | Host MCP server so the assistant can leave errands for desktop agents | Sources in this repo |
 | <img src="docs/assets/logos/surface-qemu.png" width="20" alt=""> | QEMU harness | Scripted UI tour and framebuffer-to-PNG checks before a flash | Sources in this repo |
@@ -151,12 +151,12 @@ Pinned versions and what is vendored live in [docs/UPSTREAMS.md](docs/UPSTREAMS.
 
 ## 📊 Status
 
-Launcher **0.4.2** is built, clean in QEMU, and flashed to the `factory` slot. The lock face, ring, clocks, weather, language picker, and Música are in that build.
+Launcher **0.4.2** is built, clean in QEMU, and flashed to the `factory` slot. The lock face, ring, clocks, weather, language picker, and Música are in that build. The voice UI ships in the same image; the live round trip with xiaozhi.me is still in testing on the device.
 
 | Phase | State |
 |---|---|
 | Base OS, lock face, ring, idioma, weather, Música | In 0.4.2 |
-| Native voice client in the launcher | In 0.4.2, device testing ongoing |
+| Native voice client in the launcher | In testing on device |
 | Tilt navigation and raise-to-wake with the IMU | Next |
 | Mac companion app, BLE pairing | Next |
 | More apps (breathing, terminal, reader) | Later, see the roadmap |
