@@ -117,6 +117,7 @@ static void apply_screen(int idx)
     if (!s_root) { return; }
     s_cur = ((idx % kScreens) + kScreens) % kScreens;
     ab_lockface_set_accent(sys::accent());
+    ab_lockface_set_kind(sys::face_pet() ? AB_FACE_PET : AB_FACE_EYES);
     const bool aod = sys::lock_aod();
     const bool sec = sys::clock_seconds();
     if (s_cur == sys::LOCK_USAGE) {

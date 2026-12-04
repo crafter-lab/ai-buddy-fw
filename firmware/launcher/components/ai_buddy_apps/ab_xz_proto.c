@@ -120,11 +120,11 @@ int xz_emotion_mood(const char *e)
 {
     static const struct { const char *name; int mood; } map[] = {
         {"neutral", AB_MOOD_NEUTRAL}, {"happy", AB_MOOD_HAPPY}, {"laughing", AB_MOOD_JOY}, {"funny", AB_MOOD_JOY},
-        {"loving", AB_MOOD_HEART}, {"kissy", AB_MOOD_HEART}, {"winking", AB_MOOD_CLOSED_HAPPY}, {"relaxed", AB_MOOD_SOFT},
+        {"loving", AB_MOOD_HEART}, {"kissy", AB_MOOD_HEART}, {"winking", AB_MOOD_WINK}, {"relaxed", AB_MOOD_SOFT},
         {"delicious", AB_MOOD_HAPPY}, {"cool", AB_MOOD_SOFT}, {"confident", AB_MOOD_HAPPY}, {"silly", AB_MOOD_JOY},
         {"surprised", AB_MOOD_SURPRISED}, {"shocked", AB_MOOD_SURPRISED}, {"amazed", AB_MOOD_SURPRISED},
-        {"sad", AB_MOOD_TIRED}, {"crying", AB_MOOD_TIRED}, {"sleepy", AB_MOOD_TIRED}, {"embarrassed", AB_MOOD_TIRED},
-        {"angry", AB_MOOD_ANGRY}, {"thinking", AB_MOOD_NEUTRAL}, {"confused", AB_MOOD_NEUTRAL},
+        {"sad", AB_MOOD_SAD}, {"crying", AB_MOOD_SAD}, {"sleepy", AB_MOOD_TIRED}, {"embarrassed", AB_MOOD_TIRED},
+        {"angry", AB_MOOD_ANGRY}, {"thinking", AB_MOOD_THINKING}, {"confused", AB_MOOD_CONFUSED},
     };
     if (e) for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(e, map[i].name)) return map[i].mood;
     return AB_MOOD_HAPPY;

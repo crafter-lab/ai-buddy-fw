@@ -19,7 +19,21 @@ typedef enum {
     AB_MOOD_TIRED,        /* secondary */
     AB_MOOD_ANGRY,        /* secondary */
     AB_MOOD_LISTENING,    /* lock3: listening (built-in canvas draws it as NEUTRAL) */
+    /* faces v4 (sheet "caras y expresiones"): a face backend draws them all; the built-in canvas maps them to the
+     * nearest mood above. ANGRY doubles as "decidido" (Focus), CLOSED_HAPPY as "feliz". */
+    AB_MOOD_BLINK,        /* parpadeo: closed dashes */
+    AB_MOOD_THINKING,     /* pensando: waiting for an answer */
+    AB_MOOD_SPEAKING,     /* hablando: TTS */
+    AB_MOOD_SAD,          /* triste: error or no network */
+    AB_MOOD_WINK,         /* guino: welcome */
+    AB_MOOD_CONFUSED,     /* confundido: not understood */
+    AB_MOOD_FOCUSED,      /* concentrado: an agent is working */
+    AB_MOOD_CELEBRATE,    /* celebrando: paired, achievement */
+    AB_MOOD_COUNT,
 } ab_mood_t;
+
+/* What the Cara view shows (Ajustes > Pantalla de bloqueo > Mascota): A = eyes, B = "Tu mascota" pixel pet. */
+typedef enum { AB_FACE_EYES = 0, AB_FACE_PET = 1 } ab_face_kind_t;
 
 typedef enum {
     AB_ANIM_IDLE = 0,     /* blink + wander loop (default) */
@@ -51,6 +65,8 @@ void ab_lockface_set_weather(ab_weather_t kind, int temp_c);   /* from the bridg
 void ab_lockface_set_mood(ab_mood_t mood);           /* base mood used by the idle loop */
 void ab_lockface_play(ab_anim_t anim);               /* one-shot, then back to IDLE */
 void ab_lockface_set_look(int dx, int dy);
+void ab_lockface_set_kind(ab_face_kind_t kind);      /* re-creates the face if it is shown */
+ab_face_kind_t ab_lockface_kind(void);
 
 /* UI accent (Ajustes > Color, 0xRRGGBB). Only face extras may use it; eyes stay white. */
 void ab_lockface_set_accent(uint32_t rgb);

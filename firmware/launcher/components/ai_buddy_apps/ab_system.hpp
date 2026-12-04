@@ -67,6 +67,8 @@ bool clock_seconds();                         /* seconds hand / digits on the cl
 bool set_clock_seconds(bool on);
 bool lock_aod();                              /* always-on look: dim, no colour, no seconds (default off) */
 bool set_lock_aod(bool on);
+bool face_pet();                              /* faces v4: the Cara shows "Tu mascota" instead of the eyes (key face_pet, default off) */
+bool set_face_pet(bool on);
 
 /* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
 bool gyro_enabled();

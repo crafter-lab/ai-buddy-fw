@@ -86,3 +86,23 @@ Se prueba en QEMU con un "Mac" simulado (script Python con las mismas primitivas
 ## 9. Orden, con puertas
 
 M1 (#26) → M2 (#23) → M3 (#29, opcional) → M4 (#21) → M5 (#22). Cada fase termina con: pruebas verdes, QEMU sin pánicos, tamaño dentro del presupuesto (hoy ~97 % de 1,835,008 B; el límite duro es 4,128,768 B), un checkpoint y una línea de restauración. Ninguna fase se empieza sin el OK de Ignacio.
+
+## 10. Anexo: el encargo por voz tarda más de 1 min y el LLM del aparato contesta "no" (observado 4 dic, 08:04 a 08:06 Lima)
+
+Qué pasó (ids, sin contenido sensible): encargo `29ebed` entró a las 08:04:51 y Grok Bot respondió a las 08:06:00 (69 s). El LLM de la nube de xiaozhi no esperó y contestó "no" por su cuenta.
+
+Causas, de mayor a menor:
+1. `dejar_encargo_a_grok_bot` **bloquea** hasta 120 s esperando la respuesta (`VOZ_WAIT_S`). La nube/LLM de xiaozhi tiene su propio límite de espera de una herramienta, más corto en la práctica (~60 s observado), y cuando se agota el LLM improvisa.
+2. La cadena hasta Grok Bot: `voz-watch` revisa cada 20 s, luego webhook, luego el bot arranca un turno, escribe, y recién ahí el `outbox` se lee cada 1 s. Eso suma entre 20 y 70 s sin contar el trabajo del bot.
+3. El mismo encargo se repitió (`04372c`, 08:05:48): el usuario o el LLM reintentó porque no hubo confirmación audible.
+
+Arreglo propuesto (no aplicado; toca el comportamiento de la herramienta que ve xiaozhi.me, aunque no cambia nada de la cuenta):
+- **Respuesta inmediata y asíncrona.** `dejar_encargo_a_grok_bot` devuelve en menos de 1 s: "Listo, te lo paso a Grok Bot. Te aviso cuando responda; pregúntame en un minuto" más el id. No espera. Es la forma correcta: el LLM habla de inmediato y no hay timeout.
+- **Segunda herramienta de lectura rápida** (`respuesta_de_grok_bot`, ya existe): con espera corta (máx. 20 s, bajo el límite de la nube) y mensaje claro "sigue en curso" si no hay respuesta. El texto de la descripción dice explícitamente "nunca contestes 'no' ni inventes la respuesta".
+- **Anti-duplicado:** si llega el mismo texto en menos de 90 s, se devuelve el mismo id y no se crea otro encargo.
+- **Menos latencia hacia el bot:** bajar el intervalo de `voz-watch` de 20 s a 5 s (un `stat` del archivo es barato), o disparar el webhook desde el propio `server.py` al guardar el encargo (sin esperar el ciclo). Objetivo: de encargo a inicio de turno < 5 s.
+- **Aviso proactivo cuando llegue la respuesta:** en la etapa de la app de Mac/túnel (M2), el puente empuja un evento al aparato (cara "Celebrando" más texto corto) en vez de depender de que el usuario vuelva a preguntar.
+- **Respuestas cortas por diseño:** el bot responde las preguntas de estado de voz con un máximo de dos frases; lo largo se deja para leer en pantalla.
+- **Medición:** registrar solo ids y tiempos (ya se hace en `_log`): `t_inbox → t_inicio_turno → t_outbox`, para ver qué tramo domina antes de optimizar.
+
+Esto no necesita cambiar nada en xiaozhi.me: es el código del servidor MCP del box (`bridge/xiaozhi-bridge/server.py`). Se aplica con OK de Ignacio porque cambia lo que el aparato dice en voz alta.

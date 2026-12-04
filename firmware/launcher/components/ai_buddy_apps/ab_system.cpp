@@ -788,6 +788,9 @@ bool set_lock_default(int screen) { int v = (screen >= 0 && screen < LOCK_COUNT)
 bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0) != 0 ? 1 : 0; } return s_clk_sec != 0; }
 bool set_clock_seconds(bool on) { int v = on ? 1 : 0; s_clk_sec = v; return ext_set_i32("clk_sec", v); }
 bool lock_aod() { if (s_lk_aod < 0) { s_lk_aod = ext_get_i32("lk_aod", 0) != 0 ? 1 : 0; } return s_lk_aod != 0; }
+static int s_face_pet = -1;
+bool face_pet() { if (s_face_pet < 0) { s_face_pet = ext_get_i32("face_pet", 0) != 0 ? 1 : 0; } return s_face_pet != 0; }
+bool set_face_pet(bool on) { int v = on ? 1 : 0; s_face_pet = v; return ext_set_i32("face_pet", v); }
 static const Accent kAccents[kAccentCount] = {   /* flow sheet v4 */
     {T_AC_LIME, 0x2EE6A6}, {T_AC_YELLOW, 0xFFD60A}, {T_AC_WHITE, 0xF5F5F7}, {T_AC_ARCTIC, 0x38BDF8}, {T_AC_LAVENDER, 0xA78BFA},
     {T_AC_FUCHSIA, 0xFF4D8D}, {T_AC_CORAL, 0xFF6B6B}, {T_AC_TANGERINE, 0xFF9F43}, {T_AC_NEON, 0xC6F432},

@@ -121,6 +121,34 @@ static void log_state(const char *what)
              ai_buddy::lock::locked(), ai_buddy::lock::screen(), ai_buddy::sys::lock_default(), ai_buddy::sys::clock_seconds(), ai_buddy::sys::lock_aod());
 }
 
+/* faces v4: every expression of the sheet, eyes (A, 16) then "Tu mascota" (B, 12), each frame ~0.7 s after the change */
+static void face_gallery()
+{
+    static const struct { ab_mood_t m; const char *n; } kA[] = {
+        {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_BLINK, "parpadeo"}, {AB_MOOD_HAPPY, "feliz"}, {AB_MOOD_JOY, "risa"},
+        {AB_MOOD_LISTENING, "escuchando"}, {AB_MOOD_THINKING, "pensando"}, {AB_MOOD_SPEAKING, "hablando"}, {AB_MOOD_TIRED, "sueno"},
+        {AB_MOOD_SURPRISED, "sorpresa"}, {AB_MOOD_SAD, "triste"}, {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"},
+        {AB_MOOD_ANGRY, "decidido"}, {AB_MOOD_CONFUSED, "confundido"}, {AB_MOOD_FOCUSED, "concentrado"}, {AB_MOOD_CELEBRATE, "celebrando"},
+    };
+    static const struct { ab_mood_t m; const char *n; } kB[] = {
+        {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_BLINK, "parpadeo"}, {AB_MOOD_HAPPY, "feliz"}, {AB_MOOD_LISTENING, "escuchando"},
+        {AB_MOOD_THINKING, "pensando"}, {AB_MOOD_SPEAKING, "hablando"}, {AB_MOOD_TIRED, "sueno"}, {AB_MOOD_SURPRISED, "sorpresa"},
+        {AB_MOOD_SAD, "triste"}, {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"}, {AB_MOOD_ANGRY, "enojado"},
+    };
+    char n[40];
+    for (int i = 0; i < (int)(sizeof(kA) / sizeof(kA[0])); i++) {
+        mood(kA[i].m); wait(700); snprintf(n, sizeof n, "g-a%02d-%s", i, kA[i].n); ab_qemu_dump(n);
+    }
+    ab_qemu_lock(-1); ab_lockface_set_kind(AB_FACE_PET); ab_qemu_unlock(); wait(400);
+    ESP_LOGW("QEMU", "AB_FACE kind=%d", (int)ab_lockface_kind());
+    for (int i = 0; i < (int)(sizeof(kB) / sizeof(kB[0])); i++) {
+        mood(kB[i].m); wait(700); snprintf(n, sizeof n, "g-b%02d-%s", i, kB[i].n); ab_qemu_dump(n);
+    }
+    ab_qemu_lock(-1); ab_lockface_set_kind(AB_FACE_EYES); ab_qemu_unlock();
+    mood(AB_MOOD_SOFT); wait(600);
+    ESP_LOGW("QEMU", "AB_FACE gallery done kind=%d", (int)ab_lockface_kind());
+}
+
 static void phase2();
 static void phase1()
 {
@@ -128,6 +156,11 @@ static void phase1()
     wait(8000);
     log_state("boot");
     ab_qemu_dump("01-boot-lock-cara");
+    face_gallery();
+#if defined(AB_FACE_GALLERY)
+    ESP_LOGW("QEMU", "scenario done; idling (watching for panics)");
+    return;
+#endif
     wait(1800); ab_qemu_dump("02-cara-idle");
     mood(AB_MOOD_JOY);       wait(700); ab_qemu_dump("04-mood-joy");
     mood(AB_MOOD_SURPRISED); wait(700); ab_qemu_dump("05-mood-sorpresa");

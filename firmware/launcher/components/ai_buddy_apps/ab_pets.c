@@ -23,11 +23,29 @@ void ab_pets_register(const ab_pet_t *pets, int n) { if (pets && n > 0) { s_pets
 int ab_pets_count(void) { return s_n; }
 const ab_pet_t *ab_pet(int idx) { return (idx >= 0 && idx < s_n) ? &s_pets[idx] : NULL; }
 
+const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
+{
+    if (!p || row < 0 || row >= AB_PET_N || !p->rows[0]) { return NULL; }
+    for (int i = 0; i < p->n_patches; i++) {
+        if (p->patches[i].expr == ex && p->patches[i].row == row) { return p->patches[i].line; }
+    }
+    return p->rows[row];
+}
+
+int ab_pet_mine(void) { return s_n - 1; }
+
 static uint32_t key_rgb(const ab_pet_t *p, char k, bool *ok)
 {
     const char *f = p->keys ? strchr(p->keys, k) : NULL;
     *ok = f != NULL && k != '.' && k != 0;
     return *ok ? p->rgb[f - p->keys] : 0;
+}
+
+bool ab_pet_key_rgb(const ab_pet_t *p, char k, uint32_t *rgb)
+{
+    bool ok; const uint32_t c = key_rgb(p, k, &ok);
+    if (ok && rgb) { *rgb = c; }
+    return ok;
 }
 
 bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
