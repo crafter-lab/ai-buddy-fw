@@ -136,10 +136,30 @@ static void face_gallery()
         {AB_MOOD_SAD, "triste"}, {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"}, {AB_MOOD_ANGRY, "enojado"},
     };
     char n[40];
+    ab_qemu_lock(-1); ab_lockface_hold_level(55); ab_qemu_unlock();   /* a mid-level voice so the Escuchando ring is alive */
     for (int i = 0; i < (int)(sizeof(kA) / sizeof(kA[0])); i++) {
         mood(kA[i].m); wait(700); snprintf(n, sizeof n, "g-a%02d-%s", i, kA[i].n); ab_qemu_dump(n);
     }
-    ab_qemu_lock(-1); ab_lockface_set_kind(AB_FACE_PET); ab_qemu_unlock(); wait(400);
+    /* taste pass: 12 frozen animation frames (exact clocks): blink x4, spring x3, accent stagger x2, ring level x3 */
+    {
+        struct F { ab_mood_t m; uint32_t t, mt; int lvl; const char *n; };
+        static const F kM[] = {
+            {AB_MOOD_SOFT, 1000, 2000, -0,   "blink-000ms"}, {AB_MOOD_SOFT, 1000, 2000, -50,  "blink-050ms"},
+            {AB_MOOD_SOFT, 1000, 2000, -95,  "blink-095ms"}, {AB_MOOD_SOFT, 1000, 2000, -130, "blink-130ms"},
+            {AB_MOOD_HAPPY, 0, 0, 0, "spring-000ms"}, {AB_MOOD_HAPPY, 0, 130, 0, "spring-130ms"}, {AB_MOOD_HAPPY, 0, 350, 0, "spring-350ms"},
+            {AB_MOOD_HEART, 0, 60, 0, "stagger-060ms"}, {AB_MOOD_HEART, 0, 220, 0, "stagger-220ms"},
+            {AB_MOOD_LISTENING, 0, 2000, 5, "ring-level05"}, {AB_MOOD_LISTENING, 0, 2000, 45, "ring-level45"}, {AB_MOOD_LISTENING, 0, 2000, 95, "ring-level95"},
+        };
+        mood(AB_MOOD_SOFT); wait(300);
+        for (int i = 0; i < (int)(sizeof(kM) / sizeof(kM[0])); i++) {
+            mood(kM[i].m); wait(150);
+            ab_qemu_lock(-1); ab_lockface_debug_at(kM[i].t, kM[i].mt, kM[i].lvl == 0 && kM[i].n[0] == 'b' ? 0 : kM[i].lvl); ab_qemu_unlock();
+            wait(500); snprintf(n, sizeof n, "g-m%02d-%s", i, kM[i].n); ab_qemu_dump(n);
+        }
+        mood(AB_MOOD_SOFT); wait(300);   /* the face is still frozen: re-create it below to release the clocks */
+        ab_qemu_lock(-1); ab_lockface_set_view(AB_LOCK_CLOCK); ab_lockface_set_view(AB_LOCK_FACE); ab_qemu_unlock(); wait(600);
+    }
+    ab_qemu_lock(-1); ab_lockface_hold_level(55); ab_lockface_set_kind(AB_FACE_PET); ab_qemu_unlock(); wait(400);
     ESP_LOGW("QEMU", "AB_FACE kind=%d", (int)ab_lockface_kind());
     for (int i = 0; i < (int)(sizeof(kB) / sizeof(kB[0])); i++) {
         mood(kB[i].m); wait(700); snprintf(n, sizeof n, "g-b%02d-%s", i, kB[i].n); ab_qemu_dump(n);

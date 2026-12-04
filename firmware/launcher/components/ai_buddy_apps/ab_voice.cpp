@@ -79,6 +79,7 @@ static void show_state(int st)
 
 static void poll_cb(lv_timer_t *)
 {
+    ab_lockface_set_level(ab_xz_level());   /* the Escuchando ring follows the mic */
     ab_xz_event_t ev;
     while (ab_xz_poll(&ev)) {
         if (!s_active) { continue; }

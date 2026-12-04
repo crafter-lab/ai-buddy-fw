@@ -67,6 +67,12 @@ void ab_lockface_play(ab_anim_t anim);               /* one-shot, then back to I
 void ab_lockface_set_look(int dx, int dy);
 void ab_lockface_set_kind(ab_face_kind_t kind);      /* re-creates the face if it is shown */
 ab_face_kind_t ab_lockface_kind(void);
+/* Mic level 0..100 (fast attack, slow release) that scrubs the Escuchando ring; 0 = silence. Called by the voice screen. */
+void ab_lockface_set_level(int pct);
+int ab_lockface_level(void);
+void ab_lockface_hold_level(int pct);   /* QEMU/test: pin the level (the mic poll cannot move it); -1 releases */
+/* Test hook (QEMU): freeze the face animation at t_ms (idle clock), mood_ms (time since the last expression change), level. */
+void ab_lockface_debug_at(uint32_t t_ms, uint32_t mood_ms, int level);
 
 /* UI accent (Ajustes > Color, 0xRRGGBB). Only face extras may use it; eyes stay white. */
 void ab_lockface_set_accent(uint32_t rgb);

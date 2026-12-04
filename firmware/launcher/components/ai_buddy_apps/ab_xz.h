@@ -24,6 +24,7 @@ void ab_xz_tap(void);             /* listening: end my turn now; speaking: inter
 void ab_xz_stop(void);            /* close the conversation */
 void ab_xz_debug_hook(void);      /* device: "xz start|stop|tap" over the USB console (bench tests) */
 ab_xz_state_t ab_xz_state(void);
+int ab_xz_level(void);   /* mic level 0..100, fast attack / slow release; 0 when the mic is off (drives the Escuchando ring) */
 bool ab_xz_poll(ab_xz_event_t *ev);
 const char *ab_xz_activation_code(void);
 void ab_xz_set_volume(int pct);

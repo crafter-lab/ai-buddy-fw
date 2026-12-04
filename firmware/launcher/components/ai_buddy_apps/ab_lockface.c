@@ -611,6 +611,18 @@ void ab_lockface_set_kind(ab_face_kind_t k)
 
 ab_face_kind_t ab_lockface_kind(void) { return s_kind; }
 
+static int s_level, s_hold = -1;
+void ab_lockface_set_level(int pct) { s_level = s_hold >= 0 ? s_hold : (pct < 0 ? 0 : (pct > 100 ? 100 : pct)); }
+void ab_lockface_hold_level(int pct) { s_hold = pct; if (pct >= 0) { s_level = pct; } }
+int ab_lockface_level(void) { return s_level; }
+void ab_lockface_debug_at(uint32_t t_ms, uint32_t mood_ms, int level)
+{
+    s_level = s_hold = level < 0 ? 0 : level;   /* level < 0: no mic, and -level = ms since a blink started */
+    if (!s_canvas) { return; }
+    if (s_is_pet) { ab_petface_debug_at(s_canvas, t_ms, mood_ms, level < 0 ? -level : -1); return; }
+    if (s_be && s_be->debug_at) { s_be->debug_at(s_canvas, t_ms, mood_ms, level); }
+}
+
 void ab_lockface_play(ab_anim_t a)
 {
     if (!s_canvas) { return; }   /* only while the face view is shown */

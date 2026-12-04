@@ -76,6 +76,7 @@ void ab_xz_stop(void) { set_state(AB_XZ_OFF); }
 void ab_xz_debug_hook(void) {}
 void ab_xz_sim_state(ab_xz_state_t st) { set_state(st); }
 void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text) { post(kind, s_state, 0, text); }
+int ab_xz_level(void) { return 0; }
 #else
 /* ------------------------------------------------------------ device */
 #include "esp_mac.h"
@@ -113,6 +114,8 @@ static char s_mac[18];
 static bool s_ota_done;
 static char *s_rx; static int s_rx_len, s_rx_cap;   /* websocket fragment reassembly (ws task only) */
 static int64_t s_listen_since;
+static volatile int s_level;   /* 0..100 smoothed mic level for the UI */
+int ab_xz_level(void) { return s_mic_on ? s_level : 0; }
 static volatile int s_st_frames, s_st_fail, s_st_peak, s_st_rx_audio;   /* diagnostics (no content, only counts) */
 static wifi_ps_type_t s_ps_prev = WIFI_PS_MIN_MODEM; static bool s_ps_saved;
 
@@ -230,6 +233,7 @@ static void mic_task(void *arg)
         if (!s_mic_on) continue;
         int pk = 0; for (int i = 0; i < in_size / 2; i++) { int v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > pk) pk = v; }
         if (pk > s_st_peak) s_st_peak = pk;
+        { int l = pk / 100; if (l > 100) l = 100; s_level = l > s_level ? l : (s_level * 5 + l) / 6; }   /* ~10000 = full ring */
         esp_audio_enc_in_frame_t in = {.buffer = (uint8_t *)pcm, .len = in_size};
         esp_audio_enc_out_frame_t out = {.buffer = opus, .len = out_size};
         if (esp_opus_enc_process(s_enc, &in, &out) == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0 && s_ws && esp_websocket_client_is_connected(s_ws)) {
