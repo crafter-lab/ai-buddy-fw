@@ -218,7 +218,7 @@ void back()
     paint();
 }
 void home() { s_level = MAIN; paint(); }
-void reset() { s_level = MAIN; s_idx_main = 0; paint(); }
+void reset() { s_level = MAIN; s_idx_main = 0; s_idx_ag = 0; paint(); }   /* Agentes always opens on xiaozhi (the Home agent) */
 
 void on_gesture(int dx, int dy, int dt_ms)
 {
