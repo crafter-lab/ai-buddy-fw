@@ -9,6 +9,7 @@ Times are America/Lima. Versions are the launcher's unless noted.
 - **Digital clock:** weather icon and temperature now sit above the date.
 - **Acerca de:** AI Buddy OS, created by Ignacio Velásquez (TheVeller). Page scrolls, shows location and third-party licenses.
 - **Música:** new ring stop with four built-in tunes (three public domain, one original) rendered by a small synth. The voice assistant takes the speaker when you talk.
+- **Idioma:** Ajustes > Idioma picks Español (default) or English. One string table (`ab_strings.def`, 107 strings), stored in `nvs_ext` key `lang`, whole UI follows (Ajustes, ring, lock Uso page, voice, Música, Wi-Fi errors, location line). Host test `tests/i18n`. The xiaozhi voice language will follow this setting later (`language_code()`).
 - Common CA bundle instead of the full one. Image 1,775,968 B (96 % of the 1.75 MiB budget).
 
 ## 0.4.0-lock2.1 - 2026-12-03 (safe-exit release; Asistente hidden)

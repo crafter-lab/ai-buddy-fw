@@ -29,10 +29,10 @@ The whole image is about 1.7 MiB.
 | <img src="docs/screens/0.4.2/lock-face.png" width="240"> | <img src="docs/screens/0.4.2/ring.png" width="240"> | <img src="docs/screens/0.4.2/digital-weather.png" width="240"> |
 | The face blinks, looks around, and changes mood. Swipe sideways for the analog clock, the digital clock, and usage. | Thirteen stops on one ring. Swipe, or slide a finger along the bezel. **Agentes** opens a second ring. | Time from SNTP. Timezone and weather from your IP address, with Arequipa as the fallback. |
 
-| Voice | Música | Ajustes |
+| Voice | Música | Idioma |
 |:---:|:---:|:---:|
-| <img src="docs/screens/0.4.2/voice-listening.png" width="240"> | <img src="docs/screens/0.4.2/music.png" width="240"> | <img src="docs/screens/0.4.2/about.png" width="240"> |
-| The face listens, thinks, and speaks with the assistant's emotion. Tap to cut in. Swipe down to hang up. | A small player with built-in tunes rendered by a synth. No files, no network. | Wi-Fi, screen, sound, lock screen, accent colour, gyroscope, and **Acerca de**. |
+| <img src="docs/screens/0.4.2/voice-listening.png" width="240"> | <img src="docs/screens/0.4.2/music.png" width="240"> | <img src="docs/screens/0.4.2/language-en.png" width="240"> |
+| The face listens, thinks, and speaks with the assistant's emotion. Tap to cut in. Swipe down to hang up. | A small player with built-in tunes rendered by a synth. No files, no network. | Español or English. Every screen follows the choice, and it survives a reboot. |
 
 ## Features
 
@@ -41,6 +41,7 @@ The whole image is about 1.7 MiB.
 - **Voice.** A native xiaozhi.me client (WebSocket, Opus at 16 kHz). It reuses the device's existing activation. It never logs the token.
 - **Weather and time zone.** IP geolocation through `ipwho.is` and current weather from Open-Meteo, refreshed every 30 minutes. No GPS and no API keys.
 - **Wi-Fi that survives phone hotspots.** WPA2 and WPA3 (SAE H2E), hidden networks, hotspots that sleep, maximum TX power, and clear error text. Logs show reason codes, never network names.
+- **Two languages.** Español (default) and English, chosen in **Ajustes > Idioma**. All text lives in one table, `ab_strings.def`, and a host test checks that both languages use the same format fields and only glyphs the font has.
 - **Música.** Play, pause, previous, and next. BOOT toggles play while the player is open. The assistant takes the speaker when you talk.
 - **Small by rule.** Procedural art first. `scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget.
 
