@@ -161,10 +161,53 @@ static void blank(void)
     ab_img_blank.data_size = 4; ab_img_blank.data = px;
 }
 
+
+/* ---- ring v4: 96 px white glyphs for the ring selector preview (project art, primitives only) ---- */
+lv_image_dsc_t ab_glyph[AB_GLYPH_COUNT];
+#define GW 0xF5F5F7
+static void glyph(int g)
+{
+    pen_t p; if (!begin(&ab_glyph[g], 96, 96, &p)) { return; }
+    switch (g) {
+    case AB_GLYPH_GEAR:
+        for (int i = 0; i < 8; i++) { float a = i * PI_F / 4; line(&p, 48 + 22 * cosf(a), 48 + 22 * sinf(a), 48 + 38 * cosf(a), 48 + 38 * sinf(a), 12, GW, false); }
+        disc(&p, 48, 48, 28, GW, LV_OPA_COVER); disc(&p, 48, 48, 12, 0x000000, LV_OPA_COVER); break;
+    case AB_GLYPH_CLOCK:
+        arc(&p, 48, 48, 38, 0, 360, 7, GW, LV_OPA_COVER);
+        line(&p, 48, 48, 48, 24, 7, GW, true); line(&p, 48, 48, 66, 56, 7, GW, true); break;
+    case AB_GLYPH_USAGE:
+        rect(&p, 16, 56, 32, 82, 4, GW, LV_OPA_COVER); rect(&p, 40, 38, 56, 82, 4, GW, LV_OPA_COVER); rect(&p, 64, 16, 80, 82, 4, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_FACE:
+        rect(&p, 22, 18, 40, 78, LV_RADIUS_CIRCLE, GW, LV_OPA_COVER); rect(&p, 56, 18, 74, 78, LV_RADIUS_CIRCLE, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_FOCUS:
+        arc(&p, 48, 48, 38, 0, 360, 6, GW, LV_OPA_COVER); arc(&p, 48, 48, 38, 270, 30, 12, GW, LV_OPA_COVER); disc(&p, 48, 48, 9, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_BREATH:
+        disc(&p, 48, 48, 40, GW, LV_OPA_30); disc(&p, 48, 48, 28, GW, LV_OPA_60); disc(&p, 48, 48, 16, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_ECHO:
+        rect(&p, 12, 12, 44, 44, 10, GW, LV_OPA_COVER); rect(&p, 52, 12, 84, 44, 10, GW, LV_OPA_50);
+        rect(&p, 12, 52, 44, 84, 10, GW, LV_OPA_50); rect(&p, 52, 52, 84, 84, 10, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_PONG:
+        rect(&p, 12, 22, 22, 58, 5, GW, LV_OPA_COVER); rect(&p, 74, 40, 84, 76, 5, GW, LV_OPA_COVER); disc(&p, 50, 44, 8, GW, LV_OPA_COVER);
+        for (int y = 10; y < 90; y += 14) { rect(&p, 46, y, 50, y + 7, 2, GW, LV_OPA_40); } break;
+    case AB_GLYPH_TRACKPAD:
+        rect(&p, 12, 16, 84, 70, 12, GW, LV_OPA_COVER); rect(&p, 18, 22, 78, 64, 8, 0x000000, LV_OPA_COVER);
+        rect(&p, 12, 74, 46, 84, 5, GW, LV_OPA_COVER); rect(&p, 50, 74, 84, 84, 5, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_COMPOSIO:   /* generic "connected actions": two linked rings */
+        arc(&p, 34, 48, 20, 0, 360, 8, GW, LV_OPA_COVER); arc(&p, 62, 48, 20, 0, 360, 8, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_NETWORK:    /* generic mesh: 3x3 nodes */
+        for (int i = 0; i < 9; i++) { int x = 20 + (i % 3) * 28, y = 20 + (i / 3) * 28; disc(&p, x, y, (i % 2) ? 6 : 9, GW, (i % 2) ? LV_OPA_50 : LV_OPA_COVER); } break;
+    default:                  /* AB_GLYPH_AGENTS: three heads */
+        disc(&p, 26, 40, 13, GW, LV_OPA_60); disc(&p, 70, 40, 13, GW, LV_OPA_60); disc(&p, 48, 34, 16, GW, LV_OPA_COVER);
+        rect(&p, 26, 56, 70, 82, 13, GW, LV_OPA_COVER); break;
+    }
+    end(&p);
+}
+
 void ab_icons_init(void)
 {
     blank();
     icon_asistente(); icon_ajustes(); icon_reloj();
     for (int i = 0; i < 4; i++) { icon_wifi(i); }
     for (int i = 0; i < 5; i++) { icon_batt(i); }
+    for (int g = 0; g < AB_GLYPH_COUNT; g++) { glyph(g); }
 }

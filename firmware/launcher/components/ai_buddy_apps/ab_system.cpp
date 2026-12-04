@@ -39,6 +39,7 @@
 #define ESP_UTILS_LOG_TAG "AbSys"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
 
 using namespace esp_brookesia;
@@ -666,7 +667,7 @@ static void boot_btn_cb(lv_timer_t *)
         int64_t ms = (now - down_at) / 1000;
         if (ms >= 30 && ms < 800 && !lock::locked()) {   /* short: per-app action later; Home as in lock2.1 for now */
             ESP_UTILS_LOGI("BOOT short press -> Home");
-            s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
+            if (ring::visible()) { ring::home(); } else { s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
         }
     }
 }
@@ -695,6 +696,11 @@ void init_services()
     pmu_init();
     wifi_init();
 #endif
+}
+
+void go_home()
+{
+    if (s_phone) { s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
 }
 
 void attach_ui(Phone *phone)

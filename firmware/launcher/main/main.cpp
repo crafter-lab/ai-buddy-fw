@@ -14,6 +14,7 @@
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
+#include "ab_ring.hpp"
 #ifdef AB_QEMU
 #include "qemu/ab_qemu.h"
 #endif
@@ -62,7 +63,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock3 (factory): pantalla de bloqueo + Ajustes (Asistente oculto hasta tener salida segura)");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.1-ring (factory): pantalla de bloqueo + selector en anillo + Agentes (Asistente oculto hasta tener salida segura)");
 
 #ifdef AB_QEMU
     /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */
@@ -134,6 +135,10 @@ extern "C" void app_main(void)
 
         /* System base: shared-NVS Wi-Fi (xiaozhi list), SNTP (Lima), battery, BOOT short press = Home */
         ai_buddy::sys::attach_ui(phone);
+
+        /* Ring selector = Home (flow sheet v4): visible whenever no app is in the foreground. Created before the lock layer so
+         * the lock stays on top of it. */
+        ai_buddy::ring::init(phone);
 
         /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
         ai_buddy::lock::init(phone);

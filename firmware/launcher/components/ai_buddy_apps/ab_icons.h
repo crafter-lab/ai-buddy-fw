@@ -14,6 +14,11 @@ extern lv_image_dsc_t ab_img_wifi[4];   /* 0 off, 1..3 levels */
 extern lv_image_dsc_t ab_img_batt[5];   /* 0..3 = levels 1..4 by quarter (index = Brookesia level-1), 4 = charging */
 extern lv_image_dsc_t ab_img_blank;     /* 1x1 transparent, for slots we never show (nav bar, recents, default app icon) */
 
+/* ring v4: 96x96 white glyphs for the ring selector preview */
+enum { AB_GLYPH_GEAR, AB_GLYPH_CLOCK, AB_GLYPH_USAGE, AB_GLYPH_FACE, AB_GLYPH_FOCUS, AB_GLYPH_BREATH, AB_GLYPH_ECHO, AB_GLYPH_PONG,
+       AB_GLYPH_TRACKPAD, AB_GLYPH_COMPOSIO, AB_GLYPH_NETWORK, AB_GLYPH_AGENTS, AB_GLYPH_COUNT };
+extern lv_image_dsc_t ab_glyph[AB_GLYPH_COUNT];
+
 void ab_icons_init(void);
 
 #ifdef __cplusplus

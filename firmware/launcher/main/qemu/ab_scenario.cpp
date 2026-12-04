@@ -1,7 +1,8 @@
-/* QEMU scenario for 0.4.0-lock3 (compiled only with -DAB_QEMU=1). Phase 1: boot lock (face), moods/anims/looks, tap, swipe cycle,
+/* QEMU scenario for 0.4.1-ring (ring phase after 15d, ring accent check 20b; lock3 phases unchanged) -- was 0.4.0-lock3 (compiled only with -DAB_QEMU=1). Phase 1: boot lock (face), moods/anims/looks, tap, swipe cycle,
  * swipe-up unlock, home without Reloj, Ajustes > Pantalla de bloqueo (digital + segundos + siempre activa), PWR short press,
  * then the committed nvs_ext values are read back (QEMU flash does not survive a reset), the lock shows digital+aod, defaults restored. */
 #include <cstdio>
+#include <cmath>
 #include <sys/time.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -12,6 +13,7 @@
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
+#include "ab_ring.hpp"
 #include "nvs.h"
 
 static void wait(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
@@ -22,6 +24,52 @@ static void pwr() { ab_qemu_lock(-1); ai_buddy::lock::on_pwr_short(); ab_qemu_un
 static void swipe_left() { ab_qemu_swipe(340, 233, 120, 233, 300); wait(600); }
 static void swipe_right() { ab_qemu_swipe(120, 233, 340, 233, 300); wait(600); }
 static void swipe_up() { ab_qemu_swipe(233, 400, 233, 180, 300); wait(1500); }
+static void log_state(const char *what);
+static void swipe_down() { ab_qemu_swipe(233, 150, 233, 330, 300); wait(800); }
+static void ring_log(const char *what)
+{
+    ab_qemu_lock(-1);
+    ESP_LOGW("QEMU", "AB_RING %s visible=%d level=%d idx=%d/%d name=%s", what, ai_buddy::ring::visible(), ai_buddy::ring::level(),
+             ai_buddy::ring::index(), ai_buddy::ring::count(), ai_buddy::ring::name());
+    ab_qemu_unlock();
+}
+static void ring_reset() { ab_qemu_lock(-1); ai_buddy::ring::reset(); ab_qemu_unlock(); wait(400); }
+/* finger along the bezel: from a0 to a1 degrees (0 = 3 o'clock, clockwise), radius 200 */
+static void bezel(float a0, float a1)
+{
+    const int n = 16;   /* ~1.3 s per arc: a slow, real finger turn */
+    for (int i = 0; i <= n; i++) {
+        const float a = (a0 + (a1 - a0) * i / n) * 3.14159265f / 180.0f;
+        ab_qemu_touch(233 + (int)(200 * cosf(a)), 233 + (int)(200 * sinf(a)), true); wait(80);
+    }
+    ab_qemu_touch(233 + (int)(200 * cosf(a1 * 3.14159265f / 180.0f)), 233 + (int)(200 * sinf(a1 * 3.14159265f / 180.0f)), false); wait(700);
+}
+static void ring_phase()
+{
+    ring_log("home"); ab_qemu_dump("30-ring-ajustes");
+    swipe_right(); ring_log("end stop start");                      /* no wrap: stays on Ajustes */
+    swipe_left();  ring_log("swipe"); ab_qemu_dump("31-ring-reloj");
+    bezel(-80, 0); ring_log("bezel +80deg"); ab_qemu_dump("32-ring-aro");   /* 80 deg = 3 stops -> Focus */
+    bezel(0, -26); ring_log("bezel -26deg");                         /* back one stop */
+    while (ai_buddy::ring::index() < 6) { swipe_left(); }
+    ring_log("echo"); ab_qemu_dump("33-ring-echo");
+    ab_qemu_tap(233, 215); wait(500); ring_log("tap echo"); ab_qemu_dump("33b-echo-proximamente");
+    while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
+    ring_log("agentes"); ab_qemu_dump("34-ring-agentes");
+    swipe_left(); ring_log("end stop main");
+    ab_qemu_tap(233, 215); wait(900); ring_log("open agentes"); ab_qemu_dump("35-agentes-00");
+    for (int i = 1; i < ai_buddy::ring::count(); i++) {
+        swipe_left(); char n[32]; snprintf(n, sizeof(n), "35-agentes-%02d", i); ab_qemu_dump(n);
+    }
+    ring_log("last agent");
+    swipe_left(); ring_log("end stop agents");
+    ab_qemu_tap(233, 215); wait(900); ring_log("card"); ab_qemu_dump("36-agente-tarjeta");
+    ab_qemu_tap(233, 233); wait(600); ring_log("card closed");
+    swipe_down(); ring_log("back to main"); ab_qemu_dump("37-ring-vuelta");
+    ring_reset(); swipe_left(); ab_qemu_tap(233, 215); wait(1500);
+    log_state("ring reloj"); ab_qemu_dump("38-ring-reloj-abre-carrusel");
+    swipe_up(); ring_log("after reloj"); ring_reset();
+}
 static void log_state(const char *what)
 {
     ESP_LOGW("QEMU", "AB_STATE %s locked=%d screen=%d default=%d seconds=%d aod=%d", what,
@@ -42,7 +90,7 @@ static void phase1()
     mood(AB_MOOD_LISTENING); wait(900); ab_qemu_dump("06a-escuchando");
     mood(AB_MOOD_SOFT);      wait(1500);
     play(AB_ANIM_LAUGH); wait(500); ab_qemu_dump("06b-anim-risa"); wait(2000);
-    play(AB_ANIM_WINK);  wait(300); ab_qemu_dump("06c-anim-guino"); wait(2000);
+    play(AB_ANIM_WINK);  wait(240); ab_qemu_dump("06c-anim-guino"); wait(2000);   /* ring: real wink, right eye closed 0.12..0.42 s */
     look(36, -12);  wait(900); ab_qemu_dump("07-mirada-derecha");
     look(-36, -12); wait(900); ab_qemu_dump("08-mirada-izquierda");
     look(0, 14);    wait(900); ab_qemu_dump("08b-mirada-abajo");
@@ -61,6 +109,7 @@ static void phase1()
     pwr(); wait(1500); ab_qemu_dump("15b-pwr-corto-bloqueo");
     ab_qemu_tap(233, 233); wait(250); ab_qemu_dump("15c-tap-cara-sonrie");
     wait(1500); log_state("after tap"); ab_qemu_dump("15d-tap-desbloquea-home");
+    ring_phase();
 
     if (ab_qemu_find_label("Ajustes", &x, &y)) { ab_qemu_tap(x, y - 70); } else { ESP_LOGE("QEMU", "AB_ICON Ajustes not found"); }
     wait(2500); ab_qemu_dump("16-ajustes-menu");
@@ -93,7 +142,9 @@ static void phase1()
     /* persistence: read the committed values straight from nvs_ext (QEMU's flash model does not survive esp_restart) */
     ai_buddy::sys::flash_call([] {
         nvs_handle_t h; int32_t a = -1, b = -1, c = -1, d = -1, e = -1;
-        if (nvs_open_from_partition("nvs_ext", "ai_buddy", NVS_READONLY, &h) == ESP_OK) {
+        esp_err_t oe = nvs_open_from_partition("nvs_ext", "ai_buddy", NVS_READONLY, &h);
+        ESP_LOGW("QEMU", "AB_NVS_OPEN %s", esp_err_to_name(oe));
+        if (oe == ESP_OK) {
             nvs_get_i32(h, "lk_def", &a); nvs_get_i32(h, "clk_sec", &b); nvs_get_i32(h, "lk_aod", &c); nvs_get_i32(h, "gyro", &d); nvs_get_i32(h, "accent", &e);
             nvs_close(h);
         }
@@ -107,6 +158,11 @@ static void phase2()
     int x, y;
     log_state("after settings"); ESP_LOGW("QEMU", "AB_GYRO_REBOOT %d AB_ACCENT_REBOOT %d", ai_buddy::sys::gyro_enabled(), ai_buddy::sys::accent_index());
     ab_qemu_dump("20-bloqueo-digital-aod-con-hora");
+    ab_qemu_lock(-1); ai_buddy::sys::go_home(); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(800);
+    ab_qemu_lock(-1); ai_buddy::ring::reset(); for (int i = 0; i < 11; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock();
+    wait(1200); ring_log("lavanda"); ab_qemu_dump("20b-ring-agentes-lavanda");   /* accent tints the dots, never the pets */
+    ab_qemu_lock(-1); ai_buddy::ring::reset(); ab_qemu_unlock();
+    pwr(); wait(800);   /* back under the lock, as phase 2 expects */
     /* restore defaults, PWR short wakes to the (now) face */
     ai_buddy::sys::set_lock_default(ai_buddy::sys::LOCK_FACE);
     ai_buddy::sys::set_clock_seconds(false);

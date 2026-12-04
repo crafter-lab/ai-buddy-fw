@@ -14,6 +14,7 @@ namespace ai_buddy::sys {
  * attach_ui(): after phone->begin(), with the LVGL lock held: status bar + BOOT timers only. */
 void init_services();
 void attach_ui(esp_brookesia::systems::phone::Phone *phone);
+void go_home();   /* LVGL lock held: foreground app to the background (Home = ring) */
 
 /* All NVS / partition access must go through the flash worker (internal-DRAM stack; the LVGL stack is in PSRAM). */
 void flash_call(const std::function<void()> &fn);   /* synchronous; inline when already on the worker */

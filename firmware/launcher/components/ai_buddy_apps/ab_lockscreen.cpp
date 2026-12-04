@@ -11,6 +11,7 @@
 #include "ab_lockface.h"
 #include "ab_pwr_sense.h"
 #include "ab_system.hpp"
+#include "ab_ring.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
@@ -188,6 +189,12 @@ void show()
     apply_screen(sys::lock_default());
 }
 
+void show_screen(int screen)
+{
+    show();
+    apply_screen(screen);
+}
+
 void unlock()
 {
     if (!s_root) { return; }
@@ -217,7 +224,7 @@ void on_pwr_short()
  * the manager's callbacks) stops those events. */
 static void gesture_gate_cb(lv_event_t *e)
 {
-    if (s_locked) { lv_event_stop_processing(e); }
+    if (s_locked || ring::visible()) { lv_event_stop_processing(e); }   /* the ring (Home) owns its own swipes too */
 }
 
 void init(esp_brookesia::systems::phone::Phone *phone)

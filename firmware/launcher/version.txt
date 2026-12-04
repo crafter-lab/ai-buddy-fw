@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.4.0-lock3
+ai-buddy-launcher-0.4.1-ring
