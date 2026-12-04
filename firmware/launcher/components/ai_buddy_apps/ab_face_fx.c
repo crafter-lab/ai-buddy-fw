@@ -1,6 +1,111 @@
 /* ai-buddy faces v4: procedural drawing helpers (see ab_face_fx.h). Project code. */
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 #include "ab_face_fx.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
+#include "src/misc/cache/instance/lv_image_header_cache.h"
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#define FX_ALLOC(sz) heap_caps_malloc((sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define FX_FREE(p) heap_caps_free(p)
+#else
+#define FX_ALLOC(sz) malloc(sz)
+#define FX_FREE(p) free(p)
+#endif
+
+/* ------------------------------------------------------------------ dirty box (dry run with l == NULL) */
+static bool s_bb_any;
+static float s_bb[4];
+static void bb_add(float x0, float y0, float x1, float y1)
+{
+    if (x1 < x0) { const float t = x0; x0 = x1; x1 = t; }
+    if (y1 < y0) { const float t = y0; y0 = y1; y1 = t; }
+    if (!s_bb_any) { s_bb[0] = x0; s_bb[1] = y0; s_bb[2] = x1; s_bb[3] = y1; s_bb_any = true; return; }
+    if (x0 < s_bb[0]) { s_bb[0] = x0; }
+    if (y0 < s_bb[1]) { s_bb[1] = y0; }
+    if (x1 > s_bb[2]) { s_bb[2] = x1; }
+    if (y1 > s_bb[3]) { s_bb[3] = y1; }
+}
+void ab_fx_bbox_begin(void) { s_bb_any = false; }
+bool ab_fx_bbox_end(lv_area_t *out)
+{
+    if (!s_bb_any) { return false; }
+    out->x1 = (int32_t)floorf(s_bb[0]) - 2; out->y1 = (int32_t)floorf(s_bb[1]) - 2;
+    out->x2 = (int32_t)ceilf(s_bb[2]) + 2;  out->y2 = (int32_t)ceilf(s_bb[3]) + 2;
+    return true;
+}
+void ab_fx_invalidate_diff(lv_obj_t *obj, const lv_area_t *prev, const lv_area_t *next, bool has_next)
+{
+    lv_area_t u;
+    const bool has_prev = prev->x2 >= prev->x1;
+    if (!has_prev && !has_next) { return; }
+    if (has_prev && has_next) {
+        u.x1 = LV_MIN(prev->x1, next->x1); u.y1 = LV_MIN(prev->y1, next->y1);
+        u.x2 = LV_MAX(prev->x2, next->x2); u.y2 = LV_MAX(prev->y2, next->y2);
+    } else { u = has_prev ? *prev : *next; }
+    lv_obj_invalidate_area(obj, &u);   /* LVGL clips it to the object and the screen */
+}
+void ab_fx_drawn_note(lv_area_t *drawn, bool *fresh)
+{
+    lv_area_t b;
+    const bool has = ab_fx_bbox_end(&b);
+    if (*fresh) { *fresh = false; if (has) { *drawn = b; } else { drawn->x1 = 0; drawn->x2 = -1; } return; }
+    if (!has) { return; }
+    if (drawn->x2 < drawn->x1) { *drawn = b; return; }
+    drawn->x1 = LV_MIN(drawn->x1, b.x1); drawn->y1 = LV_MIN(drawn->y1, b.y1);
+    drawn->x2 = LV_MAX(drawn->x2, b.x2); drawn->y2 = LV_MAX(drawn->y2, b.y2);
+}
+uint32_t ab_fx_clock_step(uint32_t *last, uint32_t nominal_ms)
+{
+    const uint32_t now = lv_tick_get();
+    if (ab_fx_legacy) { *last = now; return 33; }
+    uint32_t dt = *last ? (uint32_t)(now - *last) : nominal_ms;
+    *last = now;
+    if (dt < 1) { dt = 1; }
+    if (dt > 100) { dt = 100; }
+    return dt;
+}
+volatile bool ab_fx_legacy;
+
+/* ------------------------------------------------------------------ frame monitor */
+static bool s_perf, s_marked;
+static uint32_t s_last_face, s_win_t0, s_n, s_sum, s_worst, s_hitch;
+static lv_display_t *s_perf_disp;
+static void perf_refr(lv_event_t *e)
+{
+    (void)e;
+    if (!s_perf) { return; }
+    const uint32_t now = lv_tick_get();
+    if (s_marked) {
+        s_marked = false;
+        if (s_last_face) {
+            const uint32_t dt = (uint32_t)(now - s_last_face);
+            if (dt < 400) {   /* longer gaps are idle holds (nothing to animate), not dropped frames */
+                s_n++; s_sum += dt; if (dt > s_worst) { s_worst = dt; }
+                if (dt > 50) { s_hitch++; }   /* > 1.5 x the 33 ms frame */
+            }
+        }
+        s_last_face = now;
+    }
+    if ((uint32_t)(now - s_win_t0) >= 3000) {
+#if defined(ESP_PLATFORM)
+        ESP_LOGI("AbPerf", "face frames %u avg %u.%u ms (%u fps) worst %u ms hitches>50ms %u legacy %d",
+                 (unsigned)s_n, (unsigned)(s_n ? s_sum / s_n : 0), (unsigned)(s_n ? (s_sum * 10 / s_n) % 10 : 0),
+                 (unsigned)(s_sum ? s_n * 1000 / s_sum : 0), (unsigned)s_worst, (unsigned)s_hitch, (int)ab_fx_legacy);
+#endif
+        s_win_t0 = now; s_n = s_sum = s_worst = s_hitch = 0;
+    }
+}
+void ab_fx_perf_mark(void) { s_marked = true; }
+bool ab_fx_perf_on(void) { return s_perf; }
+void ab_fx_perf_enable(bool on)
+{
+    lv_display_t *d = lv_display_get_default();
+    if (on && d && s_perf_disp != d) { lv_display_add_event_cb(d, perf_refr, LV_EVENT_REFR_READY, NULL); s_perf_disp = d; }
+    s_perf = on; s_last_face = 0; s_win_t0 = lv_tick_get(); s_n = s_sum = s_worst = s_hitch = 0;
+}
 
 #define FX_PI 3.14159265f
 
@@ -13,11 +118,13 @@ void ab_fx_rect(lv_layer_t *l, float x0, float y0, float x1, float y1, int32_t r
     r.radius = radius;
     lv_area_t a = { (int32_t)lroundf(x0), (int32_t)lroundf(y0), (int32_t)lroundf(x1) - 1, (int32_t)lroundf(y1) - 1 };
     if (a.x2 < a.x1 || a.y2 < a.y1) { return; }
+    if (!l) { bb_add(x0, y0, x1, y1); return; }
     lv_draw_rect(l, &r, &a);
 }
 
 void ab_fx_ring(lv_layer_t *l, float cx, float cy, float r_out, float width, uint32_t rgb, lv_opa_t opa)
 {
+    if (!l) { bb_add(cx - r_out, cy - r_out, cx + r_out, cy + r_out); return; }
     lv_draw_rect_dsc_t r;
     lv_draw_rect_dsc_init(&r);
     r.bg_opa = LV_OPA_TRANSP;
@@ -31,6 +138,20 @@ void ab_fx_ring(lv_layer_t *l, float cx, float cy, float r_out, float width, uin
 
 void ab_fx_arc(lv_layer_t *l, float cx, float cy, float r, float width, int a0, int a1, uint32_t rgb, lv_opa_t opa)
 {
+    if (!l) {   /* tight box of the swept band (0 deg = 3 o'clock, clockwise, screen y down) plus the round caps */
+        const float Ro = r + width / 2, Ri = fmaxf(0.0f, r - width / 2), cap = width / 2 + 1;
+        int e = a1; while (e < a0) { e += 360; }
+        for (int d = a0; ; d += 10) {
+            const int dd = d > e ? e : d; const float t = dd * (FX_PI / 180.0f), ct = cosf(t), st = sinf(t);
+            bb_add(cx + Ro * ct - 1, cy + Ro * st - 1, cx + Ro * ct + 1, cy + Ro * st + 1);
+            if (dd == a0 || dd == e) {
+                bb_add(cx + Ri * ct, cy + Ri * st, cx + Ri * ct, cy + Ri * st);
+                bb_add(cx + r * ct - cap, cy + r * st - cap, cx + r * ct + cap, cy + r * st + cap);
+            }
+            if (dd == e) { break; }
+        }
+        return;
+    }
     lv_draw_arc_dsc_t a;
     lv_draw_arc_dsc_init(&a);
     a.color = lv_color_hex(rgb);
@@ -47,6 +168,7 @@ void ab_fx_arc(lv_layer_t *l, float cx, float cy, float r, float width, int a0, 
 
 void ab_fx_tri(lv_layer_t *l, float x0, float y0, float x1, float y1, float x2, float y2, uint32_t rgb, lv_opa_t opa)
 {
+    if (!l) { bb_add(fminf(x0, fminf(x1, x2)), fminf(y0, fminf(y1, y2)), fmaxf(x0, fmaxf(x1, x2)), fmaxf(y0, fmaxf(y1, y2))); return; }
     lv_draw_triangle_dsc_t d;
     lv_draw_triangle_dsc_init(&d);
     d.color = lv_color_hex(rgb);
@@ -57,6 +179,7 @@ void ab_fx_tri(lv_layer_t *l, float x0, float y0, float x1, float y1, float x2, 
 
 void ab_fx_line(lv_layer_t *l, float x0, float y0, float x1, float y1, float width, uint32_t rgb, lv_opa_t opa)
 {
+    if (!l) { const float w = width / 2 + 1; bb_add(fminf(x0, x1) - w, fminf(y0, y1) - w, fmaxf(x0, x1) + w, fmaxf(y0, y1) + w); return; }
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
     d.color = lv_color_hex(rgb);
@@ -193,4 +316,70 @@ void ab_fx_audio_ring(lv_layer_t *l, float cx, float cy, float k, float phase, f
         const float ang = (a * 2.0f - 0.5f) * FX_PI, ca = cosf(ang), sa = sinf(ang);
         ab_fx_line(l, cx + ca * r0, cy + sa * r0, cx + ca * (r0 + len), cy + sa * (r0 + len), w, rgb, opa);
     }
+}
+
+/* ------------------------------------------------------------------ aura (pets) */
+struct ab_fx_aura { int w, h; int32_t x0, y0; lv_image_dsc_t img; };
+/* the v4 halo curve, white over distance from the edge in 466 px (see kH above): 111 @3, 57 @6, 40 @10, 28 @15, 16 @20, 7 @30, 4 @40 */
+static int aura_alpha(float d)
+{
+    static const float D[] = {0, 3, 6, 10, 15, 20, 30, 40, 44}, A[] = {150, 111, 57, 40, 28, 16, 7, 4, 0};
+    if (d <= 0) { return 0; }
+    for (int i = 1; i < 9; i++) { if (d <= D[i]) { const float t = (d - D[i - 1]) / (D[i] - D[i - 1]); return (int)(A[i - 1] + (A[i] - A[i - 1]) * t); } }
+    return 0;
+}
+ab_fx_aura_t *ab_fx_aura_new(int mw, int mh, float px, float k, bool (*mask)(void *ctx, int x, int y), void *ctx)
+{
+    const float pad = 44.0f * k;
+    const int W = (int)ceilf(mw * px + 2 * pad), H = (int)ceilf(mh * px + 2 * pad);
+    ab_fx_aura_t *a = (ab_fx_aura_t *)FX_ALLOC(sizeof(ab_fx_aura_t));
+    uint8_t *buf = (uint8_t *)FX_ALLOC((size_t)W * H * 4);
+    uint16_t *dist = (uint16_t *)FX_ALLOC((size_t)W * H * 2);
+    if (!a || !buf || !dist) { if (a) { FX_FREE(a); } if (buf) { FX_FREE(buf); } if (dist) { FX_FREE(dist); } return NULL; }
+    /* chamfer 3-4 distance transform (in 1/3 px) from the silhouette edge, outside only */
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        const int mx = (int)floorf((x - pad) / px), my = (int)floorf((y - pad) / px);
+        const bool in = mx >= 0 && my >= 0 && mx < mw && my < mh && x - pad >= 0 && y - pad >= 0 && mask(ctx, mx, my);
+        dist[y * W + x] = in ? 0 : 60000;
+    }
+#define DT(i, j, c) do { const uint32_t v = (uint32_t)dist[(j) * W + (i)] + (c); if (v < dist[y * W + x]) { dist[y * W + x] = (uint16_t)v; } } while (0)
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        if (x > 0) { DT(x - 1, y, 3); }
+        if (y > 0) { DT(x, y - 1, 3); if (x > 0) { DT(x - 1, y - 1, 4); } if (x < W - 1) { DT(x + 1, y - 1, 4); } }
+    }
+    for (int y = H - 1; y >= 0; y--) for (int x = W - 1; x >= 0; x--) {
+        if (x < W - 1) { DT(x + 1, y, 3); }
+        if (y < H - 1) { DT(x, y + 1, 3); if (x < W - 1) { DT(x + 1, y + 1, 4); } if (x > 0) { DT(x - 1, y + 1, 4); } }
+    }
+#undef DT
+    /* halo colour 0xFFE3FF (G6 = 56, neutral on the RGB565 panel, same as the v4 eyes); premultiplied would change the RGB565 rounding, so plain ARGB */
+    for (int i = 0; i < W * H; i++) {
+        const int al = dist[i] == 0 ? 0 : aura_alpha(dist[i] / 3.0f / k);
+        uint8_t *q = buf + i * 4; q[0] = 0xFF; q[1] = 0xE3; q[2] = 0xFF; q[3] = (uint8_t)al;
+    }
+    FX_FREE(dist);
+    memset(a, 0, sizeof(*a));
+    a->w = W; a->h = H; a->x0 = (int32_t)lroundf(-pad); a->y0 = (int32_t)lroundf(-pad);
+    a->img.header.magic = LV_IMAGE_HEADER_MAGIC; a->img.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    a->img.header.w = W; a->img.header.h = H; a->img.header.stride = W * 4;
+    a->img.data = buf; a->img.data_size = (uint32_t)W * H * 4;
+    return a;
+}
+void ab_fx_aura_draw(lv_layer_t *l, const ab_fx_aura_t *a, float ox, float oy)
+{
+    if (!a) { return; }
+    const float x = ox + a->x0, y = oy + a->y0;
+    if (!l) { bb_add(x, y, x + a->w, y + a->h); return; }
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = &a->img;
+    lv_area_t ar = { (int32_t)lroundf(x), (int32_t)lroundf(y), (int32_t)lroundf(x) + a->w - 1, (int32_t)lroundf(y) + a->h - 1 };
+    lv_draw_image(l, &d, &ar);
+}
+void ab_fx_aura_free(ab_fx_aura_t *a)
+{
+    if (!a) { return; }
+    lv_image_cache_drop(&a->img); lv_image_header_cache_drop(&a->img);   /* both caches are 0 in this config; kept for safety */
+    if (a->img.data) { FX_FREE((void *)a->img.data); }
+    FX_FREE(a);
 }

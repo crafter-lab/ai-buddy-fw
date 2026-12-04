@@ -12,7 +12,7 @@
 #endif
 
 #define PF_MAGIC 0x50464143u   /* 'PFAC' */
-#define PF_TICK_MS 33
+#define PF_TICK_MS AB_FX_TICK_MS
 #define PF_CELL_466 14.4f      /* px per grid cell at 466 (sheet v4: 24-cell grid = 345 px) */
 
 typedef struct {
@@ -20,7 +20,13 @@ typedef struct {
     lv_obj_t *root;
     lv_timer_t *tm;
     int d, pet;                /* diameter, pet index */
-    float px;                  /* px per grid cell */
+    float px;                  /* px per 24-grid cell */
+    float hpx;                 /* px per cell of the grid actually drawn (hd grid when the pet has one) */
+    int gn;                    /* cells per side of that grid (24 or hd_n) */
+    ab_fx_aura_t *aura;        /* soft glow around the silhouette (pets with aura), cached in PSRAM */
+    lv_area_t drawn;           /* screen area of the last frame (dirty box); x2 < x1 = none */
+    bool fresh;                /* set by invalidate_next: the next refresh repaints the whole union */
+    uint32_t last_tick;        /* lv_tick of the previous animation step */
     ab_mood_t base, shown;     /* base mood; mood currently drawn (a one-shot may override) */
     uint32_t accent;
     uint32_t t_ms;             /* animation clock */
@@ -77,30 +83,29 @@ static void draw_pet(lv_layer_t *l, const pf_t *s, float ox, float oy, ab_pet_ex
         ab_fx_dot(l, ox + 12 * px, oy + 12 * px, 5 * px, 0x2A2F38, LV_OPA_COVER);
         return;
     }
-    for (int gy = 0; gy < AB_PET_N; gy++) {
-        const char *row = ab_pet_row(p, ex, gy);
+    const int n = s->gn; const float hp = s->hpx;
+    if (s->aura) { ab_fx_aura_draw(l, s->aura, ox, oy); }
+    for (int gy = 0; gy < n; gy++) {
+        const char *row = n == AB_PET_N ? ab_pet_row(p, ex, gy) : ab_pet_hd_row(p, ex, gy);
         if (!row) { continue; }
         int gx = 0;
-        while (gx < AB_PET_N && row[gx]) {
+        while (gx < n && row[gx]) {
             const char k = row[gx];
             int e = gx + 1;
-            while (e < AB_PET_N && row[e] == k) { e++; }
+            while (e < n && row[e] == k) { e++; }
             uint32_t rgb;
             if (ab_pet_key_rgb(p, k, &rgb)) {
-                ab_fx_rect(l, ox + gx * px, oy + gy * px, ox + e * px, oy + (gy + 1) * px, 0, rgb, LV_OPA_COVER);
+                ab_fx_rect(l, ox + gx * hp, oy + gy * hp, ox + e * hp, oy + (gy + 1) * hp, 0, rgb, LV_OPA_COVER);
             }
             gx = e;
         }
     }
 }
 
-static void on_draw(lv_event_t *e)
+/* l == NULL: dry run, only grows the ab_fx dirty box */
+static void paint(const pf_t *s, lv_layer_t *l, const lv_area_t *ap)
 {
-    lv_obj_t *o = lv_event_get_target_obj(e);
-    pf_t *s = st_of(o);
-    if (!s) { return; }
-    lv_layer_t *l = lv_event_get_layer(e);
-    lv_area_t a; lv_obj_get_coords(o, &a);
+    const lv_area_t a = *ap;
     const float cx = a.x1 + s->d / 2.0f, cy = a.y1 + s->d / 2.0f, k = s->d / 466.0f;
     const ab_pet_expr_t ex = cur_expr(s);
     /* motion: breathing bob (2 px, 3 s), spring on an expression change (drops 10 px, overshoots 3 px up, settles in ~350 ms),
@@ -135,6 +140,29 @@ static void on_draw(lv_event_t *e)
 #undef PF_U
 }
 
+static void on_draw(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    pf_t *s = st_of(o);
+    if (!s) { return; }
+    lv_area_t a; lv_obj_get_coords(o, &a);
+    ab_fx_bbox_begin(); paint(s, NULL, &a);                 /* what is on screen after this refresh (same state for every strip) */
+    ab_fx_drawn_note(&s->drawn, &s->fresh);
+    paint(s, lv_event_get_layer(e), &a);
+    ab_fx_perf_mark();
+}
+
+/* invalidate only what changes: the box of the last drawn frame plus the box of the next one (0.4.7 invalidated the whole 466 px face) */
+static void invalidate_next(pf_t *s)
+{
+    s->fresh = true;
+    if (ab_fx_legacy) { lv_obj_invalidate(s->root); return; }
+    lv_area_t a; lv_obj_get_coords(s->root, &a);
+    lv_area_t nb;
+    ab_fx_bbox_begin(); paint(s, NULL, &a);
+    ab_fx_invalidate_diff(s->root, &s->drawn, &nb, ab_fx_bbox_end(&nb));
+}
+
 static int frame_key(const pf_t *s)
 {
     const ab_pet_expr_t ex = cur_expr(s);
@@ -162,23 +190,40 @@ static void tick(lv_timer_t *t)
     pf_t *s = (pf_t *)lv_timer_get_user_data(t);
     if (!s || s->magic != PF_MAGIC) { return; }
     if (s->frozen || hidden_up(s->root)) { return; }
-    s->t_ms += PF_TICK_MS; s->mood_ms += PF_TICK_MS;
+    lv_timer_set_period(t, ab_fx_legacy ? 33 : PF_TICK_MS);   /* bench A/B: legacy = the 0.4.7 33 ms timer */
+    const uint32_t dt = ab_fx_clock_step(&s->last_tick, PF_TICK_MS);   /* real time: a slow frame never slows the animation down */
+    s->t_ms += dt; s->mood_ms += dt;
     s->level = ab_lockface_level();
-    if (ab_pet_expr_of(s->shown) == AB_PEX_LISTEN) { s->ring_phase += (PF_TICK_MS / 1000.0f) * (0.04f + 0.55f * s->level / 100.0f); }
+    if (ab_pet_expr_of(s->shown) == AB_PEX_LISTEN) { s->ring_phase += (dt / 1000.0f) * (0.04f + 0.55f * s->level / 100.0f); }
     if (s->oneshot_until && (int32_t)(s->t_ms - s->oneshot_until) >= 0) { s->oneshot_until = 0; s->shown = s->base; }
     if (ab_pet_expr_of(s->shown) == AB_PEX_REST && (int32_t)(s->t_ms - s->blink_at) >= 140) { schedule_blink(s); }
     const int f = frame_key(s);
-    if (f != s->frame) { s->frame = f; lv_obj_invalidate(s->root); }
+    if (f != s->frame) { s->frame = f; invalidate_next(s); }
 }
+
+static ab_fx_aura_t *s_aura;           /* cache: at most one aura alive (~0.75 MB PSRAM at 466 px) */
+static const ab_pet_t *s_aura_pet;
+static int s_aura_d, s_aura_refs;
 
 static void on_delete(lv_event_t *e)
 {
     pf_t *s = st_of(lv_event_get_target_obj(e));
     if (!s) { return; }
     if (s->tm) { lv_timer_delete(s->tm); }
+    if (s->aura) { s_aura_refs--; s->aura = NULL; }   /* the cached aura stays (s_aura) */
     s->magic = 0;
     lv_obj_set_user_data(s->root, NULL);
     lv_free(s);
+}
+
+
+/* silhouette of the base art (any non-transparent key) for the aura */
+static bool aura_mask(void *ctx, int x, int y)
+{
+    const pf_t *s = (const pf_t *)ctx;
+    const ab_pet_t *p = ab_pet(s->pet);
+    const char *row = s->gn == AB_PET_N ? ab_pet_row(p, AB_PEX_REST, y) : ab_pet_hd_row(p, AB_PEX_REST, y);
+    return row && row[x] && row[x] != '.';
 }
 
 lv_obj_t *ab_petface_create(lv_obj_t *parent, int d, int pet_idx)
@@ -193,6 +238,17 @@ lv_obj_t *ab_petface_create(lv_obj_t *parent, int d, int pet_idx)
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     s->magic = PF_MAGIC; s->root = o; s->d = d; s->pet = pet_idx; s->px = d * PF_CELL_466 / 466.0f; if (s->px < 2) { s->px = 2; }
+   
+    {
+        const ab_pet_t *p = ab_pet(pet_idx);
+        const bool hd = p && p->hd_rows && p->hd_n > AB_PET_N && d >= 300;   /* the fine grid only pays off on the big Cara */
+        s->gn = hd ? p->hd_n : AB_PET_N; s->hpx = s->px * AB_PET_N / s->gn;
+        if (hd && p->aura) {   /* big Cara only. One cached aura (pet, size), refcounted: building it costs ~0.1 s, kept for the next time */
+            if (s_aura && !s_aura_refs && (s_aura_pet != p || s_aura_d != d)) { ab_fx_aura_free(s_aura); s_aura = NULL; }
+            if (!s_aura) { s_aura = ab_fx_aura_new(s->gn, s->gn, s->hpx, d / 466.0f, aura_mask, (void *)s); s_aura_pet = p; s_aura_d = d; }
+            if (s_aura && s_aura_pet == p && s_aura_d == d) { s->aura = s_aura; s_aura_refs++; }   /* else (another size in use): no aura, never a free under a live face */
+        }
+    }
     s->base = s->shown = AB_MOOD_SOFT; s->accent = 0x2EE6A6; s->frame = -1;
     schedule_blink(s);
     lv_obj_set_user_data(o, s);

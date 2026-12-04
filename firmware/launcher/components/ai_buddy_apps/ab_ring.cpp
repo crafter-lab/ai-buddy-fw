@@ -1,3 +1,4 @@
+#include "ab_sfx.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -218,6 +219,7 @@ void step(int d)
     const int n = i + d;
     if (n < 0 || n >= count()) { ESP_UTILS_LOGI("ring: end stop"); return; }   /* no wrap */
     i = n;
+    ab_sfx_play(AB_SFX_TICK);   /* 0.4.8: the approved PSP-style scroll tick on every ring step (t1198u) */
     paint();
 }
 
@@ -237,22 +239,23 @@ void open()
         if (code >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, code - 3); }
         else { ab_lockface_set_style((ab_face_style_t)code, -1); }
         toast(tr(T_STYLE_SET));
+        ab_sfx_play(AB_SFX_CONFIRM);
         paint();
         return;
     }
     if (s_level == AGENTS) {
         const ab_pet_t *pet = ab_pet(s_idx_ag);
         if (pet && pet->id && !strcmp(pet->id, voice::home_agent())) { voice::start(voice::FROM_RING); return; }   /* xiaozhi talks */
-        s_level = CARD; paint(); return;
+        s_level = CARD; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
     }
     switch (kMain[s_idx_main].act) {
-    case A_SETTINGS: start_app(SettingsApp::requestInstance()); break;
+    case A_SETTINGS: ab_sfx_play(AB_SFX_CONFIRM); start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
-    case A_AGENTS: s_level = AGENTS; paint(); break;
-    case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; paint(); break;
-    case A_MUSIC: music::open(); break;
-    default: toast(tr(T_R_SOON)); break;
+    case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_MUSIC: ab_sfx_play(AB_SFX_CONFIRM); music::open(); break;
+    default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
     }
 }
 
@@ -261,6 +264,7 @@ void back()
     if (s_level == CARD) { s_level = AGENTS; }
     else if (s_level == AGENTS || s_level == STYLES) { s_level = MAIN; }
     else { return; }
+    ab_sfx_play(AB_SFX_BACK);
     paint();
 }
 void home() { s_level = MAIN; paint(); }

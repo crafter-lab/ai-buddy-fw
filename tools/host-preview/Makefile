@@ -8,7 +8,7 @@ OVERLAY ?= $(HOME)/build/ai-buddy-private/overlay-lock3/components/ai_buddy_apps
 BUILD   ?= build
 CC      ?= cc
 CFLAGS  := -O2 -g0 -w -DLV_CONF_SKIP=1 -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE='"ab_host_lvconf.h"' -DAB_HOST_PREVIEW=1 \
-           -DAB_PETS_SHOW_METAMUSE=1 -I$(BUILD)/cfg -I$(LVGL) -I$(LVGL)/src -I$(APPS) -I$(OVERLAY) -Ishim
+           -I$(BUILD)/cfg -I$(LVGL) -I$(LVGL)/src -I$(APPS) -I$(OVERLAY) -Ishim
 LVSRC   := $(shell find $(LVGL)/src -name '*.c' -not -path '*/drivers/*' -not -path '*/libs/*' -not -path '*/stdlib/builtin/*' -not -path '*/stdlib/micropython/*' -not -path '*/stdlib/rtthread/*' -not -path '*/others/vg_lite_tvg/*' 2>/dev/null)
 LVSRC   += $(wildcard $(LVGL)/src/libs/bin_decoder/*.c)
 LVOBJ   := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LVSRC))

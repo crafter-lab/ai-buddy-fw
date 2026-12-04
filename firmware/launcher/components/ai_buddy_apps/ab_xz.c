@@ -1,3 +1,4 @@
+#include "ab_sfx.h"
 #include "ab_xz.h"
 #include "ab_xz_proto.h"
 #include <string.h>
@@ -89,6 +90,8 @@ int ab_xz_level(void) { return 0; }
 #include "esp_codec_dev.h"
 #include "bsp/esp32_s3_touch_amoled_1_75c.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "ab_face_fx.h"
+#include "ab_lockface.h"
 
 #define BOARD_NAME "esp32-s3-touch-amoled-1.75c"
 #define XZ_VERSION "2.5.2"
@@ -428,6 +431,23 @@ static bool ensure_tasks(void)
 
 /* USB-serial debug hook (0.4.3): "xz start" / "xz stop" / "xz tap" typed on the USB console drive a conversation without
  * touching the screen, for bench tests from the Mac. Reads the RX FIFO directly; the log console only uses TX. */
+/* 0.4.8 bench commands (smoothness, sounds), USB console only, nothing persisted (a reset restores the saved face):
+ *   fx perf 0|1     frame monitor (AbPerf lines every 3 s)      fx legacy 0|1   0.4.7 redraw path for A/B
+ *   fx style N      0 v4, 1 Grok Bot, 2 own pet, 3+ agent skin   fx mood N       ab_mood_t     fx anim N   ab_anim_t
+ *   fx sfx N        play system sound N */
+static void fx_cmd(const char *a)
+{
+    int v = 0;
+    if (!strncmp(a, "sfx ", 4)) { ab_sfx_play((ab_sfx_t)atoi(a + 4)); ESP_LOGI(TAG, "serial: sfx %d", atoi(a + 4)); return; }
+    if (bsp_display_lock(500) != ESP_OK) { ESP_LOGW(TAG, "serial: fx busy"); return; }
+    if (sscanf(a, "perf %d", &v) == 1) { ab_fx_perf_enable(v != 0); }
+    else if (sscanf(a, "legacy %d", &v) == 1) { ab_fx_legacy = v != 0; }
+    else if (sscanf(a, "style %d", &v) == 1) { if (v >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, v - 3); } else { ab_lockface_set_style((ab_face_style_t)v, -1); } }
+    else if (sscanf(a, "mood %d", &v) == 1) { ab_lockface_set_mood((ab_mood_t)v); }
+    else if (sscanf(a, "anim %d", &v) == 1) { ab_lockface_play((ab_anim_t)v); }
+    bsp_display_unlock();
+    ESP_LOGI(TAG, "serial: fx %s", a);
+}
 static void dbg_task(void *arg)
 {
     char line[32]; int n = 0;
@@ -440,6 +460,7 @@ static void dbg_task(void *arg)
                 if (!strcmp(line, "xz start")) { ESP_LOGI(TAG, "serial: start"); ab_xz_start(); }
                 else if (!strcmp(line, "xz stop")) { ESP_LOGI(TAG, "serial: stop"); ab_xz_stop(); }
                 else if (!strcmp(line, "xz tap")) { ESP_LOGI(TAG, "serial: tap"); ab_xz_tap(); }
+                else if (!strncmp(line, "fx ", 3)) { fx_cmd(line + 3); }
                 n = 0;
             } else if (n < (int)sizeof line - 1) line[n++] = (char)b[i];
         }
@@ -449,11 +470,12 @@ static void dbg_task(void *arg)
 void ab_xz_debug_hook(void)
 {
     static bool on; if (on) return; on = true;
-    xTaskCreatePinnedToCoreWithCaps(dbg_task, "xz_dbg", 3072, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(dbg_task, "xz_dbg", 4096, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
 }
 
 void ab_xz_start(void)
 {
+    ab_sfx_stop();   /* 0.4.8: one speaker, the conversation cuts any system sound at once */
     ensure_queue();
     if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }
     cmd(C_START);

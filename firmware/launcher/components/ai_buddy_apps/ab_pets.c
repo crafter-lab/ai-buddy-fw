@@ -16,8 +16,8 @@ static const ab_pet_t k_roster[] = {
     {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
     {"mascota", "Tu mascota"},
 };
-/* Skins that are drafted but not ready (Meta Muse, t1184u): kept in the roster sources and the private art, but left out of the lists
- * (Agentes ring, style selector). Define AB_PETS_SHOW_METAMUSE to bring it back. */
+/* Meta Muse was hidden in 0.4.7 until its art was approved (t1184u); approved 4-dic (t1198u), shown again in 0.4.8. Define
+ * AB_PETS_HIDE_METAMUSE to hide it. */
 #define AB_PETS_MAX 24
 static const ab_pet_t *s_src = k_roster;
 static int s_src_n = (int)(sizeof(k_roster) / sizeof(k_roster[0]));
@@ -28,7 +28,7 @@ static void build_view(void)
 {
     s_n = 0;
     for (int i = 0; i < s_src_n && s_n < AB_PETS_MAX; i++) {
-#if !defined(AB_PETS_SHOW_METAMUSE)
+#if defined(AB_PETS_HIDE_METAMUSE)
         if (s_src[i].id && !strcmp(s_src[i].id, "metamuse")) { continue; }
 #endif
         s_view[s_n++] = s_src[i];
@@ -46,6 +46,15 @@ const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
         if (p->patches[i].expr == ex && p->patches[i].row == row) { return p->patches[i].line; }
     }
     return p->rows[row];
+}
+
+const char *ab_pet_hd_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
+{
+    if (!p || !p->hd_rows || row < 0 || row >= p->hd_n) { return NULL; }
+    for (int i = 0; i < p->hd_n_patches; i++) {
+        if (p->hd_patches[i].expr == ex && p->hd_patches[i].row == row) { return p->hd_patches[i].line; }
+    }
+    return p->hd_rows[row];
 }
 
 int ab_pet_mine(void) { return ab_pets_count() - 1; }

@@ -27,10 +27,20 @@ typedef struct {
     const uint32_t *rgb;             /* one 0xRRGGBB per key */
     const ab_pet_patch_t *patches;   /* optional expression patches (NULL: same art for every expression) */
     int n_patches;
+    /* 0.4.8, optional: a finer grid for the full-screen Cara only (launcher and patio keep the 24 grid). hd_n cells per side
+     * (e.g. 48), hd_rows[hd_n] with the same palette keys, hd_patches lines of hd_n keys. aura != 0: the Cara draws the soft v4
+     * aura around the silhouette. */
+    int hd_n;
+    const char *const *hd_rows;
+    const ab_pet_patch_t *hd_patches;
+    int hd_n_patches;
+    int aura;
 } ab_pet_t;
 
 /* Row `row` of pet `p` for expression `ex` (patched or base); NULL when there is no art. */
 const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row);
+/* Same for the fine Cara grid (row < p->hd_n); NULL when the pet has none. */
+const char *ab_pet_hd_row(const ab_pet_t *p, ab_pet_expr_t ex, int row);
 /* 0xRRGGBB of palette key `k`; false for transparent/unknown keys. */
 bool ab_pet_key_rgb(const ab_pet_t *p, char k, uint32_t *rgb);
 /* Index of "Tu mascota" (last stop of the Agentes ring). */

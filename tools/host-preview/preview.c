@@ -8,6 +8,8 @@
 #include <string.h>
 #include <stdint.h>
 #include <zlib.h>
+#include <time.h>
+#include "ab_face_fx.h"
 #include "lvgl.h"
 #include "ab_lockface.h"
 #include "ab_pets.h"
@@ -24,9 +26,11 @@ static void rounder(lv_event_t *e)   /* same as the Waveshare BSP rounder */
     lv_area_t *a = (lv_area_t *)lv_event_get_param(e);
     a->x1 = (a->x1 >> 1) << 1; a->y1 = (a->y1 >> 1) << 1; a->x2 = ((a->x2 >> 1) << 1) + 1; a->y2 = ((a->y2 >> 1) << 1) + 1;
 }
+static uint64_t s_flush_px;   /* perf mode: pixels flushed in the current refresh */
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     const int w = a->x2 - a->x1 + 1;
+    s_flush_px += (uint64_t)w * (a->y2 - a->y1 + 1);
     for (int y = a->y1; y <= a->y2; y++) { memcpy(s_fb + y * W + a->x1, px + (size_t)(y - a->y1) * w * 2, (size_t)w * 2); }
     lv_display_flush_ready(d);
 }
@@ -58,6 +62,37 @@ static int write_png(const char *path)
     chunk(f, "IHDR", ih, 13); chunk(f, "IDAT", z, (uint32_t)zl); chunk(f, "IEND", NULL, 0); fclose(f); free(raw); free(z); return 0;
 }
 
+/* ---- perf mode (-P ms): proxy metrics of the smoothness work (0.4.8). Per refresh that redrew pixels: flushed px, the QSPI time
+ * they cost on the device (466x466 RGB565 over QSPI 40 MHz x 4 lines = 20 MB/s) and the host CPU time of the render. */
+static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+typedef struct { int n; double px, px_max, cpu, cpu_max; } perf_t;
+static int s_verify = 1, s_stale, s_stale_max; static uint16_t s_snap[W * H];
+static void perf_run(uint32_t ms, perf_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    for (uint32_t i = 0; i < ms; i += 5) {
+        s_ms += 5; s_flush_px = 0;
+        const double t0 = now_ms(); lv_timer_handler(); const double dt = now_ms() - t0;
+        const uint64_t fpx = s_flush_px;
+        if (s_flush_px && s_verify && (p->n % 7) == 3) {   /* partial redraw must equal a full redraw of the same state */
+            memcpy(s_snap, s_fb, (size_t)W * H * 2);
+            lv_obj_invalidate(lv_screen_active()); lv_refr_now(NULL);
+            int bad = 0; for (int k = 0; k < W * H; k++) { if (s_snap[k] != s_fb[k]) { bad++; } }
+            s_stale += bad; if (bad > s_stale_max) { s_stale_max = bad; }
+            if (bad && getenv("PV_DUMP")) { static int dn; char pth[64]; snprintf(pth, sizeof pth, "/Users/nuevousuario/build/gb-xfer/stale%d_a.png", dn); uint16_t *keep = s_fb; s_fb = s_snap; write_png(pth); s_fb = keep; snprintf(pth, sizeof pth, "/Users/nuevousuario/build/gb-xfer/stale%d_b.png", dn++); write_png(pth); }
+        }
+        s_flush_px = fpx;
+        if (s_flush_px) { p->n++; p->px += (double)s_flush_px; if (s_flush_px > p->px_max) { p->px_max = (double)s_flush_px; } p->cpu += dt; if (dt > p->cpu_max) { p->cpu_max = dt; } }
+    }
+}
+static void perf_print(const char *style, const char *mood, const char *mode, const perf_t *p, uint32_t ms)
+{
+    const double f = 2.0 / 20e6 * 1e3;   /* ms per px on the panel bus */
+    printf("%-14s %-12s %-6s frames %4d (%5.1f/s)  px/frame avg %6.0f max %6.0f (%3.0f%%)  flush est avg %5.1f max %5.1f ms  host cpu avg %5.2f max %5.2f ms\n",
+           style, mood, mode, p->n, p->n * 1000.0 / ms, p->n ? p->px / p->n : 0, p->px_max, p->px_max * 100.0 / (W * H),
+           p->n ? p->px / p->n * f : 0, p->px_max * f, p->n ? p->cpu / p->n : 0, p->cpu_max);
+}
+
 static const struct { const char *n; ab_mood_t m; } kMoods[] = {
     {"reposo", AB_MOOD_SOFT}, {"parpadeo", AB_MOOD_BLINK}, {"feliz", AB_MOOD_HAPPY}, {"risa", AB_MOOD_JOY}, {"escuchando", AB_MOOD_LISTENING},
     {"pensando", AB_MOOD_THINKING}, {"hablando", AB_MOOD_SPEAKING}, {"sueno", AB_MOOD_TIRED}, {"sorpresa", AB_MOOD_SURPRISED}, {"triste", AB_MOOD_SAD},
@@ -81,11 +116,12 @@ static void apply_style(const char *s)
 
 int main(int argc, char **argv)
 {
-    const char *style = NULL, *mood = NULL, *out = "."; long t_ms = -1, mood_ms = 2000, blink = 0; int level = 55, pos = 0, wait_ms = 900;
+    const char *style = NULL, *mood = NULL, *out = "."; long t_ms = -1, mood_ms = 2000, blink = 0; int level = 55, pos = 0, wait_ms = 900, perf_ms = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) { out = argv[++i]; }
         else if (!strcmp(argv[i], "-l") && i + 1 < argc) { level = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "-w") && i + 1 < argc) { wait_ms = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "-P") && i + 1 < argc) { perf_ms = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "-m") && i + 1 < argc) { mood_ms = atol(argv[++i]); }
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) { blink = atol(argv[++i]); }
         else if (pos == 0) { style = argv[i]; pos++; } else if (pos == 1) { mood = argv[i]; pos++; }
@@ -106,6 +142,21 @@ int main(int argc, char **argv)
     ab_lockface_hold_level(level);
     apply_style(style);
     step(300);
+    if (perf_ms > 0) {   /* each mood live for perf_ms (includes the change into it = the transition), legacy (0.4.7 path) then new */
+        for (int i = 0; i < NMOOD; i++) {
+            if (strcmp(mood, "all") && strcmp(mood, kMoods[i].n)) { continue; }
+            if (!strcmp(mood, "all") && !strcmp(kMoods[i].n, "enojado")) { continue; }
+            for (int lg = 1; lg >= 0; lg--) {
+                ab_fx_legacy = lg; perf_t p;
+                ab_lockface_set_mood(AB_MOOD_SOFT); step(600);
+                ab_lockface_set_mood(kMoods[i].m); perf_run((uint32_t)perf_ms, &p);
+                perf_print(style, kMoods[i].n, lg ? "0.4.7" : "0.4.8", &p, (uint32_t)perf_ms);
+                if (s_stale_max) { printf("  STALE PIXELS vs full redraw: total %d, worst frame %d\n", s_stale, s_stale_max); }
+                s_stale = s_stale_max = 0;
+            }
+        }
+        return 0;
+    }
     char path[512]; int n = 0;
     for (int i = 0; i < NMOOD; i++) {
         if (strcmp(mood, "all") && strcmp(mood, kMoods[i].n)) { continue; }
