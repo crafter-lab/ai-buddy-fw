@@ -41,6 +41,8 @@
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
+#include "ab_voice.hpp"
+#include "ab_xz.h"
 
 using namespace esp_brookesia;
 using esp_brookesia::systems::phone::Phone;
@@ -659,15 +661,19 @@ static void boot_btn_cb(lv_timer_t *)
     else if (pressed && down && !long_sent && (now - down_at) / 1000 >= 800) {
         long_sent = true;   /* flow sheet v3: BOOT hold = Home from anywhere (also leaves the lock screen) */
         ESP_UTILS_LOGI("BOOT hold -> Home");
+        if (voice::active()) { voice::stop(); }
         if (lock::locked()) { lock::unlock(); }
         s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
     }
     else if (!pressed && down) {
         down = false;
         int64_t ms = (now - down_at) / 1000;
-        if (ms >= 30 && ms < 800 && !lock::locked()) {   /* short: per-app action later; Home as in lock2.1 for now */
-            ESP_UTILS_LOGI("BOOT short press -> Home");
-            if (ring::visible()) { ring::home(); } else { s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
+        if (ms >= 30 && ms < 800) {   /* DECISIONS v4: on Home (Cara or the ring) BOOT short = talk to the Home agent */
+            if (voice::active()) { ESP_UTILS_LOGI("BOOT short -> voice tap"); voice::on_gesture(0, 0, 0); }
+            else if (lock::locked()) { if (lock::screen() == LOCK_FACE) { ESP_UTILS_LOGI("BOOT short on Cara -> talk"); voice::start(voice::FROM_LOCK); } }
+            else if (ring::visible() && ring::level() == 0) { ESP_UTILS_LOGI("BOOT short on Home -> talk"); voice::start(voice::FROM_RING); }
+            else if (ring::visible()) { ring::home(); }
+            else { ESP_UTILS_LOGI("BOOT short press -> Home"); s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
         }
     }
 }
@@ -681,6 +687,7 @@ void init_services()
     tzset();
     worker_start();
     nvs_shared_init();
+    if (s_nvs_ok) { flash_call([] { ab_xz_boot_load(); }); }   /* xiaozhi activation (uuid, websocket) from the shared nvs, read-only */
     flash_call([] {
         ext_init();
         const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);

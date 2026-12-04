@@ -91,3 +91,6 @@ CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
 # SquareLine UI helpers need lv_arc/lv_spinbox and the launcher has no SquareLine screens
 CONFIG_ESP_BROOKESIA_GUI_ENABLE_SQUARELINE=n
+# voice (0.4.2): TLS buffers in PSRAM so the xiaozhi websocket + OTA check leave internal RAM to the panel DMA
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y

@@ -9,6 +9,8 @@
 #include "esp_lib_utils.h"
 #include "esp_heap_caps.h"
 #include "ab_ring.hpp"
+#include <cstring>
+#include "ab_voice.hpp"
 #include "ab_icons.h"
 #include "ab_pets.h"
 #include "ab_lockscreen.hpp"
@@ -182,7 +184,11 @@ static void start_app(systems::base::App *app)
 void open()
 {
     if (s_level == CARD) { back(); return; }
-    if (s_level == AGENTS) { s_level = CARD; paint(); return; }
+    if (s_level == AGENTS) {
+        const ab_pet_t *pet = ab_pet(s_idx_ag);
+        if (pet && pet->id && !strcmp(pet->id, voice::home_agent())) { voice::start(voice::FROM_RING); return; }   /* xiaozhi talks */
+        s_level = CARD; paint(); return;
+    }
     switch (kMain[s_idx_main].act) {
     case A_SETTINGS: start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */

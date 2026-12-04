@@ -14,6 +14,7 @@
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
+#include "ab_voice.hpp"
 #include "ab_ring.hpp"
 #ifdef AB_QEMU
 #include "qemu/ab_qemu.h"
@@ -63,7 +64,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.1-ring (factory): pantalla de bloqueo + selector en anillo + Agentes (Asistente oculto hasta tener salida segura)");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.2-voice (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)");
 
 #ifdef AB_QEMU
     /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */
@@ -142,6 +143,7 @@ extern "C" void app_main(void)
 
         /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
         ai_buddy::lock::init(phone);
+        ai_buddy::voice::init();   /* above the lock: talking to xiaozhi on the Cara */
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {

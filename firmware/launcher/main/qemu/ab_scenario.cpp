@@ -12,6 +12,8 @@
 #include "ab_qemu.h"
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
+#include "ab_voice.hpp"
+#include "ab_xz.h"
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
 #include "nvs.h"
@@ -70,6 +72,37 @@ static void ring_phase()
     log_state("ring reloj"); ab_qemu_dump("38-ring-reloj-abre-carrusel");
     swipe_up(); ring_log("after reloj"); ring_reset();
 }
+static void voice_log(const char *what)
+{
+    ab_qemu_lock(-1);
+    ESP_LOGW("QEMU", "AB_VOICE %s active=%d xz=%d locked=%d screen=%d ring_visible=%d level=%d", what, ai_buddy::voice::active(), (int)ab_xz_state(),
+             ai_buddy::lock::locked(), ai_buddy::lock::screen(), ai_buddy::ring::visible(), ai_buddy::ring::level());
+    ab_qemu_unlock();
+}
+static void xz_state(ab_xz_state_t st) { ab_xz_sim_state(st); wait(700); }
+static void xz_text(ab_xz_ev_kind_t k, const char *t) { ab_xz_sim_text(k, t); wait(300); }
+/* 0.4.2-voice: xiaozhi from the Agentes ring and from the Cara; the scenario plays the server (QEMU has no network/audio) */
+static void voice_phase()
+{
+    ring_reset();
+    while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
+    ab_qemu_tap(233, 215); wait(900); ring_log("agentes for voice");             /* sub-ring, xiaozhi first */
+    ab_qemu_tap(233, 215); wait(900); voice_log("open xiaozhi"); ab_qemu_dump("40-voz-conectando");
+    xz_state(AB_XZ_LISTENING); voice_log("listening"); ab_qemu_dump("41-voz-escuchando");
+    xz_text(AB_XZ_EV_USER_TEXT, "\xC2\xBFQu\xC3\xA9 tiempo hace en Lima?");
+    xz_state(AB_XZ_THINKING); ab_qemu_dump("42-voz-pensando");
+    ab_xz_sim_text(AB_XZ_EV_EMOTION, "laughing"); wait(100);
+    xz_state(AB_XZ_SPEAKING);
+    xz_text(AB_XZ_EV_BOT_TEXT, "Nublado y 19 grados, como casi siempre en Lima.");
+    wait(600); voice_log("speaking"); ab_qemu_dump("43-voz-hablando");
+    ab_qemu_tap(233, 233); wait(700); voice_log("tap interrupts"); ab_qemu_dump("44-voz-interrumpe-escucha");
+    swipe_down(); wait(1500); voice_log("swipe down hangs up"); ab_qemu_dump("45-voz-colgar-vuelve-anillo");
+    pwr(); wait(1500);
+    ab_qemu_tap(233, 233, 900); wait(900); voice_log("long press cara"); ab_qemu_dump("46-voz-desde-cara");
+    xz_state(AB_XZ_LISTENING);
+    xz_state(AB_XZ_OFF); wait(1800); voice_log("session ended"); ab_qemu_dump("47-voz-fin-sigue-en-cara");
+    swipe_up(); ring_reset(); voice_log("back home");
+}
 static void log_state(const char *what)
 {
     ESP_LOGW("QEMU", "AB_STATE %s locked=%d screen=%d default=%d seconds=%d aod=%d", what,
@@ -110,6 +143,7 @@ static void phase1()
     ab_qemu_tap(233, 233); wait(250); ab_qemu_dump("15c-tap-cara-sonrie");
     wait(1500); log_state("after tap"); ab_qemu_dump("15d-tap-desbloquea-home");
     ring_phase();
+    voice_phase();
 
     if (ab_qemu_find_label("Ajustes", &x, &y)) { ab_qemu_tap(x, y - 70); } else { ESP_LOGE("QEMU", "AB_ICON Ajustes not found"); }
     wait(2500); ab_qemu_dump("16-ajustes-menu");

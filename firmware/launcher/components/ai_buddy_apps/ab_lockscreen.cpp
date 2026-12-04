@@ -8,6 +8,7 @@
 #define ESP_UTILS_LOG_TAG "AbLock"
 #include "esp_lib_utils.h"
 #include "ab_lockscreen.hpp"
+#include "ab_voice.hpp"
 #include "ab_lockface.h"
 #include "ab_pwr_sense.h"
 #include "ab_system.hpp"
@@ -144,13 +145,23 @@ static void tick_cb(lv_timer_t *)
     if (s_cur != sys::LOCK_USAGE) { push_time(); }
 }
 
+static bool s_long;   /* a long press on the Cara opened the voice: ignore its release */
 static void on_input(lv_event_t *e)
 {
     lv_indev_t *in = lv_indev_active();
     if (!in) { return; }
     const lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_PRESSED) { lv_indev_get_point(in, &s_p0); s_t0 = lv_tick_get(); }
+    if (code == LV_EVENT_PRESSED) { lv_indev_get_point(in, &s_p0); s_t0 = lv_tick_get(); s_long = false; }
+    else if (code == LV_EVENT_LONG_PRESSED) {
+        lv_point_t p; lv_indev_get_point(in, &p);
+        if (s_locked && s_cur == sys::LOCK_FACE && std::abs(p.x - s_p0.x) < kTapMax && std::abs(p.y - s_p0.y) < kTapMax) {
+            s_long = true;
+            ESP_UTILS_LOGI("lock: long press on Cara -> talk to %s", voice::home_agent());
+            voice::start(voice::FROM_LOCK);
+        }
+    }
     else if (code == LV_EVENT_RELEASED) {
+        if (s_long) { s_long = false; return; }
         lv_point_t p; lv_indev_get_point(in, &p);
         on_gesture(p.x - s_p0.x, p.y - s_p0.y, (int)lv_tick_elaps(s_t0));
     }
@@ -211,6 +222,7 @@ int screen() { return s_cur; }
 void on_pwr_short()
 {
     ESP_UTILS_LOGI("PWR short press -> lock screen");
+    if (voice::active()) { voice::stop(); }
     if (s_locked) {   /* already locked: back to the default screen with a small reaction */
         apply_screen(sys::lock_default());
         if (s_cur == sys::LOCK_FACE) { ab_lockface_play(AB_ANIM_JOY_HOP); }
@@ -251,6 +263,7 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
+    lv_obj_add_event_cb(s_root, on_input, LV_EVENT_LONG_PRESSED, nullptr);
 
     s_lf = ab_lockface_create(s_root);
     lv_obj_remove_flag(s_lf, LV_OBJ_FLAG_CLICKABLE);   /* the lock layer owns every touch */

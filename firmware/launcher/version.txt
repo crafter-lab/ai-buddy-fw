@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.4.1-ring
+ai-buddy-launcher-0.4.2-voice
