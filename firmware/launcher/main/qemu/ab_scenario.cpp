@@ -181,6 +181,25 @@ static void face_gallery()
 static void style_gallery()
 {
     char n[56];
+#if AB_FACE_GALLERY >= 3   /* only the last agent skin (Meta Muse): every expression, then its card in the style selector */
+    {
+        static const struct { ab_mood_t m; const char *n; } kP[] = { {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_BLINK, "parpadeo"}, {AB_MOOD_HAPPY, "feliz"},
+            {AB_MOOD_LISTENING, "escuchando"}, {AB_MOOD_THINKING, "pensando"}, {AB_MOOD_TIRED, "sueno"}, {AB_MOOD_SURPRISED, "sorpresa"},
+            {AB_MOOD_WINK, "guino"}, {AB_MOOD_HEART, "amor"}, {AB_MOOD_ANGRY, "enojado"} };
+        const int idx = ab_pets_count() - 2;
+        style_set(AB_STYLE_SKIN, idx); wait(500);
+        ab_qemu_lock(-1); ab_lockface_hold_level(55); ab_qemu_unlock();
+        for (int j = 0; j < (int)(sizeof(kP) / sizeof(kP[0])); j++) { mood(kP[j].m); wait(900); snprintf(n, sizeof n, "g-mm%02d-%s", j, kP[j].n); ab_qemu_dump(n); }
+        mood(AB_MOOD_SOFT);
+        ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1200);
+        ring_reset();
+        ab_qemu_lock(-1); for (int i = 0; i < 4; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(500);
+        ab_qemu_tap(233, 215); wait(900);
+        while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
+        ring_log("meta muse"); ab_qemu_dump("g-mm-selector");
+        return;
+    }
+#endif
     static const struct { int st; const char *n; } kS[] = { {AB_STYLE_V4, "v4"}, {AB_STYLE_GROK, "grok"}, {AB_STYLE_MINE, "mascota"} };
     static const struct { ab_mood_t m; const char *n; } kMo[] = { {AB_MOOD_SOFT, "reposo"}, {AB_MOOD_LISTENING, "escuchando"}, {AB_MOOD_THINKING, "pensando"},
                                                                  {AB_MOOD_FOCUSED, "concentrado"}, {AB_MOOD_HAPPY, "feliz"} };
