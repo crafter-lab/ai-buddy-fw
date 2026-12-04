@@ -22,7 +22,7 @@
 
 Made by [Ignacio Velásquez (TheVeller)](https://github.com/TheVeller).
 
-[![Launcher](https://img.shields.io/badge/launcher-0.4.2%20dev-2ee6a4?style=flat-square&labelColor=111111)](#-status) [![Board](https://img.shields.io/badge/board-ESP32--S3%20AMOLED%201.75C-111111?style=flat-square)](https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm) [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.5-111111?style=flat-square)](https://github.com/espressif/esp-idf) [![LVGL](https://img.shields.io/badge/LVGL-9.5-111111?style=flat-square)](https://lvgl.io) [![License](https://img.shields.io/badge/license-MIT-047857?style=flat-square&labelColor=111111)](LICENSE)
+[![Launcher](https://img.shields.io/badge/launcher-0.4.2-2ee6a4?style=flat-square&labelColor=111111)](CHANGELOG.md) [![Board](https://img.shields.io/badge/board-ESP32--S3%20AMOLED%201.75C-111111?style=flat-square)](https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm) [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.5-111111?style=flat-square)](https://github.com/espressif/esp-idf) [![LVGL](https://img.shields.io/badge/LVGL-9.5-111111?style=flat-square)](https://lvgl.io) [![License](https://img.shields.io/badge/license-MIT-047857?style=flat-square&labelColor=111111)](LICENSE)
 
 [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Build](docs/BUILD.md) · [QEMU](docs/QEMU.md) · [Flash and rollback](docs/FLASH-AND-ROLLBACK.md)
 
@@ -40,7 +40,7 @@ Voice is built to talk to [xiaozhi.me](https://xiaozhi.me). The on-device UI is 
 
 <img src="docs/screens/0.4.2/hero.png" width="900" alt="AI Buddy OS in QEMU: lock face, ring launcher, digital clock with weather, voice, and Música">
 
-<em>Screenshots and GIFs on this page are real framebuffer frames from the QEMU harness of launcher 0.4.2, still in development. The 0.4.2 source is coming soon. Not a mockup.</em>
+<em>Every still and GIF on this page is a real framebuffer frame from the QEMU harness, cropped to the 466 × 466 round panel. Not a mockup.</em>
 
 </div>
 
@@ -50,20 +50,18 @@ Phones are a lot of computer for a desk that only needs a face, a clock, a bit o
 
 It runs on the Waveshare ESP32-S3-Touch-AMOLED-1.75C: a 466 × 466 round screen, a speaker, two mics, and a battery. It boots into a face that blinks, looks around, and changes mood. Swipe up and a ring launcher opens. Turn your finger along the edge to move through the apps. Hold the face, or press BOOT, and the voice UI opens without leaving the OS. The live round trip with xiaozhi.me is still in testing on the device.
 
-Everything you see is drawn in code at runtime: the face, the icons, the clock, and the weather. The 0.4.2 image is about 1.7 MiB.
-
-The features below describe launcher 0.4.2, which is in development. Its source is coming soon. This repository currently holds the 0.3.0-base2 tree.
+Everything you see is drawn in code at runtime: the face, the icons, the clock, and the weather. The whole firmware image is about 1.7 MiB.
 
 | Feature | What you get |
 |---|---|
 | Face lock screen | Moods, blinks, gaze, and small animations. Five lock screens: face, analog, digital, usage, and always-on. |
 | Ring launcher | Thirteen stops on one ring, sized for a finger on a round bezel. **Agentes** opens a second ring. |
-| Voice | A native xiaozhi.me client (WebSocket, Opus at 16 kHz) is in the 0.4.2 launcher. The listening, thinking, and speaking UI works. The live round trip with xiaozhi.me is still in testing on the device. It reuses the device's existing activation and does not write credentials to logs. |
+| Voice | A native xiaozhi.me client (WebSocket, Opus at 16 kHz) is in the launcher. The listening, thinking, and speaking UI works. The live round trip with xiaozhi.me is still in testing on the device. It reuses the device's existing activation and never logs the token. |
 | Weather and time zone | IP geolocation through `ipwho.is` and current weather from Open-Meteo, refreshed every 30 minutes. No GPS and no API keys. Arequipa is the fallback. |
 | Wi-Fi that survives phone hotspots | WPA2 and WPA3 (SAE H2E), hidden networks, hotspots that sleep, maximum TX power, and clear error text. Logs show reason codes, never network names. |
-| Two languages | Español (default) and English, chosen in **Ajustes > Idioma**. All text lives in one table. The choice survives a reboot. |
+| Two languages | Español (default) and English, chosen in **Ajustes > Idioma**. All text lives in one table, `ab_strings.def`. The choice survives a reboot. |
 | Música | Play, pause, previous, and next, with built-in tunes rendered by a small synth. No files and no network. When voice is active it takes the speaker. |
-| Small by rule | Procedural art first. A size check fails the build on a new bitmap array or an image over the 1.75 MiB budget. |
+| Small by rule | Procedural art first. `scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget. |
 
 ## 🖼️ Screens
 
@@ -75,7 +73,7 @@ The features below describe launcher 0.4.2, which is in development. Its source 
 &nbsp;
 <img src="docs/screens/0.4.2/voice.gif" width="260" alt="Voice states: connecting, listening, thinking, and speaking">
 
-<em>Face, ring, and voice, animated from the QEMU tour of launcher 0.4.2 (in development, source coming soon).</em>
+<em>Face, ring, and voice, animated from the QEMU tour of launcher 0.4.2.</em>
 
 </div>
 
@@ -93,7 +91,7 @@ The features below describe launcher 0.4.2, which is in development. Its source 
 
 <img src="docs/screens/0.4.2/sheet-lang.png" width="900" alt="Español and English: Idioma, Language, Settings, and Music">
 
-<em>The same screens in Español and English. The language setting survives a reboot.</em>
+<em>The same screens in Español and English. The language setting is stored in nvs_ext and survives a reboot.</em>
 
 <img src="docs/screens/0.4.2/sheet-voice.png" width="900" alt="Voice sequence: Conectando, Escuchando, Pensando, and Hablando">
 
@@ -105,10 +103,10 @@ The features below describe launcher 0.4.2, which is in development. Its source 
 
 | | Name | Role | Status |
 |---|---|---|---|
-| <img src="docs/assets/logos/surface-lock.png" width="20" alt=""> | Lock face | Idle face, clocks, usage, and always-on | 0.4.2, source coming soon |
-| <img src="docs/assets/logos/surface-ring.png" width="20" alt=""> | Ring launcher | One-finger app ring and the Agentes sub-ring | 0.4.2, source coming soon |
+| <img src="docs/assets/logos/surface-lock.png" width="20" alt=""> | Lock face | Idle face, clocks, usage, and always-on | In 0.4.2 |
+| <img src="docs/assets/logos/surface-ring.png" width="20" alt=""> | Ring launcher | One-finger app ring and the Agentes sub-ring | In 0.4.2 |
 | <img src="docs/assets/logos/surface-voice.png" width="20" alt=""> | Voice | Native xiaozhi.me client on the face. The UI is in; the live round trip is not confirmed on hardware yet. | In testing on device |
-| <img src="docs/assets/logos/surface-music.png" width="20" alt=""> | Música | Built-in synth player, shared speaker | 0.4.2, source coming soon |
+| <img src="docs/assets/logos/surface-music.png" width="20" alt=""> | Música | Built-in synth player, shared speaker | In 0.4.2 |
 | <img src="docs/assets/logos/surface-bridge.png" width="20" alt=""> | Voice bridge | Host MCP server so the assistant can leave errands for desktop agents | Sources in this repo |
 | <img src="docs/assets/logos/surface-qemu.png" width="20" alt=""> | QEMU harness | Scripted UI tour and framebuffer-to-PNG checks before a flash | Sources in this repo |
 
@@ -116,7 +114,7 @@ The features below describe launcher 0.4.2, which is in development. Its source 
 
 - Not a phone OS, and not a skin over stock xiaozhi-esp32. The assistant runs inside this OS.
 - Not a cloud service. This repository is the on-device system and the host-side bridge. The voice model stays behind xiaozhi.me.
-- Not a place to store flash dumps, serial logs, `.env` files, credentials, Wi-Fi names, or firmware copied from other devices.
+- Not a place to store flash backups, tokens, Wi-Fi names, serial logs, or firmware copied from other devices.
 
 ## 🏗️ How it works / Architecture
 
@@ -153,33 +151,30 @@ Pinned versions and what is vendored live in [docs/UPSTREAMS.md](docs/UPSTREAMS.
 
 ## 📊 Status
 
-This repository currently holds launcher **0.3.0-base2**, which is flashed to the `factory` slot. The screenshots on this page are from launcher **0.4.2**, which is in development. The 0.4.2 source is coming soon.
-
-The 0.4.2 build is clean in QEMU and has been flashed for device testing. The lock face, ring, clocks, weather, language picker, and Música are in that build. The voice UI ships in the same image; the live round trip with xiaozhi.me is still in testing on the device.
+Launcher **0.4.2** is built, clean in QEMU, and flashed to the `factory` slot. The lock face, ring, clocks, weather, language picker, and Música are in that build. The voice UI ships in the same image; the live round trip with xiaozhi.me is still in testing on the device.
 
 | Phase | State |
 |---|---|
-| 0.3.0-base2 in this repository | Flashed to factory |
-| Lock face, ring, idioma, weather, Música | 0.4.2 in development, source coming soon |
+| Base OS, lock face, ring, idioma, weather, Música | In 0.4.2 |
 | Native voice client in the launcher | In testing on device |
 | Tilt navigation and raise-to-wake with the IMU | Next |
 | Mac companion app, BLE pairing | Next |
 | More apps (breathing, terminal, reader) | Later, see the roadmap |
 
-The phase plan is in [docs/ROADMAP.md](docs/ROADMAP.md). The companion will keep credentials on the Mac, and any outside action will need a tap on the device.
+The phase plan is in [docs/ROADMAP.md](docs/ROADMAP.md). The companion will keep tokens in the Keychain, and any outside action will need a tap on the device.
 
 ## 🚀 Quick start
 
-This clone builds the tree that is in the repository today (launcher 0.3.0-base2). You need Docker. The build uses the `espressif/idf:v5.5.5` image, so you do not install ESP-IDF yourself.
+You need Docker. The build uses the `espressif/idf:v5.5.5` image, so you do not install ESP-IDF yourself.
 
 ```sh
 git clone https://github.com/crafter-lab/ai-buddy-fw.git
 cd ai-buddy-fw
+scripts/wtbuild.sh "$PWD" main          # firmware image + size check
+scripts/wtq3.sh "$PWD" demo 480         # same sources in QEMU, frames decoded to PNG
 ```
 
-Then follow [docs/BUILD.md](docs/BUILD.md) to compile, and [docs/QEMU.md](docs/QEMU.md) to boot the image in QEMU.
-
-The 0.4.2 source shown in the screenshots is coming soon.
+Details are in [docs/QEMU.md](docs/QEMU.md).
 
 To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. The OS lives in the `factory` slot at `0x410000`. Back up the whole flash before you write anything.
 
@@ -196,7 +191,7 @@ To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. T
 | Voice | xiaozhi websocket v1, Opus 16 kHz |
 | Weather | ipwho.is and Open-Meteo |
 | Build | Docker image `espressif/idf:v5.5.5` |
-| Harness | `qemu-system-xtensa`, sources in `qemu/` |
+| Harness | `qemu-system-xtensa`, scripts in `scripts/` and `qemu/` |
 
 ### Requirements
 
@@ -212,23 +207,23 @@ To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. T
 - [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) flash and rollback procedures
 - [docs/UPSTREAMS.md](docs/UPSTREAMS.md) pinned upstreams and what is vendored
 - [docs/BRIDGE.md](docs/BRIDGE.md) voice bridge
-- [CHANGELOG.md](CHANGELOG.md) history of the tree in this repository
+- [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 🗂️ Repository map
 
 ```
-firmware/launcher/     the OS: main/, components/ai_buddy_apps/, tools/
+firmware/launcher/     the OS: main/, components/ai_buddy_apps/, tools/, tests/
 firmware/partitions/   partition table Q (32 MB)
 qemu/                  QEMU run script, framebuffer decoder, harness patch
 bridge/                MCP bridge that lets the assistant leave errands for desktop agents
 dist/                  SHA256SUMS and IMAGE-INFO.txt for each image (binaries go to Releases)
 docs/                  roadmap, build, QEMU, flash and rollback, upstreams, screens
-scripts/               helper scripts in this tree
+scripts/               build, QEMU, and size-check scripts
 ```
 
 ## ⛔ What this repo never holds
 
-Flash dumps, serial logs, `.env` files, credentials, Wi-Fi names, and firmware binaries.
+Flash backups, serial logs, `.env` files, tokens, Wi-Fi names, and firmware binaries.
 It also holds no code, art, or binaries from third-party devices that were used as design references.
 
 ## 🏷️ Topics / search keywords
@@ -237,9 +232,9 @@ It also holds no code, art, or binaries from third-party devices that were used 
 
 ## 🤝 Contributing
 
-Issues and pull requests are welcome, especially for docs and QEMU coverage. Please read [docs/ROADMAP.md](docs/ROADMAP.md) first.
+Issues and pull requests are welcome, especially for docs, QEMU coverage, and size budget. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ROADMAP.md](docs/ROADMAP.md) first.
 
-Two rules matter more than the rest: draw UI in code instead of shipping bitmaps, and do not write to the device without a clear go-ahead.
+Two rules matter more than the rest: draw UI in code instead of shipping bitmaps, and do not write to the device without a clear go-ahead. Run `scripts/check-size.sh` and the QEMU harness before you open a PR.
 
 ## 📄 License
 

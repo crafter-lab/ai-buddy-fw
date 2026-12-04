@@ -1,6 +1,13 @@
+set(MAIN_SRCS main.cpp)
+if(AB_QEMU)   # QEMU harness (scripts/wtq3.sh): virtual display + scripted scenario, never part of a release build
+    list(APPEND MAIN_SRCS qemu/ab_qemu.cpp qemu/ab_scenario.cpp)
+endif()
 idf_component_register(
-    SRCS "main.cpp"
+    SRCS ${MAIN_SRCS}
     INCLUDE_DIRS ".")
+if(AB_QEMU)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_QEMU=1)
+endif()
 
 target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)
 

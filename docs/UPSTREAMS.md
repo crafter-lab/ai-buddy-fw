@@ -5,7 +5,7 @@ Our own code is tracked as source (launcher) or as patches (xiaozhi, QEMU harnes
 | Upstream | Pinned | Where it lived on the dev Mac | How we track it |
 |---|---|---|---|
 | [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) | `49b4380b3faa0ceadd28a3e78aaf0f311c46c57e` (v2.5.2, "ci: add manual full-matrix firmware release workflow (#2302)") | `work/xiaozhi-175c-es*`, `src/xiaozhi-esp32` | `firmware/xiaozhi/0001-*.patch` applies on the pin |
-| [espressif/esp-brookesia](https://github.com/espressif/esp-brookesia) `brookesia_core` | version `0.6.0-beta2`; git tree id of the vendored directory in the dev tree: `8a99d9c743e5eb4581650f0503d56125330645a4` | `work/launcher-175c-q-min/components/brookesia_core` (472 files, 47 MB, unmodified copy) | **Not tracked.** Restore it into `firmware/launcher/components/brookesia_core` (see below) |
+| [espressif/esp-brookesia](https://github.com/espressif/esp-brookesia) `brookesia_core` | version `0.6.0-beta2`, commit `5794458c96cad0f8ea639f67351d0ecca9b54500` (2025-10-28), directory `core/brookesia_core` (git tree `e8aeefc59ccfe2e953e127b9005c944d2273ba29`) | `work/launcher-175c-q-min/components/brookesia_core` (472 files, 47 MB) | **Not tracked, rebuilt by script**: upstream commit + `firmware/launcher/patches/0001` (Waveshare 1.75C variant) + `0002` (slim default stylesheet). `bash firmware/launcher/tools/restore-brookesia.sh` |
 | LVGL | `lvgl/lvgl 9.5.0` | IDF component manager | `firmware/launcher/main/idf_component.yml` + `dependencies.lock` |
 | Waveshare BSP | `waveshare/esp32_s3_touch_amoled_1_75c ^3.0.0` | IDF component manager | same |
 | [waveshareteam/ESP32-S3-Touch-AMOLED-1.75C](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75C) | `c2f5ee1` (factory firmware 20261031) | `src/ws-amoled-175c` | reference only |
@@ -15,10 +15,13 @@ Our own code is tracked as source (launcher) or as patches (xiaozhi, QEMU harnes
 
 ## Restoring brookesia_core
 
-The launcher's `dependencies.lock` points at a local path for `brookesia_core 0.6.0-beta2`. To rebuild from a clean clone,
-put an unmodified copy of that component at `firmware/launcher/components/brookesia_core`
-(its tree id is above, so `git rev-parse HEAD:components/brookesia_core` in the original tree must equal it).
-Decision pending: attach a `brookesia_core-0.6.0-beta2.tar.zst` to a GitHub Release, or re-fetch from upstream.
+`brookesia_core` is not in the IDF component registry (the registry only has the later `esp-brookesia` 0.5.x line) and upstream master no longer has `core/brookesia_core`, but the commit above still has it. A clean clone therefore does:
+
+```sh
+bash firmware/launcher/tools/restore-brookesia.sh   # clones espressif/esp-brookesia (blobless), checks the tree id, applies patches/*.patch
+```
+
+The earlier note "unmodified copy" was inexact: the dev tree was upstream `5794458` plus 14 modified files (the Waveshare 1.75C variant, now `0001`). `dependencies.lock` no longer carries a `type: local` entry for it (the component comes from `components/`, which is git-ignored). No tarball in a Release is needed.
 
 ## Not included on purpose
 

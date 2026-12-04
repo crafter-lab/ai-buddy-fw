@@ -16,8 +16,10 @@
 #include "esp_lib_utils.h"
 #include "ai_buddy_apps.hpp"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
+#include "ab_lockscreen.hpp"
 
-extern "C" const lv_image_dsc_t ab_icon_ajustes_112;
+#include "ab_icons.h"
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -29,7 +31,8 @@ namespace ai_buddy {
 static lv_obj_t *s_confirm = nullptr;   /* armed "Olvidar" button on the Guardadas page */
 
 static constexpr uint32_t kBg = 0x000000, kRow = 0x1A2230, kRowPr = 0x2A3446, kText = 0xFFFFFF, kDim = 0x9CA3AF,
-                          kAccent = 0x38BDF8, kOk = 0x5CF08A, kWarn = 0xFFB020, kErr = 0xF87171;
+                          kOk = 0x5CF08A, kWarn = 0xFFB020, kErr = 0xFF453A;
+static uint32_t kAccent = 0x2EE6A6;   /* Ajustes > Color (default Lima), refreshed in show() */
 
 static lv_obj_t *label(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c)
 {
@@ -81,6 +84,9 @@ static lv_obj_t *column(lv_obj_t *p, int w, int h, int y)
     return c;
 }
 
+static lv_obj_t *s_lk_btn[4];     /* Ajustes > Pantalla de bloqueo: default-screen rows (valid only on Page::LOCK) */
+static lv_obj_t *s_lk_err;        /* "No se pudo guardar" notice on Page::LOCK */
+
 /* ---------------------------------------------------------------- app */
 SettingsApp *SettingsApp::_instance = nullptr;
 SettingsApp *SettingsApp::requestInstance() { if (!_instance) { _instance = new SettingsApp(); } return _instance; }
@@ -119,6 +125,7 @@ bool SettingsApp::close(void)
     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
     _page = _status = _list = _ta = _sw = nullptr;
     s_confirm = nullptr;
+    s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = Page::MENU;
     return true;
 }
@@ -149,36 +156,45 @@ void SettingsApp::show(Page p)
     if (!_page) { return; }
     lv_obj_clean(_page);
     _status = _list = _ta = _sw = nullptr;
+    s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = p;
+    kAccent = sys::accent();
     switch (p) {
     case Page::MENU:     buildMenu(); break;
     case Page::WIFI:     buildWifi(); break;
     case Page::PASSWORD: buildPassword(); break;
     case Page::SAVED:    buildSaved(); break;
     case Page::DISPLAY:  buildDisplay(); break;
+    case Page::LOCK:     buildLock(); break;
     case Page::SOUND:    buildSound(); break;
+    case Page::COLOR:    buildColor(); break;
     case Page::ABOUT:    buildAbout(); break;
+    case Page::LANGUAGE: buildLanguage(); break;
     }
 }
 
 /* ---------------------------------------------------------------- menu */
-struct MenuItem { const char *symbol; const char *text; SettingsApp::Page page; };
+struct MenuItem { const char *symbol; int text; SettingsApp::Page page; };
 static const MenuItem kMenu[] = {
-    {LV_SYMBOL_WIFI, "Wi-Fi", SettingsApp::Page::WIFI},
-    {LV_SYMBOL_EYE_OPEN, "Pantalla", SettingsApp::Page::DISPLAY},
-    {LV_SYMBOL_VOLUME_MAX, "Sonido", SettingsApp::Page::SOUND},
-    {LV_SYMBOL_LIST, "Acerca de", SettingsApp::Page::ABOUT},
+    {LV_SYMBOL_WIFI, T_WIFI, SettingsApp::Page::WIFI},
+    {LV_SYMBOL_EYE_OPEN, T_DISPLAY, SettingsApp::Page::DISPLAY},
+    {LV_SYMBOL_IMAGE, T_LOCKSCREEN, SettingsApp::Page::LOCK},
+    {LV_SYMBOL_VOLUME_MAX, T_SOUND, SettingsApp::Page::SOUND},
+    {LV_SYMBOL_REFRESH, T_GYRO, SettingsApp::Page::MENU},   /* switch row, no page */
+    {LV_SYMBOL_TINT, T_COLOR, SettingsApp::Page::COLOR},
+    {LV_SYMBOL_KEYBOARD, T_LANGUAGE, SettingsApp::Page::LANGUAGE},
+    {LV_SYMBOL_LIST, T_ABOUT, SettingsApp::Page::ABOUT},
 };
 
 void SettingsApp::buildMenu()
 {
-    title(_page, "Ajustes", this, false);
-    lv_obj_t *col = column(_page, 320, 320, 100);
+    title(_page, tr(T_SETTINGS), this, false);
+    lv_obj_t *col = column(_page, 320, 312, 96);
     for (const auto &m : kMenu) {
-        lv_obj_t *r = row(col, 320, 64);
+        lv_obj_t *r = row(col, 320, 56);
         lv_obj_t *s = sym(r, m.symbol, kAccent);
         lv_obj_align(s, LV_ALIGN_LEFT_MID, 22, 0);
-        lv_obj_t *l = label(r, m.text, &ab_font_hanken_22, kText);
+        lv_obj_t *l = label(r, tr(m.text), &ab_font_hanken_22, kText);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 62, 0);
         if (m.page == Page::WIFI) {
             _status = label(r, "", &ab_font_hanken_14, kDim);
@@ -186,6 +202,23 @@ void SettingsApp::buildMenu()
             lv_label_set_long_mode(_status, LV_LABEL_LONG_DOT);
             lv_obj_set_style_text_align(_status, LV_TEXT_ALIGN_RIGHT, 0);
             lv_obj_align(_status, LV_ALIGN_RIGHT_MID, -18, 0);
+        }
+        if (m.page == Page::MENU) {   /* Giroscopio: on/off switch in the list itself (flow sheet v3, nvs_ext "gyro") */
+            lv_obj_t *sw = lv_switch_create(r);
+            lv_obj_set_size(sw, 56, 30);
+            lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -18, 0);
+            lv_obj_set_style_bg_color(sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+            if (sys::gyro_enabled()) { lv_obj_add_state(sw, LV_STATE_CHECKED); }
+            lv_obj_add_event_cb(sw, [](lv_event_t *e) {
+                sys::set_gyro_enabled(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED));
+            }, LV_EVENT_VALUE_CHANGED, nullptr);
+            lv_obj_add_event_cb(r, [](lv_event_t *e) {   /* tapping the row toggles too */
+                lv_obj_t *sw2 = lv_obj_get_child((lv_obj_t *)lv_event_get_current_target(e), -1);
+                if (!sw2) { return; }
+                if (lv_obj_has_state(sw2, LV_STATE_CHECKED)) { lv_obj_remove_state(sw2, LV_STATE_CHECKED); } else { lv_obj_add_state(sw2, LV_STATE_CHECKED); }
+                lv_obj_send_event(sw2, LV_EVENT_VALUE_CHANGED, nullptr);
+            }, LV_EVENT_CLICKED, nullptr);
+            continue;
         }
         lv_obj_add_event_cb(r, [](lv_event_t *e) {
             auto *self = SettingsApp::requestInstance();
@@ -196,7 +229,7 @@ void SettingsApp::buildMenu()
 }
 
 /* ---------------------------------------------------------------- Wi-Fi */
-static const char *bars(int rssi) { return rssi > -60 ? "Excelente" : rssi > -72 ? "Buena" : "Débil"; }
+static const char *bars(int rssi) { return tr(rssi > -60 ? T_SIG_GOOD : rssi > -72 ? T_SIG_OK : T_SIG_WEAK); }
 
 void SettingsApp::refreshWifiStatus()
 {
@@ -207,28 +240,28 @@ void SettingsApp::refreshWifiStatus()
     char txt[96];
     const WifiState st = sys::wifi_state();
     switch (st) {
-    case WifiState::OFF:        snprintf(txt, sizeof(txt), "Apagado"); break;
-    case WifiState::SCANNING:   snprintf(txt, sizeof(txt), "Buscando redes…"); c = kAccent; break;
-    case WifiState::CONNECTING: snprintf(txt, sizeof(txt), "Conectando…"); c = kWarn; break;
+    case WifiState::OFF:        snprintf(txt, sizeof(txt), "%s", tr(T_WF_OFF)); break;
+    case WifiState::SCANNING:   snprintf(txt, sizeof(txt), "%s", tr(T_WF_SCANNING)); c = kAccent; break;
+    case WifiState::CONNECTING: snprintf(txt, sizeof(txt), "%s", tr(T_WF_CONNECTING)); c = kWarn; break;
     case WifiState::FAILED:     sys::wifi_fail_reason(txt, sizeof(txt)); c = kErr; break;
     case WifiState::CONNECTED:
         if (sys::wifi_connected_ssid(ss, sizeof(ss))) {
             if (_cur == Page::MENU) { snprintf(txt, sizeof(txt), "%s", ss); }
-            else if (sys::wifi_ip(ip, sizeof(ip))) { snprintf(txt, sizeof(txt), "Conectado a %s · %s", ss, bars(sys::wifi_rssi())); }
-            else { snprintf(txt, sizeof(txt), "Conectado a %s", ss); }
-        } else { snprintf(txt, sizeof(txt), "Conectado"); }
+            else if (sys::wifi_ip(ip, sizeof(ip))) { snprintf(txt, sizeof(txt), tr(T_WF_CONNECTED_TO_SIG), ss, bars(sys::wifi_rssi())); }
+            else { snprintf(txt, sizeof(txt), tr(T_WF_CONNECTED_TO), ss); }
+        } else { snprintf(txt, sizeof(txt), "%s", tr(T_WF_CONNECTED)); }
         c = kOk; break;
-    default:                    snprintf(txt, sizeof(txt), "Sin conexión"); break;
+    default:                    snprintf(txt, sizeof(txt), "%s", tr(T_WF_DISCONNECTED)); break;
     }
-    if (!sys::nvs_ok() && _cur == Page::WIFI) { strlcat(txt, " · no se puede guardar", sizeof(txt)); }
-    else if (st == WifiState::CONNECTED && sys::wifi_save_failed()) { strlcat(txt, " · no guardada", sizeof(txt)); }
+    if (!sys::nvs_ok() && _cur == Page::WIFI) { strlcat(txt, tr(T_WF_NO_SAVE), sizeof(txt)); }
+    else if (st == WifiState::CONNECTED && sys::wifi_save_failed()) { strlcat(txt, tr(T_WF_NOT_SAVED), sizeof(txt)); }
     lv_label_set_text(_status, txt);
     lv_obj_set_style_text_color(_status, lv_color_hex(c), 0);
 }
 
 void SettingsApp::buildWifi()
 {
-    title(_page, "Wi-Fi", this, true);
+    title(_page, tr(T_WIFI), this, true);
     _sw = lv_switch_create(_page);
     lv_obj_set_size(_sw, 64, 34);
     lv_obj_align(_sw, LV_ALIGN_TOP_MID, 124, 40);
@@ -250,10 +283,10 @@ void SettingsApp::buildWifi()
     _list = column(_page, 330, 236, 124);
     lv_obj_add_flag(_list, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *scan = button(_page, "Buscar", 124, 46, kRow, kText);
+    lv_obj_t *scan = button(_page, tr(T_SCAN), 124, 46, kRow, kText);
     lv_obj_align(scan, LV_ALIGN_TOP_MID, -68, 372);
     lv_obj_add_event_cb(scan, [](lv_event_t *) { sys::wifi_scan_start(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *saved = button(_page, "Guardadas", 124, 46, kRow, kText);
+    lv_obj_t *saved = button(_page, tr(T_SAVED), 124, 46, kRow, kText);
     lv_obj_align(saved, LV_ALIGN_TOP_MID, 68, 372);
     lv_obj_add_event_cb(saved, [](lv_event_t *e) {
         static_cast<SettingsApp *>(lv_event_get_user_data(e))->show(Page::SAVED);
@@ -276,14 +309,14 @@ void SettingsApp::refreshWifiList()
     _seen_gen = gen;
     lv_obj_clean(_list);
     if (!sys::wifi_enabled()) {
-        lv_obj_t *l = label(_list, "Wi-Fi apagado", &ab_font_hanken_16, kDim);
+        lv_obj_t *l = label(_list, tr(T_WF_IS_OFF), &ab_font_hanken_16, kDim);
         (void)l;
         return;
     }
     sys::ApInfo aps[16];
     int n = sys::wifi_scan_results(aps, 16);
     if (n == 0) {
-        label(_list, gen == 0 ? "Buscando redes…" : "No se encontraron redes", &ab_font_hanken_16, kDim);
+        label(_list, gen == 0 ? tr(T_WF_SCANNING) : tr(T_NO_NETS), &ab_font_hanken_16, kDim);
         return;
     }
     for (int i = 0; i < n; i++) {
@@ -298,7 +331,7 @@ void SettingsApp::refreshWifiList()
         lv_obj_set_width(nm, 220);
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
         lv_obj_align(nm, LV_ALIGN_LEFT_MID, 52, -9);
-        lv_obj_t *sub = label(r, aps[i].saved ? "Guardada" : (aps[i].secure ? "Protegida" : "Abierta"),
+        lv_obj_t *sub = label(r, aps[i].saved ? tr(T_NET_SAVED) : (aps[i].secure ? tr(T_NET_SECURE) : tr(T_NET_OPEN)),
                               &ab_font_hanken_14, aps[i].saved ? kAccent : kDim);
         lv_obj_align(sub, LV_ALIGN_LEFT_MID, 52, 14);
         lv_obj_add_event_cb(r, [](lv_event_t *e) {
@@ -315,7 +348,7 @@ void SettingsApp::refreshWifiList()
 void SettingsApp::buildPassword()
 {
     title(_page, _target, this, true);
-    lv_obj_t *hint = label(_page, "Contraseña", &ab_font_hanken_16, kDim);
+    lv_obj_t *hint = label(_page, tr(T_PASSWORD), &ab_font_hanken_16, kDim);
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 92);
     _ta = lv_textarea_create(_page);
     lv_obj_set_size(_ta, 300, 52);
@@ -350,7 +383,8 @@ void SettingsApp::buildPassword()
         if (self->_ta) { lv_textarea_set_text(self->_ta, ""); }
         self->show(Page::WIFI);
     }, LV_EVENT_CANCEL, this);
-    lv_obj_t *ok = label(_page, "Pulsa  " LV_SYMBOL_OK "  para conectar", &lv_font_montserrat_14, kDim);
+    char okb[64]; snprintf(okb, sizeof okb, tr(T_PRESS_TO_CONNECT), LV_SYMBOL_OK);
+    lv_obj_t *ok = label(_page, okb, &lv_font_montserrat_14, kDim);
     lv_obj_align(ok, LV_ALIGN_TOP_MID, 0, 392);
 }
 
@@ -358,14 +392,14 @@ static sys::SavedAp s_saved[10];
 
 void SettingsApp::buildSaved()
 {
-    title(_page, "Guardadas", this, true);
-    _status = label(_page, "Compartidas con el asistente", &ab_font_hanken_14, kDim);
+    title(_page, tr(T_SAVED), this, true);
+    _status = label(_page, tr(T_SHARED_WITH_ASSISTANT), &ab_font_hanken_14, kDim);
     lv_obj_align(_status, LV_ALIGN_TOP_MID, 0, 92);
     lv_obj_t *col = column(_page, 330, 290, 122);
     lv_obj_add_flag(col, LV_OBJ_FLAG_SCROLLABLE);
     s_confirm = nullptr;
     int n = sys::wifi_saved(s_saved, 10);
-    if (n == 0) { label(col, sys::nvs_ok() ? "No hay redes guardadas" : "No se puede leer la memoria", &ab_font_hanken_16, kDim); return; }
+    if (n == 0) { label(col, sys::nvs_ok() ? tr(T_NO_SAVED_NETS) : tr(T_CANT_READ_MEM), &ab_font_hanken_16, kDim); return; }
     for (int i = 0; i < n; i++) {
         lv_obj_t *r = row(col, 320, 58);
         lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
@@ -373,15 +407,15 @@ void SettingsApp::buildSaved()
         lv_obj_set_width(nm, 180);
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
         lv_obj_align(nm, LV_ALIGN_LEFT_MID, 18, 0);
-        lv_obj_t *b = button(r, "Olvidar", 104, 40, 0x3B1A1A, kErr);
+        lv_obj_t *b = button(r, tr(T_FORGET), 104, 40, 0x3B1A1A, kErr);
         lv_obj_align(b, LV_ALIGN_RIGHT_MID, -10, 0);
         lv_obj_add_event_cb(b, [](lv_event_t *e) {
             lv_obj_t *btn = lv_event_get_target_obj(e);
             auto *ap = static_cast<sys::SavedAp *>(lv_event_get_user_data(e));
             if (s_confirm != btn) {             /* first tap arms, second tap forgets */
-                if (s_confirm && lv_obj_is_valid(s_confirm)) { lv_label_set_text(lv_obj_get_child(s_confirm, 0), "Olvidar"); }
+                if (s_confirm && lv_obj_is_valid(s_confirm)) { lv_label_set_text(lv_obj_get_child(s_confirm, 0), tr(T_FORGET)); }
                 s_confirm = btn;
-                lv_label_set_text(lv_obj_get_child(btn, 0), "¿Seguro?");
+                lv_label_set_text(lv_obj_get_child(btn, 0), tr(T_SURE));
                 return;
             }
             sys::wifi_forget(ap->ssid);
@@ -411,9 +445,9 @@ static lv_obj_t *slider_page(lv_obj_t *page, const char *what, int min, int max,
 
 void SettingsApp::buildDisplay()
 {
-    title(_page, "Pantalla", this, true);
+    title(_page, tr(T_DISPLAY), this, true);
     lv_obj_t *v;
-    lv_obj_t *s = slider_page(_page, "Brillo", 10, 100, sys::brightness(), &v);
+    lv_obj_t *s = slider_page(_page, tr(T_BRIGHTNESS), 10, 100, sys::brightness(), &v);
     lv_obj_add_event_cb(s, [](lv_event_t *e) {
         lv_event_code_t code = lv_event_get_code(e);   /* COUNCIL-B1 #2: never LV_EVENT_DELETE / draw events */
         if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED) { return; }
@@ -421,18 +455,134 @@ void SettingsApp::buildDisplay()
         int val = lv_slider_get_value(sl);
         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
         if (code == LV_EVENT_RELEASED) { sys::set_brightness(val); }
-        else { bsp_display_brightness_set(val); }
+        else {
+#ifndef AB_QEMU
+            bsp_display_brightness_set(val);
+#endif
+        }
     }, LV_EVENT_ALL, v);
-    lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
+    lv_obj_t *n = label(_page, tr(T_LAUNCHER_ONLY), &ab_font_hanken_14, kDim);
     lv_obj_align(n, LV_ALIGN_CENTER, 0, 90);
+}
+
+/* ---------------------------------------------------------------- pantalla de bloqueo (0.4.0-lock3) */
+static void paint_lock_choice(int sel)
+{
+    for (int i = 0; i < 4; i++) {
+        if (!s_lk_btn[i]) { continue; }
+        lv_obj_set_style_bg_color(s_lk_btn[i], lv_color_hex(i == sel ? kAccent : kRow), 0);
+        lv_obj_t *l = lv_obj_get_child(s_lk_btn[i], 0);
+        if (l) { lv_obj_set_style_text_color(l, lv_color_hex(i == sel ? 0x001018 : kText), 0); }
+    }
+}
+
+static void lock_saved(bool ok)
+{
+    if (!s_lk_err) { return; }
+    if (ok) { lv_obj_add_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN); }
+}
+
+static lv_obj_t *switch_row(lv_obj_t *page, const char *text, int y, bool on, lv_event_cb_t cb)
+{
+    lv_obj_t *r = row(page, 300, 52);
+    lv_obj_align(r, LV_ALIGN_TOP_MID, 0, y);
+    lv_obj_t *l = label(r, text, &ab_font_hanken_22, kText);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 24, 0);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 60, 32);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(kAccent), (lv_style_selector_t)LV_PART_INDICATOR | LV_STATE_CHECKED);
+    if (on) { lv_obj_add_state(sw, LV_STATE_CHECKED); }
+    lv_obj_add_event_cb(sw, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return sw;
+}
+
+void SettingsApp::buildLock()
+{
+    title(_page, tr(T_LOCK), this, true);
+    lv_obj_t *cap = label(_page, tr(T_SCREEN_WHEN_LOCKED), &ab_font_hanken_14, kDim);
+    lv_obj_align(cap, LV_ALIGN_TOP_MID, 0, 86);
+    const char *const kNames[4] = {tr(T_FACE), tr(T_ANALOG), tr(T_DIGITAL), tr(T_USAGE)};
+    for (int i = 0; i < 4; i++) {
+        s_lk_btn[i] = button(_page, kNames[i], 146, 46, kRow, kText);
+        lv_obj_align(s_lk_btn[i], LV_ALIGN_TOP_MID, (i % 2) ? 77 : -77, 110 + (i / 2) * 54);
+        lv_obj_add_event_cb(s_lk_btn[i], [](lv_event_t *e) {
+            int sel = (int)(intptr_t)lv_event_get_user_data(e);
+            lock_saved(sys::set_lock_default(sel));
+            paint_lock_choice(sel);
+        }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    paint_lock_choice(sys::lock_default());
+    _sw = switch_row(_page, tr(T_SECONDS), 226, sys::clock_seconds(), [](lv_event_t *e) {
+        lock_saved(sys::set_clock_seconds(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
+    });
+    switch_row(_page, tr(T_ALWAYS_ON), 284, sys::lock_aod(), [](lv_event_t *e) {
+        lock_saved(sys::set_lock_aod(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
+    });
+
+    lv_obj_t *n = label(_page, tr(T_LOCK_HINT), &ab_font_hanken_14, kDim);
+    lv_obj_set_width(n, 260);
+    lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 346);
+
+    s_lk_err = label(_page, tr(T_LOCK_SAVE_ERR), &ab_font_hanken_14, 0xFF6B6B);
+    lv_obj_set_width(s_lk_err, 260);
+    lv_label_set_long_mode(s_lk_err, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_lk_err, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_lk_err, LV_ALIGN_TOP_MID, 0, 388);
+    lv_obj_add_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---------------------------------------------------------------- color (flow sheet v4: 9 accents, nvs_ext "accent") */
+void SettingsApp::buildColor()
+{
+    title(_page, tr(T_COLOR), this, true);
+    const int sel = sys::accent_index();
+    for (int i = 0; i < sys::kAccentCount; i++) {
+        const sys::Accent &a = sys::accent_info(i);
+        const int x = (i % 3 - 1) * 96, y = 98 + (i / 3) * 92;
+        lv_obj_t *b = lv_button_create(_page);
+        lv_obj_set_size(b, 52, 52);
+        lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(a.rgb), 0);
+        lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_set_style_border_color(b, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_border_width(b, i == sel ? 4 : 0, 0);
+        lv_obj_align(b, LV_ALIGN_TOP_MID, x, y);
+        lv_obj_t *l = label(_page, tr(a.name_id), &ab_font_hanken_14, i == sel ? kText : kDim);
+        lv_obj_align_to(l, b, LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+        lv_obj_add_event_cb(b, [](lv_event_t *e) {
+            sys::set_accent_index((int)(intptr_t)lv_event_get_user_data(e));
+            SettingsApp::requestInstance()->show(Page::COLOR);   /* repaint with the new accent */
+        }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+}
+
+/* ---------------------------------------------------------------- language (nvs_ext "lang": 0 Espa\xC3\xB1ol default, 1 English) */
+void SettingsApp::buildLanguage()
+{
+    title(_page, tr(T_LANGUAGE), this, true);
+    static const char *const kNames[LANG_COUNT] = {"Espa\xC3\xB1ol", "English"};   /* autonyms: same in every language */
+    for (int i = 0; i < LANG_COUNT; i++) {
+        const bool on = language() == i;
+        lv_obj_t *b = button(_page, kNames[i], 220, 56, on ? kAccent : kRow, on ? 0x000000 : kText);
+        lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 120 + i * 76);
+        lv_obj_add_event_cb(b, [](lv_event_t *e) {
+            const bool ok = set_language((int)(intptr_t)lv_event_get_user_data(e));
+            lock::refresh_language();
+            if (!ok) { ESP_UTILS_LOGW("language not saved"); }
+            SettingsApp::requestInstance()->show(Page::LANGUAGE);   /* repaint in the new language */
+        }, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
 }
 
 void SettingsApp::buildSound()
 {
-    title(_page, "Sonido", this, true);
+    title(_page, tr(T_SOUND), this, true);
     lv_obj_t *v;
-    lv_obj_t *s = slider_page(_page, "Volumen", 10, 100, sys::volume(), &v);   /* xiaozhi treats 0 as 10 */
-    _status = label(_page, sys::nvs_ok() ? "Se aplica al asistente (xiaozhi)" : "No se puede guardar", &ab_font_hanken_14,
+    lv_obj_t *s = slider_page(_page, tr(T_VOLUME), 10, 100, sys::volume(), &v);   /* xiaozhi treats 0 as 10 */
+    _status = label(_page, sys::nvs_ok() ? tr(T_VOLUME_NOTE) : tr(T_CANT_SAVE), &ab_font_hanken_14,
                     sys::nvs_ok() ? kDim : kErr);
     lv_obj_align(_status, LV_ALIGN_CENTER, 0, 90);
     if (!sys::nvs_ok()) { lv_obj_add_state(s, LV_STATE_DISABLED); }
@@ -451,26 +601,35 @@ void SettingsApp::buildSound()
 /* ---------------------------------------------------------------- about */
 void SettingsApp::buildAbout()
 {
-    title(_page, "Acerca de", this, true);
+    title(_page, tr(T_ABOUT), this, true);
+    /* credits first (t1114u): this is Ignacio's own OS */
+    lv_obj_add_flag(_page, LV_OBJ_FLAG_SCROLLABLE);   /* longer page: scroll vertically, round screen needs bottom room */
+    lv_obj_set_scroll_dir(_page, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(_page, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_pad_bottom(_page, 120, 0);
+    lv_obj_t *os = label(_page, "AI Buddy OS", &ab_font_hanken_30, kText);
+    lv_obj_align(os, LV_ALIGN_TOP_MID, 0, 96);
+    lv_obj_t *by = label(_page, tr(T_CREATED_BY), &ab_font_hanken_22, sys::accent());
+    lv_obj_set_style_text_align(by, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align_to(by, os, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
     _status = label(_page, "", &ab_font_hanken_16, kText);
     lv_obj_set_width(_status, 320);
     lv_obj_set_style_text_align(_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(_status, 6, 0);
     lv_label_set_long_mode(_status, LV_LABEL_LONG_WRAP);
-    lv_obj_align(_status, LV_ALIGN_TOP_MID, 0, 100);
+    lv_obj_align_to(_status, by, LV_ALIGN_OUT_BOTTOM_MID, 0, 14);
 
     const esp_app_desc_t *me = esp_app_get_description();
     const char *xz = sys::xiaozhi_version();   /* cached at boot: no flash reads on the PSRAM LVGL stack */
     uint8_t mac[6] = {};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    char ip[16] = "sin red";
+    char ip[16]; snprintf(ip, sizeof ip, "%s", tr(T_NO_NETWORK));
     sys::wifi_ip(ip, sizeof(ip));
-    lv_label_set_text_fmt(_status,
-        "Launcher: %s\nAsistente: %s\nESP-IDF %s\nMAC %02X:%02X:%02X:%02X:%02X:%02X\nIP: %s\n"
-        "Memoria libre: %u KB interna · %u KB PSRAM\nHora: %s\n\nLicencias: Apache-2.0 (Espressif, Waveshare) · MIT (Pana) · OFL (Hanken)",
-        me->version, xz, esp_get_idf_version(), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ip,
-        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-        sys::time_synced() ? "sincronizada (Lima)" : "sin sincronizar");
+    lv_label_set_text_fmt(_status, tr(T_ABOUT_FMT),
+        me->version, esp_get_idf_version(), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ip, sys::location_text(),
+        sys::time_synced() ? tr(T_SYNCED) : tr(T_NOT_SYNCED),
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    (void)xz;
 }
 
 /* ---------------------------------------------------------------- poll */

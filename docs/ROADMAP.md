@@ -2,7 +2,7 @@
 
 Plan único de fases del firmware [crafter-lab/ai-buddy-fw](https://github.com/crafter-lab/ai-buddy-fw).
 
-Fecha: 2026-12-02 (America/Lima). Unifica `docs/OS-BASE-SPEC.md` (sección 11) y `docs/council/LAUNCHER-PLAN-v3.md`, e incorpora lo aprendido del análisis de Watt (solo referencia). El detalle de diseño sigue en esas fuentes. Este archivo es el orden de trabajo vigente, aprobado por Ignacio.
+Fecha: 2026-12-02 (America/Lima). Unifica `docs/OS-BASE-SPEC.md` (sección 11) y el plan del launcher v3, e incorpora ideas de uso de otros diales de escritorio (solo referencia). El detalle de diseño sigue en esas fuentes. Este archivo es el orden de trabajo vigente, aprobado por Ignacio.
 
 La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, tabla de particiones Q, 32 MB).
 
@@ -13,23 +13,43 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 - Orca entra solo en la revisión final antes de un flash, en un bug poco claro tras un intento, en cambios de nvs, arranque o particiones, o en decisiones de diseño grandes.
 - Los encargos de voz no aprueban envíos, instalaciones ni gastos. Eso pide un toque físico en el aparato.
 - Este repo no lleva secretos, respaldos de flash, registros serie ni binarios de terceros.
-- Watt es solo referencia. Ver la nota más abajo.
+- Los productos de terceros son solo referencia de uso. Ver la nota más abajo.
 
-## Watt: solo referencia
+## Reglas del proyecto
 
-[Watt, the puck](https://watt.sourabhdaroji.com/) corre en la misma placa y sirve como inspiración de uso (caras, gestos, aprobar en el aparato, emparejar girando). El repo [gizmofalcon/watt-puck](https://github.com/gizmofalcon/watt-puck) no tiene LICENSE: todos los derechos reservados.
+Regla de Ignacio (2026-12-03): **todo lo que se pueda es código procedural en vez de assets, y tanto el código como los assets que queden se optimizan por tamaño.** Detalle y cómo contribuir en [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-**No se copia** su código, arte, paleta, tipografía (Nunito), textos, nombre ("Watt", "the puck") ni binarios (`watt.bin`, la app de Mac, el DMG). No se redistribuyen. El protocolo propio no imita su gramática literal de comandos.
+1. **Procedural primero.** Caras, íconos, reloj y el cromo de la UI se dibujan en tiempo de ejecución con primitivas de LVGL (rectángulo, arco, línea, triángulo), a veces en un buffer chico de PSRAM. No se agregan PNG ni arreglos C de bitmaps nuevos. `scripts/check-size.sh --sources` falla si aparece uno.
+2. **Solo se quedan los assets inevitables**: fuentes (subconjunto de glifos, 4 bpp sin compresión RLE (con 2 unidades de dibujo de LVGL la descompresión corrompe glifos), regenerables con `firmware/launcher/tools/gen_fonts.sh`) y contenido de terceros que no se puede dibujar (por ejemplo los modelos de palabra de activación de xiaozhi en `assets`).
+3. **Tamaño con presupuesto por partición** (tabla Q, sin cambiar particiones). El límite duro es el tamaño de la partición; el presupuesto es el objetivo del proyecto y deja aire para Wi-Fi, audio y Fase 3.
+4. **Cada cambio informa el tamaño antes y después** de la imagen. `scripts/check-size.sh <imagen.bin> factory` compara contra el presupuesto.
+5. **Compilación de tamaño**: `-Os`, aserciones silenciosas, solo los widgets y fuentes de LVGL que se usan, sin SquareLine, sin demos, logs de LVGL apagados.
+
+| Partición | Tamaño | Presupuesto | Hoy |
+|---|---|---|---|
+| bootloader (0x0 a 0x8000) | 32 KiB | 28 KiB | 22.4 KiB |
+| `nvs` 0x9000 / `nvs_ext` 0x10000 | 16 KiB / 64 KiB | nvs_ext: 32 KiB | pocos bytes |
+| `factory` 0x410000 (launcher) | 4,128,768 B | **1.75 MiB (1,835,008 B)** | ver CHANGELOG (0.4.0-lock2: 1.29 MiB, 1,355,008 B) |
+| `ota_0` 0x20000 (agentes de terceros) | 4,128,768 B | 3.6 MiB (90 %) | xiaozhi ab1: 2.84 MiB |
+| `assets` 0x800000 | 8 MiB | 4 MiB en total, 256 KiB nuestros | 2.85 MiB (xiaozhi: fuente CJK 2.49 MiB, modelos de voz 0.28 MiB, emoji 0.08 MiB) |
+| `storage` 0x1000000 | 16 MiB | paquetes del Store y datos de usuario | vacía |
+
+Estado de la regla en el launcher 0.4.0-lock2: los íconos de Asistente, Ajustes y Reloj, los de Wi-Fi y batería de la barra de estado y toda la cara de bloqueo (reloj y ojos) son procedurales. Quedan como bitmaps solo los íconos de agentes y los sprites de Pana, que ya no se compilan en el build base (`AB_SHOW_AGENTS=0`) y se pasan a código en la Fase 3.
+
+## Referencias de terceros: solo ideas
+
+Otros diales de escritorio sirven como inspiración de uso (caras, gestos, aprobar en el aparato, emparejar girando). Si un proyecto no tiene LICENSE, todos los derechos quedan reservados.
+
+**No se copia** código, arte, paleta, tipografía, textos, nombres ni binarios de otros productos, y no se redistribuyen. El protocolo propio no imita la gramática literal de comandos de nadie.
 
 Reutilizable **con aviso de copyright**, y solo estas piezas de terceros:
 
-- DialKit y `dialkit-watt` (MIT). Preferible un cliente nuestro del puente.
 - media-control (BSD-3).
 - NimBLE y ESP-IDF (Apache-2.0).
 
-Las ideas no tienen copyright: las reimplementamos en limpio, con nuestro código, LVGL y nuestra estética. Los UUID del Nordic UART Service son un servicio estándar; el formato de los mensajes es nuestro (JSON corto o campos tipados, no su gramática).
+Las ideas no tienen copyright: las reimplementamos en limpio, con nuestro código, LVGL y nuestra estética. Los UUID del Nordic UART Service son un servicio estándar; el formato de los mensajes es nuestro (JSON corto o campos tipados).
 
-En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin pánico ni reinicio). Eso no cambia la licencia: no es un paquete publicable del Store salvo permiso expreso del autor, y jamás se sube su binario a este repo.
+Un firmware de terceros sin licencia no es un paquete publicable del Store salvo permiso expreso del autor, y jamás se sube su binario a este repo.
 
 ## Estado actual (2026-12-02)
 
@@ -108,7 +128,7 @@ El aparato arranca en un reloj siempre visible, no en el launcher. Las caras se 
 - Reloj analógico: fondo negro, manecillas y 12 marcas blancas, sin búfer a pantalla completa, redibujo 1 Hz o 1/min si no hay segundos, desplazamiento de 1 a 2 px por minuto contra el quemado del AMOLED. ([#13](https://github.com/crafter-lab/ai-buddy-fw/issues/13))
 - Reloj digital (layout de referencia en 466×466): HH y MM apilados a la izquierda, grandes; a la derecha icono del tiempo, fecha `MM·DD` y temperatura. El tiempo y la temperatura llegan **solo por el puente**; si no hay datos, se ocultan. Variante AOD: sin icono de color y sin temperatura, dígitos y fecha en gris claro, el resto negro. Subconjunto LVGL de dígitos más `·°:`. ([#14](https://github.com/crafter-lab/ai-buddy-fw/issues/14))
 - **Cara RoboEyes blanca**, reimplementada en limpio (ver licencia abajo): por defecto alegre y juguetona, con parpadeos y miradas en reposo. Ánimos ligados al estado del agente (escuchar, pensar, listo, error, espera de aprobación). ([#15](https://github.com/crafter-lab/ai-buddy-fw/issues/15))
-- El **botón lateral recorre caras**, al estilo de Watt pero con implementación propia: reloj, cara, temporizador de enfoque, dados. Tiempos de transición: usar como partida los valores de referencia de la sección de aprendizajes. ([#16](https://github.com/crafter-lab/ai-buddy-fw/issues/16))
+- El **botón lateral recorre caras**, con implementación propia: reloj, cara, temporizador de enfoque, dados. Tiempos de transición: usar como partida los valores de partida de diseño. ([#16](https://github.com/crafter-lab/ai-buddy-fw/issues/16))
 - PWR corto: de cualquier estado a LOCK (pantalla encendida); en LOCK, a OFF. PWR largo (~1,5 s): menú de apagado. El corte forzado a 4 s ya está en el hardware. ([#17](https://github.com/crafter-lab/ai-buddy-fw/issues/17))
 - BOOT corto en LOCK o LAUNCHER: abre el Asistente y empieza a escuchar. En una app, dispara la acción declarada en el manifiesto.
 - Plan de energía: atenuar a los 15 s sin toque (salvo el Asistente mientras escucha); LOCK a brillo bajo; OFF apaga el AMOLED y pasa a light sleep cuando no hay trabajo. USB presente pausa el apagado. Sin barridos de Wi-Fi en LOCK ni OFF. ([#18](https://github.com/crafter-lab/ai-buddy-fw/issues/18))
@@ -150,11 +170,11 @@ Hablar con los agentes y aprobar lo que piden, en el aparato, por un túnel dire
 - **Hook genérico de aprobación** para todos los agentes, al estilo de un `PermissionRequest` (como el de Claude Code, reimplementado por nosotros): el aparato muestra el comando o la acción; tocar permite; girar atrás deniega; si nadie responde, el hook no decide (falla seguro) y el agente pregunta como siempre. Los encargos de voz no aprueban nada. ([#22](https://github.com/crafter-lab/ai-buddy-fw/issues/22))
 - **Túnel WSS directo** al puente (decisión D6), con autenticación por dispositivo. El token vive fuera del repo y no se imprime. ([#23](https://github.com/crafter-lab/ai-buddy-fw/issues/23))
 - **Ajustes > Entorno IA:** primarios = Maritime (Linux Bots + Android remoto), el Mac de Ignacio, el ordenador de Grok Bot. Cua solo como caja aislada opcional en el Mac, apagada por defecto. ([#24](https://github.com/crafter-lab/ai-buddy-fw/issues/24))
-- **Protocolo de línea propio** sobre BLE estilo NUS (y/o el mismo WSS del puente): mensajes cortos con tipo y campos, no la gramática de Watt. Cada evento de entrada cabe en poco más de 20 B. ([#25](https://github.com/crafter-lab/ai-buddy-fw/issues/25))
+- **Protocolo de línea propio** sobre BLE estilo NUS (y/o el mismo WSS del puente): mensajes cortos con tipo y campos, no la gramática de otros productos. Cada evento de entrada cabe en poco más de 20 B. ([#25](https://github.com/crafter-lab/ai-buddy-fw/issues/25))
 - **Emparejamiento ECDH P-256:** el aparato muestra números y se confirman girando hasta cada uno (SAS), o un QR que lee el Mac. 3 intentos. Reconexión con desafío HMAC. Entrada a emparejar: mantener la pantalla ~2 s o una acción en Ajustes. ([#26](https://github.com/crafter-lab/ai-buddy-fw/issues/26))
 - Gestos de aparato ya medidos como lenguaje de entrada: girar, levantar como puntero, voltear para silenciar (reimplementados, con nuestra estética). ([#27](https://github.com/crafter-lab/ai-buddy-fw/issues/27))
 - Historial reciente por agente, visible sin red. Canal de enrutado: xiaozhi + router del box (`hablar_con_agente` / `respuesta_agente`), no un hook atado a un solo proveedor. ([#28](https://github.com/crafter-lab/ai-buddy-fw/issues/28))
-- Opcional, no bloqueante: un helper propio de Mac (no Watt) que hable nuestro protocolo o el WSS, para hooks locales. ([#29](https://github.com/crafter-lab/ai-buddy-fw/issues/29))
+- Opcional, no bloqueante: un helper propio de Mac (no de terceros) que hable nuestro protocolo o el WSS, para hooks locales. ([#29](https://github.com/crafter-lab/ai-buddy-fw/issues/29))
 
 La plantilla de agentes prevista (se pueden ir cerrando uno a uno): Grok Bot, Orca, Pana/Hermes, T3 Code, Instinct, Cue, OpenBot. El primero en extremo a extremo es Grok Bot.
 
@@ -219,7 +239,7 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 - Tres niveles: ([#34](https://github.com/crafter-lab/ai-buddy-fw/issues/34))
   - **Puente:** la UI se pinta desde documentos que manda el puente. Sin código nativo nuevo. Primeras en salir (Granola, Beeper, lector, consolas de agentes).
   - **Script:** paquete (Lua o JS, WASM después) en un runtime acotado, heap en PSRAM, sin acceso crudo a flash ni nvs.
-  - **Firmware completo:** una imagen entera para una ranura. Caso raro, con desgaste y tiempo de copia. Watt es el **primer candidato** de este nivel, solo si el autor lo permite y el build respeta la tabla Q (no sustituye la nuestra). Sin ese permiso, el mecanismo se prueba con imágenes nuestras.
+  - **Firmware completo:** una imagen entera para una ranura. Caso raro, con desgaste y tiempo de copia. Un firmware de terceros solo entra con permiso del autor y un build que respete la tabla Q (no sustituye la nuestra). Sin ese permiso, el mecanismo se prueba con imágenes nuestras.
 - Formato de paquete (propuesta `.abp`), firma ECDSA P-256, permisos concedidos con un toque al instalar, instalación atómica y un rollback. ([#35](https://github.com/crafter-lab/ai-buddy-fw/issues/35))
 - Catálogo fuera del aparato (`index.json` en un Release o Pages de `crafter-lab`, o en el box). El puente filtra compatibilidad y descarga; el aparato verifica hash y firma. ([#36](https://github.com/crafter-lab/ai-buddy-fw/issues/36))
 - Contrato de **salida universal** para el nivel firmware completo: el paquete documenta y respeta un retorno al launcher que no dependa de GPIO0 (por ejemplo PWR, o una política de `otadata`). Si un firmware de terceros la ignora, no se publica en el catálogo. ([#37](https://github.com/crafter-lab/ai-buddy-fw/issues/37))
@@ -231,13 +251,13 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 - Una app script de prueba (puede ser un juego mínimo o un hola mundo) corre acotada y no escribe fuera de su cupo.
 - Un ensayo de firmware completo (imagen nuestra, en QEMU primero) ocupa la ranura y **vuelve al launcher** por el camino documentado, sin borrar otadata a mano y sin usar GPIO0 como única salida.
 - El catálogo se lista en el aparato. La voz no puede instalar ni conceder permisos.
-- Watt no aparece como paquete nuestro, ni su binario está en el repo. Si algún día entra, es con permiso del autor y un build compatible con la tabla Q.
+- Ningún firmware de terceros aparece como paquete nuestro ni su binario está en el repo. Si algún día entra, es con permiso del autor y un build compatible con la tabla Q.
 
 ### Incógnitas
 
 - Quién aloja el catálogo y quién puede publicar (hace falta decisión de Ignacio). ([#55](https://github.com/crafter-lab/ai-buddy-fw/issues/55))
 - Custodia de la clave de firma. ([#56](https://github.com/crafter-lab/ai-buddy-fw/issues/56))
-- Permiso del autor de Watt, o se descarta como entrada del Store y solo queda la referencia de uso. ([#57](https://github.com/crafter-lab/ai-buddy-fw/issues/57))
+- Permiso del autor de un firmware de terceros candidato, o se descarta como entrada del Store y solo queda la referencia de uso. ([#57](https://github.com/crafter-lab/ai-buddy-fw/issues/57))
 - Cómo imponer la salida universal si un binario de terceros ignora PWR (¿solo política de catálogo, o algo en bootloader/PMU?). ([#44](https://github.com/crafter-lab/ai-buddy-fw/issues/44))
 - Cambiar `storage` a LittleFS en el primer montaje (no exige cambiar la tabla). ([#58](https://github.com/crafter-lab/ai-buddy-fw/issues/58))
 - D8 decía "primero apps puente": encaja con este plan (se publican primero), no abre un cuarto nivel.
@@ -248,7 +268,7 @@ Instalar apps después de que la base esté estable, en tres niveles, con firma 
 
 ### Objetivo
 
-Los juegos se instalan como paquetes, no van soldados al OS. Están basados en agentes, no son un puerto de los minijuegos de Watt.
+Los juegos se instalan como paquetes, no van soldados al OS. Están basados en agentes, no son un puerto de minijuegos de otros productos.
 
 ### Entregables
 
@@ -274,6 +294,23 @@ Los juegos se instalan como paquetes, no van soldados al OS. Están basados en a
 
 ---
 
+## Backlog de Ignacio (2026-12-03, sin empezar)
+
+Anotado a pedido de Ignacio. No se trabaja hasta que lo priorice; respeta el orden base primero (OS base, apps base, juegos).
+
+- **Ajustes > Almacenamiento (app base).** Gestor sobre la partición `storage`: uso por app y botón para borrar datos o partidas guardadas de cada app. Fase 3 (apps base).
+- **Cara del launcher y del buddy.** Reacciones: alegría, sorpresa, sueño. Fase 2 y 3. Aquí va la versión procedural propia y un punto de enganche opcional (`ab_face_backend.h`) para sustituirla con arte local; ese arte no entra a este repo.
+- **Desktop app propia para instalar y actualizar el AI buddy** (idea de Ignacio; código propio). Debe respetar la tabla Q y nunca reescribir el bootloader ni la tabla sin avisar (lección del 2026-12-03).
+- **Portar las apps de xiaozhi (MIT) como versiones propias.** xiaozhi queda instalado en `ota_0` como referencia viva; sus apps se reescriben como apps del launcher según la planificación de Ignacio, respetando la licencia MIT (aviso de copyright).
+- **Conectar apps** (Ignacio, 2026-12-03). Acceso MCP por defecto, que vive en el puente (box o Mac), no en el aparato. El puente actúa como pasarela MCP (cualquier URL MCP, y Composio como un proveedor más). En el aparato, Ajustes > Conectar apps: lista de catálogo, estado por app (conectada / falta conectar / error); conectar muestra un QR para hacer el OAuth en el teléfono o el Mac, y los tokens nunca salen del puente. Cada app conectada se vuelve una app del Store a nivel puente, dibujada con documentos de UI (renderizador de la fase 4, #30; nivel puente de la fase 5, #34). Toda acción hacia afuera pide un toque físico; la voz no puede conectar ni aprobar. Inspirado en el flujo de conectar apps de Grok Bot (catálogo, tarjeta de conectar, estado needs-auth). Objetivo: fase 4, después del túnel WSS (#23). Maritime entra en la fase 3 por Ajustes > Entorno IA (#24).
+- **La pasarela MCP del puente cubre los dos niveles de puente.** Sirve a las apps túnel de la fase 4 y simplifica el nivel puente del Store de la fase 5: una sola conexión por servicio, compartida por todas las apps y agentes.
+- **Capa de agentes.** Cada agente (Grok Bot, Orca, Pana/Hermes, T3 Code, Instinct, Cue, OpenBot) tiene su propia app en el aparato, todas ligadas a las mismas conexiones MCP del puente, con alcances de permiso por agente (qué conectores puede usar y qué acciones piden toque físico).
+- **Panel de uso.** Tokens, costos y cuota por agente y por conector, leídos del puente, en una pantalla de Ajustes. Backlog, sin fase asignada.
+- **Salida segura primero (2026-12-03).** El Asistente queda oculto en lock2.1 hasta que el bootloader Y-lite (revisado por Orca) esté flasheado; Y-lite necesita OK de Ignacio para escribir 0x0. Orden de prioridad: salida segura, cara (capa privada), Almacenamiento en Ajustes, juegos.
+- **Regla ultra eficiente.** `scripts/check-size.sh` corre en cada build; ningún build se da por bueno sin su informe de tamaño.
+
+---
+
 ## Aparcado
 
 - **Mi Band 5 vía Gadgetbridge** (([#1](https://github.com/crafter-lab/ai-buddy-fw/issues/1))).
@@ -283,9 +320,9 @@ No se trabaja en lo aparcado hasta que Ignacio lo saque del estacionamiento.
 
 ---
 
-## Aprendizajes de Watt (reimplementación limpia)
+## Valores de partida de diseño (reimplementación limpia)
 
-Valores de partida medidos en el `puck.js` público y en cadenas del producto, para diseñar lo nuestro. No son una especificación a clonar. Paleta, Nunito y arte quedan fuera.
+Valores de partida para diseñar lo nuestro, a ajustar en nuestra placa. No son una especificación a clonar. Paleta, tipografía y arte de terceros quedan fuera.
 
 | Tema | Qué tomamos como idea | Nuestra versión | Fase |
 |---|---|---|---|
@@ -332,7 +369,7 @@ Tiempos de referencia (unidad 466, a adaptar):
 
 - El **orden de las seis fases no cambia**; este documento lo detalla (objetivo, entregables, listo cuando, incógnitas).
 - Se hace explícita la **salida universal sin GPIO0** en la fase 1 (y como contrato del nivel firmware completo en la 5). El spec lo apuntaba sobre todo como gesto Home al meter xiaozhi dentro del launcher.
-- El spec pedía un test QEMU de Watt antes de considerarlo candidato del Store. **Ese test ya pasó** (arranca en `ota_0` con la tabla Q). Sigue **sin licencia**, así que no se publica ni se redistribuye; el candidato queda condicionado al permiso del autor.
+- El spec pedía un test QEMU de un firmware de terceros antes de considerarlo candidato del Store. Ese test ya pasó (arranca en `ota_0` con la tabla Q). Si no tiene licencia, no se publica ni se redistribuye; el candidato queda condicionado al permiso del autor.
 - El breakdown posterior aporta el protocolo propio, el emparejado ECDH, los gestos de gyro, el STT en el host, el hook genérico de aprobación y los tiempos de cara como valores de partida. El spec 13.1 solo había mapeado ideas de producto.
 - La sección 14 del spec (resultado del spike 0.8) **aún no existe**. El go/no-go sigue siendo incógnita de la fase 1.
 - D8 ("primero apps puente") se interpreta como orden de publicación dentro de la fase 5, no como un plan distinto.
@@ -340,5 +377,5 @@ Tiempos de referencia (unidad 466, a adaptar):
 
 ### Licencia de este repo
 
-Este repositorio usa la licencia MIT, copyright Ignacio Velasquez / crafter-lab, 2026. Ver [LICENSE](../LICENSE). Watt, the puck, no está cubierto por esa licencia (solo referencia; ver la nota al inicio).
+Este repositorio usa la licencia MIT, copyright Ignacio Velasquez / crafter-lab, 2026. Ver [LICENSE](../LICENSE). Los componentes de terceros conservan su propia licencia (ver `THIRD_PARTY.md`).
 

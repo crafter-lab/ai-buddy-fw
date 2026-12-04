@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "esp_ota_ops.h"
+#include "ab_boot.h"
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -19,9 +20,10 @@
 #include "esp_lib_utils.h"
 #include "ai_buddy_apps.hpp"
 #include "ab_system.hpp"
+#include "ab_icons.h"
 
 extern "C" {
-extern const lv_image_dsc_t ab_icon_asistente_112, ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
+extern const lv_image_dsc_t ab_icon_pana_112, ab_icon_grokbot_112, ab_icon_cue_112,
        ab_icon_instinct_112, ab_icon_openbot_112, ab_icon_orca_112, ab_icon_t3code_112;
 extern const lv_image_dsc_t *const ab_pana_states[16];
 }
@@ -90,9 +92,10 @@ static void handoff_job(void *)
     } else {
         ESP_UTILS_LOGI("agent='%s' -> ota_0 @0x%" PRIx32 " %s %s (IDF %s)", r->agent, ota0->address,
                        desc.project_name, desc.version, desc.idf_ver);
-        err = esp_ota_set_boot_partition(ota0);   /* verifies the image before writing otadata */
+        err = ab_boot_select_app(ota0);   /* #8 Design X: pre-erase otadata, then select ota_0 (ab_boot.c) */
         if (err == ESP_OK) {
             vTaskDelay(pdMS_TO_TICKS(300));
+            ab_boot_arm_handoff_token();   /* Y-lite: right before the reset, no gap (no-op unless AB_BOOT_YLITE) */
             esp_restart();
         }
         snprintf(r->msg, sizeof(r->msg), "No se pudo cambiar el arranque (%s)", esp_err_to_name(err));
@@ -272,9 +275,11 @@ bool AgentApp::close(void)
         return std::shared_ptr<Cls>(Cls::requestInstance(), [](Cls *) {});                                    \
     })
 
+#if AB_ENABLE_ASSISTANT   /* lock2.1: hidden until a safe exit from ota_0 exists (Y-lite bootloader flashed); see docs/ROADMAP.md */
 ESP_UTILS_REGISTER_PLUGIN_WITH_CONSTRUCTOR(systems::base::App, AsistenteApp, "Asistente", []() {
     return std::shared_ptr<AsistenteApp>(AsistenteApp::requestInstance(), [](AsistenteApp *) {});
 })
+#endif
 #if AB_SHOW_AGENTS   /* 0.3.0-base: agents hidden until the base is validated (LAUNCHER-PLAN-v3) */
 AB_DEFINE_AGENT(PanaApp,     "pana",     "Pana",     "Compañero · Hermes",       ab_icon_pana_112,     0x50E4D2, true)
 AB_DEFINE_AGENT(GrokBotApp,  "grokbot",  "Grok Bot", "Director de la flota",     ab_icon_grokbot_112,  0x22D3EE, false)

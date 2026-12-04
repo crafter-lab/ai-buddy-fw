@@ -1,0 +1,75 @@
+/* ai-buddy: agent pets registry + nearest-neighbour renderer (see ab_pets.h). Project code, no artwork. */
+#include <string.h>
+#include "ab_pets.h"
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#define AB_ALLOC(sz) heap_caps_malloc((sz), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#else
+#include <stdlib.h>
+#define AB_ALLOC(sz) malloc(sz)
+#endif
+
+/* Public roster (names only, docs/ROADMAP.md plantilla + the 14-agent list): placeholder art. */
+static const ab_pet_t k_roster[] = {
+    {"xiaozhi", "xiaozhi"}, {"claude", "Claude Code"}, {"grokbot", "Grok Bot"}, {"hermes", "Hermes"}, {"cue", "Cue"},
+    {"instinct", "Instinct"}, {"openbot", "OpenBot"}, {"orca", "Orca"}, {"t3code", "T3 Code"}, {"zeroclaw", "ZeroClaw"},
+    {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"},
+    {"mascota", "Tu mascota"},
+};
+static const ab_pet_t *s_pets = k_roster;
+static int s_n = (int)(sizeof(k_roster) / sizeof(k_roster[0]));
+
+void ab_pets_register(const ab_pet_t *pets, int n) { if (pets && n > 0) { s_pets = pets; s_n = n; } }
+int ab_pets_count(void) { return s_n; }
+const ab_pet_t *ab_pet(int idx) { return (idx >= 0 && idx < s_n) ? &s_pets[idx] : NULL; }
+
+static uint32_t key_rgb(const ab_pet_t *p, char k, bool *ok)
+{
+    const char *f = p->keys ? strchr(p->keys, k) : NULL;
+    *ok = f != NULL && k != '.' && k != 0;
+    return *ok ? p->rgb[f - p->keys] : 0;
+}
+
+bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
+{
+    const ab_pet_t *p = ab_pet(idx);
+    if (!p || scale < 1) { return false; }
+    int side = AB_PET_N * scale;
+    if (side > max_px) { side = max_px; scale = max_px / AB_PET_N; side = AB_PET_N * scale; }
+    const uint32_t stride = (uint32_t)max_px * 4;
+    if (!dst->data) {
+        void *buf = AB_ALLOC((size_t)stride * max_px);
+        if (!buf) { return false; }
+        memset(dst, 0, sizeof(*dst));
+        dst->header.magic = LV_IMAGE_HEADER_MAGIC;
+        dst->header.cf = LV_COLOR_FORMAT_ARGB8888;
+        dst->data = (const uint8_t *)buf;
+    }
+    uint8_t *px = (uint8_t *)dst->data;
+    memset(px, 0, (size_t)stride * max_px);
+    dst->header.w = side; dst->header.h = side; dst->header.stride = stride;
+    dst->data_size = stride * side;
+    if (!p->rows[0]) {   /* placeholder: neutral grey disc + darker core (fixed colours, never the accent) */
+        const int c = side / 2, r = side * 5 / 12, r2 = side / 5;
+        for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+            const int dx = x - c, dy = y - c, d2 = dx * dx + dy * dy;
+            if (d2 > r * r) { continue; }
+            const uint32_t col = d2 <= r2 * r2 ? 0x2A2F38 : 0x6B7280;
+            uint8_t *q = px + y * stride + x * 4;
+            q[0] = col & 0xFF; q[1] = (col >> 8) & 0xFF; q[2] = (col >> 16) & 0xFF; q[3] = 0xFF;
+        }
+        return true;
+    }
+    for (int gy = 0; gy < AB_PET_N; gy++) {
+        const char *row = p->rows[gy];
+        for (int gx = 0; gx < AB_PET_N && row && row[gx]; gx++) {
+            bool ok; const uint32_t col = key_rgb(p, row[gx], &ok);
+            if (!ok) { continue; }
+            for (int sy = 0; sy < scale; sy++) {
+                uint8_t *q = px + (gy * scale + sy) * stride + gx * scale * 4;
+                for (int sx = 0; sx < scale; sx++, q += 4) { q[0] = col & 0xFF; q[1] = (col >> 8) & 0xFF; q[2] = (col >> 16) & 0xFF; q[3] = 0xFF; }
+            }
+        }
+    }
+    return true;
+}

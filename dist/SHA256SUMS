@@ -16,3 +16,10 @@ d24844a842a8da9d0578cd04b8fb4448a379b03e108f47860fd88c4f62961cdc  factory-launch
 cbd9c62cba7db00ef6771fcb251951aaeb2d20672017c2602e6850aed86a505f  ota0-xiaozhi-v2.5.2-ab1-175c-es-ES.elf
 2c12fd6c444b4efbb600303d3e57864a9bbd31722f4470d889cd644c066eef38  factory-launcher-ai-buddy-0.3.0-base2.bin
 be422f1586712bd17d489dc12008b7ee5e18c8e224e4f0a3e200ca35cc62a87c  factory-launcher-ai-buddy-0.3.0-base2.elf
+86311f4160a3f6234fd4ebe5c3070e72fd423b8136e05a5c0df87ee2d924ae9e  factory-launcher-ai-buddy-0.4.0-lock1.bin
+b6527ee092aa5733697b6307fb78a90e2302715fec33b3234ee8e891723c3172  factory-launcher-ai-buddy-0.4.0-lock1.elf
+7c8160619e1d1e5096d44d621a2472b2712c2b256215dee232790cb15b75ac92  factory-launcher-ai-buddy-0.4.0-lock2.bin
+ac020536056a0aa098d2b0c2b6ab57395cd2134e8192fdafa362ba3297872cf3  factory-launcher-ai-buddy-0.4.0-lock2.elf
+8fb222cf70ba300c22eadc8b8ec07d5f9990a6ea40f71bd7550e148d1305adbb  factory-launcher-ai-buddy-0.4.0-lock2.1.bin
+55d5b2f54a5057df12625db5eb3ad21b91f804d79912dd28d79240176b90f9ff  factory-launcher-ai-buddy-0.4.0-lock2.1.elf
+cb7c757246dd0221991e0b7f37ddcf4e48eb89892e69bd3b0a342db0ac820c16  bootloader-ylite-idf5.5.5-32MBhdr.bin

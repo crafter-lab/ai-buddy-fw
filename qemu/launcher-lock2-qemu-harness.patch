@@ -1,0 +1,361 @@
+diff -ruN launcher/components/ai_buddy_apps/ab_settings.cpp launcher-qemu/components/ai_buddy_apps/ab_settings.cpp
+--- launcher/components/ai_buddy_apps/ab_settings.cpp	2026-12-03 00:02:58
++++ launcher-qemu/components/ai_buddy_apps/ab_settings.cpp	2026-12-03 00:19:45
+@@ -428,7 +428,7 @@
+         int val = lv_slider_get_value(sl);
+         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
+         if (code == LV_EVENT_RELEASED) { sys::set_brightness(val); }
+-        else { bsp_display_brightness_set(val); }
++        else { (void)(val); }
+     }, LV_EVENT_ALL, v);
+     lv_obj_t *n = label(_page, "Solo para el launcher", &ab_font_hanken_14, kDim);
+     lv_obj_align(n, LV_ALIGN_CENTER, 0, 90);
+diff -ruN launcher/components/ai_buddy_apps/ab_system.cpp launcher-qemu/components/ai_buddy_apps/ab_system.cpp
+--- launcher/components/ai_buddy_apps/ab_system.cpp	2026-12-03 00:03:25
++++ launcher-qemu/components/ai_buddy_apps/ab_system.cpp	2026-12-03 00:19:45
+@@ -39,6 +39,7 @@
+ #define ESP_UTILS_LOG_TAG "AbSys"
+ #include "esp_lib_utils.h"
+ #include "ab_system.hpp"
++static inline void ab_qemu_noop_brightness(int) {}
+ 
+ using namespace esp_brookesia;
+ using esp_brookesia::systems::phone::Phone;
+@@ -578,7 +579,7 @@
+ void set_brightness(int pct)
+ {
+     pct = std::clamp(pct, 10, 100);
+-    bsp_display_brightness_set(pct);
++    ab_qemu_noop_brightness(pct);
+     ext_set_i32("bright", pct);
+ }
+ /* RAM cache: the choice applies at once even if nvs_ext cannot be written */
+@@ -664,9 +665,8 @@
+             snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
+         }
+     });
+-    bsp_display_brightness_set(brightness());
+-    pmu_init();
+-    wifi_init();
++    ab_qemu_noop_brightness(brightness());
++    /* QEMU: no PMU / Wi-Fi model */ (void)&pmu_init; (void)&wifi_init;
+ }
+ 
+ void attach_ui(Phone *phone)
+diff -ruN launcher/main/CMakeLists.txt launcher-qemu/main/CMakeLists.txt
+--- launcher/main/CMakeLists.txt	2026-12-02 20:06:02
++++ launcher-qemu/main/CMakeLists.txt	2026-12-03 00:19:45
+@@ -1,5 +1,5 @@
+ idf_component_register(
+-    SRCS "main.cpp"
++    SRCS "main.cpp" "ab_qemu.cpp"
+     INCLUDE_DIRS ".")
+ 
+ target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)
+diff -ruN launcher/main/ab_qemu.cpp launcher-qemu/main/ab_qemu.cpp
+--- launcher/main/ab_qemu.cpp	1969-12-31 19:00:00
++++ launcher-qemu/main/ab_qemu.cpp	2026-12-03 00:19:45
+@@ -0,0 +1,115 @@
++/* QEMU-ONLY test harness (tree launcher-qemu, never part of the production image).
++ * QEMU's ESP32-S3 has no model of the CO5300 QSPI panel, CST9217 touch, AXP2101 or Wi-Fi, so the real BSP init hangs there.
++ * This replaces ONLY the display/touch front end with a virtual 466x466 RGB565 LVGL display (frame dumped over UART) and
++ * a scripted touch device; everything above it (Brookesia phone, Ajustes, ab_system flash worker + NVS, BOOT timer) is the real code. */
++#include <cstdio>
++#include <cstring>
++#include "esp_timer.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "freertos/semphr.h"
++#include "lvgl.h"
++#include "mbedtls/base64.h"
++#include "ab_qemu.h"
++
++static const char *TAG = "QEMU";
++static SemaphoreHandle_t s_lv_mx;
++static uint16_t *s_fb;
++static const int W = 466, H = 466;
++static volatile int s_tx, s_ty, s_down;
++
++bool ab_qemu_lock(int ms) { return xSemaphoreTakeRecursive(s_lv_mx, ms < 0 ? portMAX_DELAY : pdMS_TO_TICKS(ms)) == pdTRUE; }
++void ab_qemu_unlock() { xSemaphoreGiveRecursive(s_lv_mx); }
++
++static void flush_cb(lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); }
++static void touch_cb(lv_indev_t *, lv_indev_data_t *data)
++{
++    data->point.x = s_tx; data->point.y = s_ty;
++    data->state = s_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
++}
++static uint32_t tick_cb() { return (uint32_t)(esp_timer_get_time() / 1000); }
++
++static void lv_task(void *)
++{
++    for (;;) {
++        ab_qemu_lock(-1);
++        uint32_t d = lv_timer_handler();
++        ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(d < 5 ? 5 : (d > 30 ? 30 : d)));
++    }
++}
++
++void ab_qemu_dump(const char *name)
++{
++    ab_qemu_lock(-1);
++    lv_obj_invalidate(lv_screen_active());
++    lv_refr_now(nullptr);
++    size_t n = (size_t)W * H * 2;
++    printf("\nFBBEGIN %s %d %d\n", name, W, H);
++    const size_t chunk = 1440;           /* multiple of 3 */
++    static unsigned char out[2048];
++    for (size_t off = 0; off < n; off += chunk) {
++        size_t l = (n - off) < chunk ? (n - off) : chunk, ol = 0;
++        mbedtls_base64_encode(out, sizeof(out), &ol, (const unsigned char *)s_fb + off, l);
++        out[ol] = 0;
++        printf("FB:%s\n", out);
++        if ((off / chunk) % 32 == 0) vTaskDelay(1);
++    }
++    printf("FBEND %s\n", name);
++    ab_qemu_unlock();
++}
++
++void ab_qemu_touch(int x, int y, bool down) { s_tx = x; s_ty = y; s_down = down; }
++void ab_qemu_tap(int x, int y, int hold_ms)
++{
++    ab_qemu_touch(x, y, true); vTaskDelay(pdMS_TO_TICKS(hold_ms)); ab_qemu_touch(x, y, false); vTaskDelay(pdMS_TO_TICKS(400));
++}
++void ab_qemu_swipe(int x0, int y0, int x1, int y1, int ms)
++{
++    const int steps = 12;
++    ab_qemu_touch(x0, y0, true); vTaskDelay(pdMS_TO_TICKS(120));
++    for (int i = 1; i <= steps; i++) { ab_qemu_touch(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, true); vTaskDelay(pdMS_TO_TICKS(ms / steps)); }
++    ab_qemu_touch(x1, y1, false); vTaskDelay(pdMS_TO_TICKS(500));
++}
++
++void ab_qemu_display_start()
++{
++    s_lv_mx = xSemaphoreCreateRecursiveMutex();
++    s_fb = (uint16_t *)heap_caps_calloc(1, (size_t)W * H * 2, MALLOC_CAP_SPIRAM);
++    lv_init();
++    lv_tick_set_cb(tick_cb);
++    lv_display_t *d = lv_display_create(W, H);
++    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
++    lv_display_set_buffers(d, s_fb, nullptr, (uint32_t)W * H * 2, LV_DISPLAY_RENDER_MODE_FULL);
++    lv_display_set_flush_cb(d, flush_cb);
++    lv_indev_t *in = lv_indev_create();
++    lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
++    lv_indev_set_read_cb(in, touch_cb);
++    lv_indev_set_display(in, d);
++    xTaskCreate(lv_task, "qemu_lv", 40960, nullptr, 5, nullptr);
++    ESP_LOGW(TAG, "virtual display %dx%d RGB565 + scripted touch (QEMU harness)", W, H);
++}
++
++static lv_obj_t *find_label(lv_obj_t *o, const char *text)
++{
++    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) { return nullptr; }
++    if (lv_obj_check_type(o, &lv_label_class) && strcmp(lv_label_get_text(o), text) == 0) { return o; }
++    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
++        lv_obj_t *f = find_label(lv_obj_get_child(o, i), text);
++        if (f) { return f; }
++    }
++    return nullptr;
++}
++bool ab_qemu_find_label(const char *text, int *cx, int *cy)
++{
++    ab_qemu_lock(-1);
++    lv_obj_t *l = find_label(lv_screen_active(), text);
++    if (!l) { l = find_label(lv_layer_top(), text); }
++    bool ok = l != nullptr;
++    if (ok) { lv_area_t a; lv_obj_get_coords(l, &a); *cx = (a.x1 + a.x2) / 2; *cy = (a.y1 + a.y2) / 2; }
++    ab_qemu_unlock();
++    printf("AB_FIND %s found=%d x=%d y=%d\n", text, ok, ok ? *cx : 0, ok ? *cy : 0);
++    return ok;
++}
+diff -ruN launcher/main/ab_qemu.h launcher-qemu/main/ab_qemu.h
+--- launcher/main/ab_qemu.h	1969-12-31 19:00:00
++++ launcher-qemu/main/ab_qemu.h	2026-12-03 00:19:45
+@@ -0,0 +1,9 @@
++#pragma once
++bool ab_qemu_lock(int ms);
++void ab_qemu_unlock();
++void ab_qemu_display_start();
++void ab_qemu_dump(const char *name);
++void ab_qemu_touch(int x, int y, bool down);
++void ab_qemu_tap(int x, int y, int hold_ms = 120);
++void ab_qemu_swipe(int x0, int y0, int x1, int y1, int ms = 300);
++bool ab_qemu_find_label(const char *text, int *cx, int *cy);   /* first visible label with exactly this text, active screen */
+diff -ruN launcher/main/main.cpp launcher-qemu/main/main.cpp
+--- launcher/main/main.cpp	2026-12-03 00:35:48
++++ launcher-qemu/main/main.cpp	2026-12-03 00:56:51
+@@ -15,6 +15,11 @@
+ #include "ab_system.hpp"
+ #include "ab_icons.h"
+ #include "ab_stylesheet/stylesheet.hpp"
++#include "ab_qemu.h"
++#include "ab_lockface.h"
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#include <sys/time.h>
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+ 
+@@ -22,6 +27,8 @@
+ using namespace esp_brookesia::gui;
+ using namespace esp_brookesia::systems::phone;
+ 
++#define SCEN_AJUSTES_X 307
++#define SCEN_AJUSTES_Y 216
+ constexpr bool EXAMPLE_SHOW_MEM_INFO = false;
+ 
+ /* Round 466x466 stylesheet, adapted from Waveshare ESP32-S3-Touch-AMOLED-1.75 firmware/brookesia main.cpp
+@@ -60,34 +67,15 @@
+ {
+     ESP_UTILS_LOGI("ai-buddy launcher 0.4.0-lock2 (factory): Ajustes + Asistente + Reloj");
+ 
+-    /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
+-#pragma GCC diagnostic push
+-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+-    esp_lv_adapter_config_t lv_adapter_config = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+-#pragma GCC diagnostic pop
+-    lv_adapter_config.task_stack_size = LVGL_TASK_STACK_SIZE;
+-    lv_adapter_config.stack_in_psram = true;
++    ab_qemu_display_start();
+ 
+-    bsp_display_cfg_t display_config = {};
+-    display_config.lv_adapter_cfg = lv_adapter_config;
+-    display_config.rotation = ESP_LV_ADAPTER_ROTATE_0;
+-    display_config.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
+-    display_config.touch_flags.mirror_x = 1;
+-    display_config.touch_flags.mirror_y = 1;
+-
+-    ESP_UTILS_CHECK_NULL_EXIT(
+-        bsp_display_start_with_config(&display_config), "Start display failed"
+-    );
+-    ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_backlight_on(), "Turn on display backlight failed");
+-
+     /* Configure GUI lock */
+     LvLock::registerCallbacks([](int timeout_ms) {
+-        esp_err_t ret = bsp_display_lock(timeout_ms);
+-        ESP_UTILS_CHECK_FALSE_RETURN(ret == ESP_OK, false, "Lock failed (timeout_ms: %d)", timeout_ms);
+-
++        bool ret = ab_qemu_lock(timeout_ms);
++        ESP_UTILS_CHECK_FALSE_RETURN(ret, false, "Lock failed (timeout_ms: %d)", timeout_ms);
+         return true;
+     }, []() {
+-        bsp_display_unlock();
++        ab_qemu_unlock();
+         return true;
+     });
+ 
+@@ -136,6 +124,73 @@
+             );
+         }, 1000, phone);
+     }
++
++
++    /* QEMU scenario (0.4.0-lock1): Reloj analog -> face + playful anims -> Ajustes > Reloj digital -> Reloj digital */
++    xTaskCreate([](void *) {
++        setenv("TZ", "<-05>5", 1); tzset();
++        struct timeval tv0 = { .tv_sec = 0, .tv_usec = 0 };   /* RTC unset: Reloj must show a placeholder, not a fake time */
++        settimeofday(&tv0, nullptr);
++        vTaskDelay(pdMS_TO_TICKS(8000));
++        ab_qemu_dump("01-home");
++        int x, y;
++        if (ab_qemu_find_label("Reloj", &x, &y)) { ab_qemu_tap(x, y - 70); } else { ESP_LOGE("QEMU", "AB_ICON Reloj not found"); }
++        vTaskDelay(pdMS_TO_TICKS(2500));
++        ab_qemu_dump("02-reloj-analogico-sin-hora");
++        struct timeval tv = { .tv_sec = 1796214521, .tv_usec = 0 };   /* 2026-12-02 07:28:41 Lima, QEMU has no SNTP */
++        settimeofday(&tv, nullptr);
++        vTaskDelay(pdMS_TO_TICKS(1500));
++        ab_qemu_dump("02b-reloj-analogico-hora");
++        ab_qemu_tap(233, 233); vTaskDelay(pdMS_TO_TICKS(400));
++        ab_qemu_dump("03-cara-sonrisa");
++        /* long press = next playful animation; dump mid-animation while the finger is still down */
++        struct { const char *name; int at_ms; } kA[] = {
++            {"04-cara-risa", 560}, {"05-cara-guino", 760}, {"06-cara-salto", 600}, {"07-cara-mirada", 760} };
++        for (auto &a : kA) {
++            vTaskDelay(pdMS_TO_TICKS(2500));
++            ab_qemu_touch(233, 233, true); vTaskDelay(pdMS_TO_TICKS(a.at_ms));
++            ab_qemu_dump(a.name);
++            ab_qemu_touch(233, 233, false);
++        }
++        vTaskDelay(pdMS_TO_TICKS(2500));
++        ab_qemu_lock(-1); ab_lockface_set_mood(AB_MOOD_HEART); ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(200)); ab_qemu_dump("07b-cara-corazon");
++        ab_qemu_lock(-1); ab_lockface_set_mood(AB_MOOD_SURPRISED); ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(200)); ab_qemu_dump("07c-cara-sorpresa");
++        ab_qemu_lock(-1); ab_lockface_set_mood(AB_MOOD_SOFT); ab_qemu_unlock();
++        ab_qemu_swipe(233, 460, 233, 250, 300); vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("08-home-tras-gesto");
++        if (ab_qemu_find_label("Ajustes", &x, &y)) { ab_qemu_tap(x, y - 70); }
++        vTaskDelay(pdMS_TO_TICKS(2500));
++        ab_qemu_dump("09-ajustes");
++        if (ab_qemu_find_label("Reloj", &x, &y)) { ab_qemu_tap(x, y); }
++        vTaskDelay(pdMS_TO_TICKS(2000));
++        ab_qemu_dump("10-ajustes-reloj");
++        if (ab_qemu_find_label("Digital", &x, &y)) { ab_qemu_tap(x, y); }
++        vTaskDelay(pdMS_TO_TICKS(800));
++        if (ab_qemu_find_label("Segundos", &x, &y)) { ab_qemu_tap(x + 200, y); }
++        vTaskDelay(pdMS_TO_TICKS(1200));
++        ab_qemu_dump("11-ajustes-reloj-digital");
++        ab_qemu_swipe(233, 460, 233, 250, 300); vTaskDelay(pdMS_TO_TICKS(2000));
++        if (ab_qemu_find_label("Reloj", &x, &y)) { ab_qemu_tap(x, y - 70); }
++        vTaskDelay(pdMS_TO_TICKS(2500));
++        ab_qemu_dump("12-reloj-digital");
++        ab_qemu_lock(-1); ab_lockface_set_date(12, 2); ab_lockface_set_weather(AB_WX_PARTLY, 24); ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(300)); ab_qemu_dump("13-reloj-digital-fecha-clima-demo");
++        ab_qemu_lock(-1); ab_lockface_set_weather(AB_WX_SUN, 31); ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(300)); ab_qemu_dump("13b-reloj-digital-sol");
++        ab_qemu_lock(-1); ab_lockface_set_weather(AB_WX_PARTLY, 24); ab_qemu_unlock();
++        ab_qemu_lock(-1); ab_lockface_set_clock_style(AB_CLOCK_DIGITAL, true, true); ab_qemu_unlock();
++        vTaskDelay(pdMS_TO_TICKS(300)); ab_qemu_dump("14-reloj-digital-aod");
++        ab_qemu_lock(-1); ab_lockface_set_clock_style(AB_CLOCK_DIGITAL, true, false); ab_qemu_unlock();
++        settimeofday(&tv0, nullptr);
++        vTaskDelay(pdMS_TO_TICKS(1500)); ab_qemu_dump("15-reloj-digital-sin-hora");
++        ESP_LOGW("QEMU", "AB_HEAP internal_free=%u internal_min=%u psram_free=%u",
++                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
++                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
++        ESP_LOGW("QEMU", "scenario done; idling (watching for panics)");
++        vTaskDelete(nullptr);
++    }, "scen", 40960, nullptr, 4, nullptr);
+ 
+     /* base2: report the main-task stack margin once (CONFIG_ESP_MAIN_TASK_STACK_SIZE is 12288 B) */
+     ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+diff -ruN launcher/sdkconfig.defaults launcher-qemu/sdkconfig.defaults
+--- launcher/sdkconfig.defaults	2026-12-03 01:22:40
++++ launcher-qemu/sdkconfig.defaults	2026-12-03 01:22:40
+@@ -5,8 +5,8 @@
+ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+ CONFIG_SPIRAM=y
+ CONFIG_SPIRAM_MODE_OCT=y
+-CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+-CONFIG_SPIRAM_RODATA=y
++# CONFIG_SPIRAM_FETCH_INSTRUCTIONS is not set
++# CONFIG_SPIRAM_RODATA is not set
+ CONFIG_SPIRAM_SPEED_80M=y
+ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+ CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+@@ -14,7 +14,7 @@
+ CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+ CONFIG_ESP_CONSOLE_UART_BAUDRATE=2000000
+ CONFIG_FREERTOS_HZ=1000
+-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
++# CONFIG_SPIRAM_XIP_FROM_PSRAM is not set
+ CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+ CONFIG_ESP32S3_DATA_CACHE_64KB=y
+ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+@@ -32,7 +32,7 @@
+ CONFIG_BOOST_MATH_ENABLED=n
+ CONFIG_BOOST_SERIALIZATION_ENABLED=n
+ CONFIG_LV_FONT_FMT_TXT_LARGE=y
+-# CONFIG_LV_USE_FONT_COMPRESSED is not set   (shared static decompressor state vs 2 draw units)
++# CONFIG_LV_USE_FONT_COMPRESSED is not set
+ CONFIG_LV_USE_SNAPSHOT=y
+ CONFIG_LV_BUILD_EXAMPLES=n
+ 
+@@ -89,3 +89,5 @@
+ CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
+ # SquareLine UI helpers need lv_arc/lv_spinbox and the launcher has no SquareLine screens
+ CONFIG_ESP_BROOKESIA_GUI_ENABLE_SQUARELINE=n
++CONFIG_HEAP_POISONING_COMPREHENSIVE=y
++# QEMU harness only: keep INFO logs at runtime (production defaults to INFO too)
