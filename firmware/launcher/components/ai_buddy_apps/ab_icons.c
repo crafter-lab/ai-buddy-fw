@@ -196,6 +196,9 @@ static void glyph(int g)
         arc(&p, 34, 48, 20, 0, 360, 8, GW, LV_OPA_COVER); arc(&p, 62, 48, 20, 0, 360, 8, GW, LV_OPA_COVER); break;
     case AB_GLYPH_NETWORK:    /* generic mesh: 3x3 nodes */
         for (int i = 0; i < 9; i++) { int x = 20 + (i % 3) * 28, y = 20 + (i / 3) * 28; disc(&p, x, y, (i % 2) ? 6 : 9, GW, (i % 2) ? LV_OPA_50 : LV_OPA_COVER); } break;
+    case AB_GLYPH_MUSIC:      /* two beamed eighth notes */
+        disc(&p, 30, 72, 13, GW, LV_OPA_COVER); disc(&p, 70, 64, 13, GW, LV_OPA_COVER);
+        line(&p, 40, 72, 40, 22, 7, GW, true); line(&p, 80, 64, 80, 14, 7, GW, true); line(&p, 40, 22, 80, 14, 11, GW, true); break;
     default:                  /* AB_GLYPH_AGENTS: three heads */
         disc(&p, 26, 40, 13, GW, LV_OPA_60); disc(&p, 70, 40, 13, GW, LV_OPA_60); disc(&p, 48, 34, 16, GW, LV_OPA_COVER);
         rect(&p, 26, 56, 70, 82, 13, GW, LV_OPA_COVER); break;

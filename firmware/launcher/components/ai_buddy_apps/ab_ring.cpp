@@ -11,6 +11,7 @@
 #include "ab_ring.hpp"
 #include <cstring>
 #include "ab_voice.hpp"
+#include "ab_music_ui.hpp"
 #include "ab_icons.h"
 #include "ab_pets.h"
 #include "ab_lockscreen.hpp"
@@ -26,10 +27,11 @@ using namespace esp_brookesia;
 
 namespace ai_buddy::ring {
 
-enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS };
+enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC };
 struct Stop { const char *name; int glyph; int act; };
 static const Stop kMain[] = {
     {"Ajustes", AB_GLYPH_GEAR, A_SETTINGS}, {"Reloj", AB_GLYPH_CLOCK, A_CLOCK}, {"Uso", AB_GLYPH_USAGE, A_USAGE},
+    {"M\xC3\xBAsica", AB_GLYPH_MUSIC, A_MUSIC},
     {"Caras", AB_GLYPH_FACE, A_SOON}, {"Focus", AB_GLYPH_FOCUS, A_SOON}, {"Respiraci\xC3\xB3n", AB_GLYPH_BREATH, A_SOON},
     {"Echo", AB_GLYPH_ECHO, A_SOON}, {"Pong", AB_GLYPH_PONG, A_SOON}, {"Trackpad", AB_GLYPH_TRACKPAD, A_SOON},
     {"Composio", AB_GLYPH_COMPOSIO, A_SOON}, {"Tailscale", AB_GLYPH_NETWORK, A_SOON}, {"Agentes", AB_GLYPH_AGENTS, A_AGENTS},
@@ -194,6 +196,7 @@ void open()
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
     case A_AGENTS: s_level = AGENTS; paint(); break;
+    case A_MUSIC: music::open(); break;
     default: toast("Pr\xC3\xB3ximamente"); break;
     }
 }

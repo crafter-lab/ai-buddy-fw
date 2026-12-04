@@ -16,6 +16,8 @@
 #include "ab_xz.h"
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
+#include "ab_music.h"
+#include "ab_music_ui.hpp"
 #include "nvs.h"
 
 static void wait(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
@@ -53,7 +55,7 @@ static void ring_phase()
     swipe_left();  ring_log("swipe"); ab_qemu_dump("31-ring-reloj");
     bezel(-80, 0); ring_log("bezel +80deg"); ab_qemu_dump("32-ring-aro");   /* 80 deg = 3 stops -> Focus */
     bezel(0, -26); ring_log("bezel -26deg");                         /* back one stop */
-    while (ai_buddy::ring::index() < 6) { swipe_left(); }
+    while (ai_buddy::ring::index() < 7) { swipe_left(); }   /* Música is stop 3 since 0.4.2 */
     ring_log("echo"); ab_qemu_dump("33-ring-echo");
     ab_qemu_tap(233, 215); wait(500); ring_log("tap echo"); ab_qemu_dump("33b-echo-proximamente");
     while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
@@ -71,6 +73,15 @@ static void ring_phase()
     ring_reset(); swipe_left(); ab_qemu_tap(233, 215); wait(1500);
     log_state("ring reloj"); ab_qemu_dump("38-ring-reloj-abre-carrusel");
     swipe_up(); ring_log("after reloj"); ring_reset();
+    /* Música (0.4.2): stop 3, open, play, next by swipe, close keeps playing, pause */
+    while (ai_buddy::ring::index() < 3) { swipe_left(); }
+    ring_log("musica"); ab_qemu_dump("39-ring-musica");
+    ab_qemu_tap(233, 215); wait(900); ESP_LOGW("QEMU", "AB_MUSIC open visible=%d", ai_buddy::music::visible()); ab_qemu_dump("39a-musica-abierta");
+    ab_qemu_tap(233, 240); wait(2600); ESP_LOGW("QEMU", "AB_MUSIC play playing=%d tune=%d pos=%d", ab_music_playing(), ab_music_current(), ab_music_pos_ms()); ab_qemu_dump("39b-musica-reproduce");
+    swipe_left(); wait(1200); ESP_LOGW("QEMU", "AB_MUSIC next tune=%d", ab_music_current()); ab_qemu_dump("39c-musica-siguiente");
+    swipe_down(); wait(800); ESP_LOGW("QEMU", "AB_MUSIC closed visible=%d playing=%d", ai_buddy::music::visible(), ab_music_playing()); ring_log("after musica"); ab_qemu_dump("39d-musica-cerrada-anillo");
+    ab_music_toggle(); wait(400); ESP_LOGW("QEMU", "AB_MUSIC paused playing=%d", ab_music_playing());
+    ring_reset();
 }
 static void voice_log(const char *what)
 {

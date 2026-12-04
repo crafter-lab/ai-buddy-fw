@@ -154,7 +154,7 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 static bool audio_open(void)
 {
     if (s_audio_open) return true;
-    if (!s_spk) s_spk = bsp_audio_codec_speaker_init();
+    if (!s_spk) s_spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!s_mic) s_mic = bsp_audio_codec_microphone_init();
     if (!s_spk || !s_mic) return false;
     esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = RATE};
@@ -176,6 +176,9 @@ static bool audio_open(void)
     s_audio_open = true;
     return true;
 }
+void *ab_xz_speaker(void) { if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); return s_spk; }
+int ab_xz_volume(void) { return s_volume; }
+
 static void audio_close(void)
 {
     if (!s_audio_open) return;

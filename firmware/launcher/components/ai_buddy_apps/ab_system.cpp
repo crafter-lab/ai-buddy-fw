@@ -43,6 +43,7 @@
 #define ESP_UTILS_LOG_TAG "AbSys"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_music_ui.hpp"
 #include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_voice.hpp"
@@ -839,6 +840,7 @@ static void boot_btn_cb(lv_timer_t *)
         long_sent = true;   /* flow sheet v3: BOOT hold = Home from anywhere (also leaves the lock screen) */
         ESP_UTILS_LOGI("BOOT hold -> Home");
         if (voice::active()) { voice::stop(); }
+        music::hide();
         if (lock::locked()) { lock::unlock(); }
         s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
     }
@@ -847,6 +849,7 @@ static void boot_btn_cb(lv_timer_t *)
         int64_t ms = (now - down_at) / 1000;
         if (ms >= 30 && ms < 800) {   /* DECISIONS v4: on Home (Cara or the ring) BOOT short = talk to the Home agent */
             if (voice::active()) { ESP_UTILS_LOGI("BOOT short -> voice tap"); voice::on_gesture(0, 0, 0); }
+            else if (music::visible()) { ESP_UTILS_LOGI("BOOT short -> music play/pause"); music::toggle(); }
             else if (lock::locked()) { if (lock::screen() == LOCK_FACE) { ESP_UTILS_LOGI("BOOT short on Cara -> talk"); voice::start(voice::FROM_LOCK); } }
             else if (ring::visible() && ring::level() == 0) { ESP_UTILS_LOGI("BOOT short on Home -> talk"); voice::start(voice::FROM_RING); }
             else if (ring::visible()) { ring::home(); }

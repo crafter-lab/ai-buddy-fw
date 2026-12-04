@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.4.2-voice
+ai-buddy-launcher-0.4.2

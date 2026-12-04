@@ -4,6 +4,8 @@
 #include "esp_lib_utils.h"
 #include "ab_voice.hpp"
 #include "ab_xz.h"
+#include "ab_music.h"
+#include "ab_music_ui.hpp"
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
@@ -147,6 +149,8 @@ void start(Origin from)
     if (!s_root) { return; }
     if (s_active && !s_close_tm) { return; }
     if (s_close_tm) { lv_timer_delete(s_close_tm); s_close_tm = nullptr; }
+    if (music::visible()) { music::hide(); }
+    ab_music_stop();                            /* one speaker: the conversation wins */
     s_from = from; s_active = true; s_mood = AB_MOOD_HAPPY;
     ESP_UTILS_LOGI("voice: start with %s (from %s)", home_agent(), from == FROM_RING ? "ring" : "lock");
     lock::show_screen(sys::LOCK_FACE);          /* the Cara is the face of the conversation */

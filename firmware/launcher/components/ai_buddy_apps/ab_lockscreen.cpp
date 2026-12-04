@@ -8,6 +8,7 @@
 #define ESP_UTILS_LOG_TAG "AbLock"
 #include "esp_lib_utils.h"
 #include "ab_lockscreen.hpp"
+#include "ab_music_ui.hpp"
 #include "ab_voice.hpp"
 #include "ab_lockface.h"
 #include "ab_pwr_sense.h"
@@ -225,6 +226,7 @@ void on_pwr_short()
 {
     ESP_UTILS_LOGI("PWR short press -> lock screen");
     if (voice::active()) { voice::stop(); }
+    music::hide();   /* the music keeps playing under the lock */
     if (s_locked) {   /* already locked: back to the default screen with a small reaction */
         apply_screen(sys::lock_default());
         if (s_cur == sys::LOCK_FACE) { ab_lockface_play(AB_ANIM_JOY_HOP); }

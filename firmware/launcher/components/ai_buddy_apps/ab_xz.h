@@ -25,7 +25,9 @@ void ab_xz_stop(void);            /* close the conversation */
 ab_xz_state_t ab_xz_state(void);
 bool ab_xz_poll(ab_xz_event_t *ev);
 const char *ab_xz_activation_code(void);
-void ab_xz_set_volume(int pct);  /* 10..100, applied to the speaker (Ajustes > Sonido) */
+void ab_xz_set_volume(int pct);
+void *ab_xz_speaker(void);         /* shared speaker codec handle (esp_codec_dev), created once; used by Música when voice is off */
+int ab_xz_volume(void);  /* 10..100, applied to the speaker (Ajustes > Sonido) */
 #ifdef AB_QEMU
 void ab_xz_sim_state(ab_xz_state_t st);                   /* QEMU scenario: drive the UI without network or audio */
 void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text);
