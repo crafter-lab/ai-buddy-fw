@@ -1,0 +1,14 @@
+# ai-buddy AMOLED-1.75C 32 MB - table Q, Brookesia 0.8 spike variant (Q-b8)
+# Same nvs/otadata/phy/nvs_ext/ota_0/factory offsets as ai-buddy-32m-Q.csv.
+# Only change: the 8 MB "assets" region (0x800000) is split into the two data
+# partitions Brookesia 0.8 expects (model = wake-word model, littlefs_data = GUI/app resources).
+# Name,        Type, SubType,  Offset,    Size,      Flags
+nvs,           data, nvs,      0x9000,    0x4000,
+otadata,       data, ota,      0xd000,    0x2000,
+phy_init,      data, phy,      0xf000,    0x1000,
+nvs_ext,       data, nvs,      0x10000,   0x10000,
+ota_0,         app,  ota_0,    0x20000,   0x3f0000,
+factory,       app,  factory,  0x410000,  0x3f0000,
+model,         data, littlefs, 0x800000,  0x80000,
+littlefs_data, data, littlefs, 0x880000,  0x780000,
+storage,       data, spiffs,   0x1000000, 0x1000000,

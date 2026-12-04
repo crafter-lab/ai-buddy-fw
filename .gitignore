@@ -74,3 +74,7 @@ tmp/
 # Keep the manifests that describe the binaries
 !dist/SHA256SUMS
 !dist/IMAGE-INFO.txt
+
+firmware/launcher/bootloader_components/
+
+# Release images are attached to GitHub Releases, never committed. dist/ holds only SHA256SUMS and IMAGE-INFO.txt.

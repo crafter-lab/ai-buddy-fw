@@ -2,6 +2,40 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.4.2 - 2026-12-03 (voice, Wi-Fi hardening, weather, Música)
+- **Voice:** native xiaozhi.me client in the launcher (WebSocket v1, Opus 16 kHz, MCP), reusing the activation in the shared NVS. Never logs the token. Long press on the Cara, BOOT short on Home, or ring > Agentes > xiaozhi opens it. Escuchando, Pensando, and Hablando drive the face.
+- **Wi-Fi:** WPA3 SAE H2E and hunt-and-peck, no RSSI floor, directed probe of saved networks (hidden SSIDs and sleeping phone hotspots), retry backoff 30 s to 300 s, TX power 20 dBm, reason codes in the log (never the SSID), and clearer errors (2.4 GHz hotspot, WPA3-only, weak signal).
+- **Location and weather:** IP geolocation (`ipwho.is`) sets the time zone; Arequipa (America/Lima, UTC-5) is the fallback. Before 0.4.2 the zone was fixed to UTC-5 and the weather was never shown. Open-Meteo current weather every 30 min. No GPS, no keys. The city appears only in Ajustes > Acerca de.
+- **Digital clock:** weather icon and temperature now sit above the date.
+- **Acerca de:** AI Buddy OS, created by Ignacio Velásquez (TheVeller). Page scrolls, shows location and third-party licenses.
+- **Música:** new ring stop with four built-in tunes (three public domain, one original) rendered by a small synth. The voice assistant takes the speaker when you talk.
+- **Idioma:** Ajustes > Idioma picks Español (default) or English. One string table (`ab_strings.def`, 107 strings), stored in `nvs_ext` key `lang`, whole UI follows (Ajustes, ring, lock Uso page, voice, Música, Wi-Fi errors, location line). Host test `tests/i18n`. The xiaozhi voice language will follow this setting later (`language_code()`).
+- Common CA bundle instead of the full one. Image 1,775,968 B (96 % of the 1.75 MiB budget).
+
+## 0.4.0-lock2.1 - 2026-12-03 (safe-exit release; Asistente hidden)
+- **Why:** on 2026-12-03 Ignacio tapped Asistente in lock2 and got stuck in xiaozhi (ota_0 marks itself valid; no safe exit exists until the Y-lite bootloader is flashed). Recovery was an otadata erase over USB.
+- **Asistente is not registered** in this build (`AB_ENABLE_ASSISTANT=0`, `components/ai_buddy_apps/CMakeLists.txt`): the launcher shows Ajustes + Reloj only and no code path can reach ota_0. Y-lite variant: `-DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1` (needs the hardened bootloader flashed first).
+- Handoff now arms the Y-lite token after its 300 ms delay, right before `esp_restart()` (`ab_boot_arm_handoff_token()`, no-op without `AB_BOOT_YLITE`).
+- **Y-lite hook hardened** per Orca's review: partition table verified (MD5), geometry guard on otadata/factory, blank check first, whole-factory `esp_image_verify` before erasing otadata, erase result logged. Bootloader +1,008 B (20,912 -> 21,920 B). QEMU: `docs/QEMU-X9-RESULTS.md` (T1 to T8, B1). **Not flashed; 0x0 needs Ignacio's OK.**
+- Image **1,345,728 B** (73 % of the 1.75 MiB factory budget), sha256 `8fb222cf70ba300c22eadc8b8ec07d5f9990a6ea40f71bd7550e148d1305adbb`, `scripts/check-size.sh` OK.
+
+## 0.4.0-lock2 - 2026-12-03 (built, QEMU-tested, NOT flashed)
+- Image **1,355,008 B** (was 3,237,328 B for lock1, -58 %), flash request kept in the private notes. Size per item: `docs/SIZE-REPORT.md`. Project rule "procedural first, size budget per partition" in `docs/ROADMAP.md` and `CONTRIBUTING.md`; `scripts/check-size.sh`.
+- **Orca pre-flash review (OK-TO-ASK) applied:** rollback to xiaozhi uses `ota0-current-full.bin`; `ClockApp::pause()` and `resume()` (timers and eye canvas stop while the app is paused in background); double `create()` and `LV_EVENT_DELETE` guards on the lock face root; handoff now blanks otadata first (`ab_boot.c`, design X, QEMU-tested: `docs/QEMU-X8-RESULTS.md`).
+- **SWE Bot review applied** (#5, #12 to #15): no fake time before SNTP (`--:--` / `--` placeholder on both clock faces and no status bar time until valid); the 0.6 base builds from a clean clone (`tools/restore-brookesia.sh`: upstream commit + two patches, no `type: local` lock entry); the clock redraws only what changed, the eyes timer is event-driven (period from the next keyframe, idle stop) and the 208 KB eye canvas is freed when leaving the face, on pause and on destroy; `nvs_ext` write failures are returned and shown in Ajustes; weather SUN shows no cloud. 0.8 scaffold: `CONFIG_ESP_TLS_INSECURE` and `SKIP_SERVER_CERT_VERIFY` off, spec notes that the RAM PASS was measured with the HALs off.
+- Fonts: digits 2 bpp with `-`, Hanken 4 bpp, both uncompressed (RLE compression garbles glyphs with 2 LVGL draw units, found in QEMU), `tools/gen_fonts.sh` regenerates all from `tools/fonts/`.
+- #8 universal PWR exit prototyped **in QEMU only**: design X (in the image) and design Y-lite (`firmware/launcher/ylite/bootloader_components/ab_exit`, not in the image, needs a bootloader review before 0x0).
+- QEMU (harness `qemu/launcher-lock2-qemu-harness.patch`, about 410 s scenario): 19 frames in `docs/renders/lock2-0.6/` (contact sheet included), no panic, internal free 136 KB (min 96 KB), main stack 8.3 KB free. Clean-clone build (`restore-brookesia.sh` + docker) gives the same size, 1,355,008 B (not bit-identical: the app descriptor embeds build time and path). Residual: the Brookesia status bar shows its default `00:30` until the first valid time (no hide API); Reloj itself shows `--:--`.
+
+## 0.4.0-lock1 - 2026-12-02 (built, QEMU-tested, NOT flashed, superseded by lock2)
+- Base: **Brookesia 0.6 fallback** (`brookesia_core` 0.6.0-beta2, ESP-IDF 5.5.5). The 0.8 spike is no-go on table Q (spec section 14, #42).
+- New app **Reloj** (refs #12 #13 #14 #15): analog B/W clock or digital clock (Montserrat SemiBold 150 px), tap toggles clock and robot eyes, long press plays laugh, wink, joy hop, look-around. Idle loop blinks and wanders. Default mood is the soft smile; tired and angry stay available as secondary moods.
+- **Ajustes > Reloj**: Analógico | Digital, Segundos on/off, stored in `nvs_ext` (`clk_style`, `clk_sec`; launcher-only partition) with a RAM cache.
+- Digital face: date MM·DD only after SNTP sync; weather icon and temperature only when the bridge sends them (hidden otherwise); AOD variant drops colour, temperature and seconds.
+- Ajustes menu rows 64 -> 56 px so 5 rows stay inside the circle.
+- Image: 3,237,328 B (22% of the 0x3f0000 slot free), sha256 `86311f4160a3f6234fd4ebe5c3070e72fd423b8136e05a5c0df87ee2d924ae9e`.
+- QEMU (harness `qemu/launcher-lock1-qemu-harness.patch`): 16 frames in `docs/renders/lock1-0.6/`, no panic, no heap-corruption report with comprehensive poisoning; internal free 116 KB (min 78 KB) after the scenario.
+
 ## 0.3.0-base2 - 2026-12-02
 - **Flashed to `factory` at 0x410000 and booting OK on 2026-12-02 at 20:15** (verify-flash passed, otadata erased so the device boots the launcher; one clean boot, no panic, Wi-Fi connected, screen and touch up; main-stack high-water mark leaves 7.9 KB of 12 KB free).
 - Fix: main task stack 3584 B -> **12288 B** (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`), plus a high-water-mark log line.
@@ -9,7 +43,7 @@ Times are America/Lima. Versions are the launcher's unless noted.
 - Pre-flash review by Orca (B4 FINAL): OK-TO-ASK. Plan A (factory only) executed. Plan B (xiaozhi `ab1` in ota_0) pending a separate OK.
 
 ## 0.3.0-base - 2026-12-02 (bootloop, replaced)
-- Added: Ajustes (Wi-Fi shared with xiaozhi via NVS, brightness, volume, About), round status bar, navigation, SNTP clock for Lima, flash worker task, fixes from council B1/B2/B3.
+- Added: Ajustes (Wi-Fi shared with xiaozhi via NVS, brightness, volume, About), round status bar, navigation, SNTP clock for Lima, flash worker task, fixes from the B1/B2/B3 reviews.
 - **Root cause of the bootloop:** the main task stack was the default 3584 B but the `app_main` frame is 0x920 B because the Brookesia Stylesheet is built on the stack. The overflow corrupted the heap and surfaced as `assert block_trim_free`. Reproduced in QEMU ("stack overflow in task main" with poisoning). Earlier suspect (`SPIRAM_MALLOC_RESERVE_INTERNAL`) was wrong.
 - Why reviews missed it: B1-B3 were static diff reviews; the stack size is not in the diff and the frame size only exists in the compiled output. Lesson: run every image in QEMU before asking for a flash OK.
 - Image sha256 `46913fb8f8503b0531582eda70aab7a0d63abea3a1400a48cc07ced34d51b4fb`. Flashed once, looped, rolled back to xiaozhi.

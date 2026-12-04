@@ -1,7 +1,10 @@
 version: 0.1.0
-description: ai-buddy launcher apps (Asistente -> xiaozhi en ota_0, agentes placeholder)
+description: ai-buddy launcher apps (xiaozhi voice client inside the launcher, ring, agents)
 dependencies:
   brookesia_core:
     public: true
   waveshare/esp32_s3_touch_amoled_1_75c:
     version: "^3.0.0"
+  espressif/cjson: "*"
+  espressif/esp_websocket_client: "^1.4.0"
+  espressif/esp_audio_codec: "~2.5.0"

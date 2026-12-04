@@ -1,0 +1,182 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -129,7 +129,7 @@
+ idf_component_register(
+     SRCS ${SRCS_C} ${SRCS_CPP}
+     INCLUDE_DIRS ${INCLUDE_DIRS}
+-    REQUIRES json esp_netif esp_wifi nvs_flash
++    REQUIRES esp_netif esp_wifi nvs_flash esp_driver_i2c esp_driver_i2s
+ )
+ include(package_manager)
+ cu_pkg_define_version(${CMAKE_CURRENT_LIST_DIR})
+--- a/gui/lvgl/esp_brookesia_lv_object.cpp
++++ b/gui/lvgl/esp_brookesia_lv_object.cpp
+@@ -410,7 +410,7 @@
+     }
+ 
+     if (flags | STYLE_FLAG_CLIP_CORNER) {
+-        result &= lv_obj_get_style_clip_corner(_native_handle, static_cast<int>(LV_PART_MAIN) | static_cast<int>(LV_STATE_DEFAULT));
++        result &= lv_obj_get_style_clip_corner(_native_handle, LV_PART_MAIN);
+     }
+ 
+     ESP_UTILS_LOG_TRACE_EXIT_WITH_THIS();
+--- a/idf_component.yml
++++ b/idf_component.yml
+@@ -4,6 +4,9 @@
+ issues: https://github.com/espressif/esp-brookesia/issues
+ repository: https://github.com/espressif/esp-brookesia.git
+ dependencies:
++  espressif/cjson:
++    version: "^1.7.19"
++    public: true
+   idf: ">=5.3"
+ 
+   # Utilities
+@@ -16,12 +19,12 @@
+     public: true
+ 
+   espressif/esp-boost:
+-    version: "0.3.*"
++    version: "*"
+     public: true
+ 
+   # GUI - LVGL
+   lvgl/lvgl:
+-    version: "9.2.*"
++    version: "9.5.0"
+     public: true
+ 
+   # GUI - Animation Player
+@@ -34,29 +37,6 @@
+     public: true
+ 
+   # AI Framework - Agent
+-  espressif/esp_coze:
+-    version: '^0.6'
+-    public: true
+-  espressif/gmf_core:
+-    version: "^0.6"
+-    public: true
+-  espressif/gmf_ai_audio:
+-    version: '^0.6'
+-    public: true
+-    rules:
+-      - if: "target in [esp32p4, esp32s3, esp32]"
+-  espressif/gmf_io:
+-    version: "^0.6"
+-    public: true
+-  espressif/gmf_misc:
+-    version: "^0.6"
+-    public: true
+-  espressif/gmf_audio:
+-    version: "^0.6"
+-    public: true
+-  espressif/esp_audio_simple_player:
+-    version: '0.9.3'
+-    public: true
+-  espressif/esp_websocket_client:
+-    version: "^1.2.3"
+-    public: true
++
++  # AI framework dependencies are omitted because
++  # CONFIG_ESP_BROOKESIA_ENABLE_AI_FRAMEWORK is disabled.
+--- a/systems/phone/stylesheets/720_1280/dark/core_data.hpp
++++ b/systems/phone/stylesheets/720_1280/dark/core_data.hpp
+@@ -13,7 +13,7 @@
+ constexpr base::Display::Data STYLESHEET_720_1280_DARK_CORE_DISPLAY_DATA = {
+     .background = {
+         .color = gui::StyleColor::COLOR(0x1A1A1A),
+-        .wallpaper_image_resource = gui::StyleImage::IMAGE(&esp_brookesia_image_large_wallpaper_dark_720_720),
++        .wallpaper_image_resource = NULL,
+     },
+     .text = {
+         .default_fonts_num = 21,
+--- a/systems/phone/stylesheets/720_1280/dark/status_bar_data.hpp
++++ b/systems/phone/stylesheets/720_1280/dark/status_bar_data.hpp
+@@ -23,7 +23,7 @@
+ constexpr StatusBar::Data STYLESHEET_720_1280_DARK_STATUS_BAR_DATA = {
+     .main = {
+         .size = gui::StyleSize::RECT_W_PERCENT(100, 60),
+-        .background_color = gui::StyleColor::COLOR(0x38393A),
++        .background_color = gui::StyleColor::COLOR_WITH_OPACITY(0, 0),
+         .text_font = gui::StyleFont::SIZE(28),
+         .text_color = gui::StyleColor::COLOR(0xFFFFFF),
+     },
+--- a/systems/phone/stylesheets/800_1280/dark/core_data.hpp
++++ b/systems/phone/stylesheets/800_1280/dark/core_data.hpp
+@@ -13,7 +13,7 @@
+ constexpr base::Display::Data STYLESHEET_800_1280_DARK_CORE_DISPLAY_DATA = {
+     .background = {
+         .color = gui::StyleColor::COLOR(0x1A1A1A),
+-        .wallpaper_image_resource = gui::StyleImage::IMAGE(&esp_brookesia_image_large_wallpaper_dark_720_720),
++        .wallpaper_image_resource = NULL,
+     },
+     .text = {
+         .default_fonts_num = 21,
+--- a/systems/phone/stylesheets/800_1280/dark/status_bar_data.hpp
++++ b/systems/phone/stylesheets/800_1280/dark/status_bar_data.hpp
+@@ -23,7 +23,7 @@
+ constexpr StatusBar::Data STYLESHEET_800_1280_DARK_STATUS_BAR_DATA = {
+     .main = {
+         .size = gui::StyleSize::RECT_W_PERCENT(100, 50),
+-        .background_color = gui::StyleColor::COLOR(0x38393A),
++        .background_color = gui::StyleColor::COLOR_WITH_OPACITY(0, 0),
+         .text_font = gui::StyleFont::SIZE(22),
+         .text_color = gui::StyleColor::COLOR(0xFFFFFF),
+     },
+--- a/systems/phone/widgets/app_launcher/esp_brookesia_app_launcher.cpp
++++ b/systems/phone/widgets/app_launcher/esp_brookesia_app_launcher.cpp
+@@ -307,7 +307,7 @@
+     lv_obj_refr_pos(_main_obj.get());
+     lv_obj_get_coords(_main_obj.get(), &area);
+ 
+-    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), 0));
++    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), LV_PART_MAIN));
+ }
+ 
+ bool AppLauncher::calibrateData(const gui::StyleSize &screen_size, const base::Display &display, AppLauncherData &data)
+--- a/systems/phone/widgets/recents_screen/esp_brookesia_recents_screen.cpp
++++ b/systems/phone/widgets/recents_screen/esp_brookesia_recents_screen.cpp
+@@ -307,11 +307,11 @@
+ 
+     lv_obj_refr_pos(_main_obj.get());
+     lv_obj_get_coords(_main_obj.get(), &area);
+-    point_in_main = _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), 0));
++    point_in_main = _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), LV_PART_MAIN));
+ 
+     lv_obj_refr_pos(_trash_obj.get());
+     lv_obj_get_coords(_trash_obj.get(), &area);
+-    point_in_trash = _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_trash_obj.get(), 0));
++    point_in_trash = _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_trash_obj.get(), LV_PART_MAIN));
+ 
+     return point_in_main && !point_in_trash;
+ }
+@@ -326,7 +326,7 @@
+     lv_obj_refr_pos(_snapshot_table.get());
+     lv_obj_get_coords(_snapshot_table.get(), &area);
+ 
+-    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_snapshot_table.get(), 0));
++    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_snapshot_table.get(), LV_PART_MAIN));
+ }
+ 
+ bool RecentsScreen::checkPointInsideSnapshot(int id, lv_point_t &point) const
+@@ -343,7 +343,7 @@
+     lv_obj_refr_pos(snapshot_main_obj);
+     lv_obj_get_coords(snapshot_main_obj, &area);
+ 
+-    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(snapshot_main_obj, 0));
++    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(snapshot_main_obj, LV_PART_MAIN));
+ }
+ 
+ int RecentsScreen::getSnapshotOriginY(int id) const
+--- a/systems/speaker/widgets/app_launcher/esp_brookesia_app_launcher.cpp
++++ b/systems/speaker/widgets/app_launcher/esp_brookesia_app_launcher.cpp
+@@ -309,7 +309,7 @@
+     lv_obj_refr_pos(_main_obj.get());
+     lv_obj_get_coords(_main_obj.get(), &area);
+ 
+-    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), 0));
++    return _lv_area_is_point_on(&area, &point, lv_obj_get_style_radius(_main_obj.get(), LV_PART_MAIN));
+ }
+ 
+ bool AppLauncher::calibrateData(const gui::StyleSize &screen_size, const base::Display &display,

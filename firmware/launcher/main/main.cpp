@@ -13,6 +13,15 @@
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_lockscreen.hpp"
+#include "ab_music_ui.hpp"
+#include "ab_voice.hpp"
+#include "ab_ring.hpp"
+#ifdef AB_QEMU
+#include "qemu/ab_qemu.h"
+#endif
+#include "ab_icons.h"
+#include "ab_stylesheet/stylesheet.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -29,7 +38,7 @@ constexpr int ROUND_STATUS_BAR_HEIGHT = 80;
 constexpr int ROUND_STATUS_BAR_CONTENT_INSET = 126;
 static Stylesheet make_round_display_stylesheet()
 {
-    Stylesheet stylesheet = STYLESHEET_DEFAULT_DARK;
+    Stylesheet stylesheet = AB_STYLESHEET_DARK;
     stylesheet.core.name = "466 Round Dark (ai-buddy)";
     auto &status_bar = stylesheet.display.status_bar.data;
     status_bar.main.size = StyleSize::RECT_W_PERCENT(100, ROUND_STATUS_BAR_HEIGHT);
@@ -56,8 +65,20 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.3.0-base2 (factory): Ajustes + Asistente");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.2 (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)");
 
+#ifdef AB_QEMU
+    /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */
+    ab_qemu_display_start();
+    LvLock::registerCallbacks([](int timeout_ms) {
+        bool ret = ab_qemu_lock(timeout_ms);
+        ESP_UTILS_CHECK_FALSE_RETURN(ret, false, "Lock failed (timeout_ms: %d)", timeout_ms);
+        return true;
+    }, []() {
+        ab_qemu_unlock();
+        return true;
+    });
+#else
     /* Brookesia screen creation exceeds the adapter's 8 KB default on this board. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
@@ -88,6 +109,7 @@ extern "C" void app_main(void)
         bsp_display_unlock();
         return true;
     });
+#endif
 
     /* Create a phone object */
     Phone *phone = new (std::nothrow) Phone();
@@ -100,7 +122,8 @@ extern "C" void app_main(void)
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL
         LvLockGuard gui_guard;
 
-        /* Round stylesheet, then begin the phone */
+        /* Procedural icons first (the stylesheet points at them), then the round stylesheet, then begin the phone */
+        ab_icons_init();
         const Stylesheet round_stylesheet = make_round_display_stylesheet();
         ESP_UTILS_CHECK_FALSE_EXIT(phone->addStylesheet(round_stylesheet), "Add round stylesheet failed");
         ESP_UTILS_CHECK_FALSE_EXIT(phone->activateStylesheet(round_stylesheet), "Activate round stylesheet failed");
@@ -115,6 +138,15 @@ extern "C" void app_main(void)
         /* System base: shared-NVS Wi-Fi (xiaozhi list), SNTP (Lima), battery, BOOT short press = Home */
         ai_buddy::sys::attach_ui(phone);
 
+        /* Ring selector = Home (flow sheet v4): visible whenever no app is in the foreground. Created before the lock layer so
+         * the lock stays on top of it. */
+        ai_buddy::ring::init(phone);
+
+        /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
+        ai_buddy::lock::init(phone);
+        ai_buddy::voice::init();   /* above the lock: talking to xiaozhi on the Cara */
+        ai_buddy::music::init();   /* ring > Música */
+
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {
             time_t now;
@@ -125,6 +157,7 @@ extern "C" void app_main(void)
 
             time(&now);
             localtime_r(&now, &timeinfo);
+            if (!ai_buddy::sys::time_synced() && timeinfo.tm_year < 126) { return; }   /* no fake time before SNTP (SWE item 1) */
 
             ESP_UTILS_CHECK_FALSE_EXIT(
                 phone->getDisplay().getStatusBar()->setClock(timeinfo.tm_hour, timeinfo.tm_min),
@@ -133,7 +166,11 @@ extern "C" void app_main(void)
         }, 1000, phone);
     }
 
-    /* base2: report the main-task stack margin once (stack is 8192 B; app_main frame is 0x920 B) */
+#ifdef AB_QEMU
+    ab_scenario_start();
+#endif
+
+    /* base2: report the main-task stack margin once (CONFIG_ESP_MAIN_TASK_STACK_SIZE is 12288 B) */
     ESP_UTILS_LOGI("main stack high-water mark: %u B free", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO) {

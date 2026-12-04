@@ -54,14 +54,14 @@ public:
     bool run(void) override;
     bool back(void) override;
     bool close(void) override;
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, SOUND, ABOUT };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT };
     void show(Page p);
 private:
     SettingsApp();
     static SettingsApp *_instance;
     static void pollCb(lv_timer_t *t);
     void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
-    void buildDisplay(); void buildSound(); void buildAbout();
+    void buildDisplay(); void buildLock(); void buildColor(); void buildLanguage(); void buildSound(); void buildAbout();
     void refreshWifiList(); void refreshWifiStatus();
     lv_obj_t *_page = nullptr;
     lv_obj_t *_status = nullptr;     /* per-page status label (may be null) */

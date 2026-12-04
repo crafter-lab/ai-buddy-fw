@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+# Design Y-lite prototype: same test app as ../factory plus the bootloader hook component (bootloader_components/ab_exit)
+set(AB_BOOT_YLITE 1)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(x8factoryY)
