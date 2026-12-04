@@ -16,6 +16,7 @@
 #include "ab_pets.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
 #include "ai_buddy_apps.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
@@ -28,14 +29,18 @@ using namespace esp_brookesia;
 namespace ai_buddy::ring {
 
 enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC };
-struct Stop { const char *name; int glyph; int act; };
+struct Stop { int name; int glyph; int act; };   /* name: StrId, or -1 + literal in raw */
 static const Stop kMain[] = {
-    {"Ajustes", AB_GLYPH_GEAR, A_SETTINGS}, {"Reloj", AB_GLYPH_CLOCK, A_CLOCK}, {"Uso", AB_GLYPH_USAGE, A_USAGE},
-    {"M\xC3\xBAsica", AB_GLYPH_MUSIC, A_MUSIC},
-    {"Caras", AB_GLYPH_FACE, A_SOON}, {"Focus", AB_GLYPH_FOCUS, A_SOON}, {"Respiraci\xC3\xB3n", AB_GLYPH_BREATH, A_SOON},
-    {"Echo", AB_GLYPH_ECHO, A_SOON}, {"Pong", AB_GLYPH_PONG, A_SOON}, {"Trackpad", AB_GLYPH_TRACKPAD, A_SOON},
-    {"Composio", AB_GLYPH_COMPOSIO, A_SOON}, {"Tailscale", AB_GLYPH_NETWORK, A_SOON}, {"Agentes", AB_GLYPH_AGENTS, A_AGENTS},
+    {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
+    {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC},
+    {T_R_FACES, AB_GLYPH_FACE, A_SOON}, {-1, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
+    {-2, AB_GLYPH_ECHO, A_SOON}, {-3, AB_GLYPH_PONG, A_SOON}, {-4, AB_GLYPH_TRACKPAD, A_SOON},
+    {-5, AB_GLYPH_COMPOSIO, A_SOON}, {-6, AB_GLYPH_NETWORK, A_SOON}, {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS},
 };
+static const char *stop_name(int n)   /* names that are not translated (product names) */
+{
+    switch (n) { case -1: return "Focus"; case -2: return "Echo"; case -3: return "Pong"; case -4: return "Trackpad"; case -5: return "Composio"; case -6: return "Tailscale"; default: return tr(n); }
+}
 static constexpr int kMainN = sizeof(kMain) / sizeof(kMain[0]);
 static constexpr int kMaxStops = 16;
 static constexpr int kC = 233;              /* panel centre */
@@ -46,6 +51,7 @@ static constexpr float kStepDeg = 24.0f;
 static constexpr int kBigPx = 216;          /* card pet: 24 x 9 */
 
 static esp_brookesia::systems::phone::Phone *s_phone;
+static lv_obj_t *s_card_st, *s_card_h;
 static lv_obj_t *s_root, *s_prev, *s_img, *s_name, *s_hint, *s_toast, *s_quad[4], *s_card, *s_card_img, *s_card_name;
 static lv_obj_t *s_dots[kMaxStops];
 static lv_image_dsc_t s_big, s_quad_dsc[4];
@@ -90,8 +96,9 @@ int level() { return s_level; }
 bool visible() { return s_vis; }
 const char *name()
 {
-    if (s_level == MAIN) { return kMain[s_idx_main].name; }
+    if (s_level == MAIN) { return stop_name(kMain[s_idx_main].name); }
     const ab_pet_t *p = ab_pet(s_idx_ag);
+    if (p && p->id && !strcmp(p->id, "mascota")) { return tr(T_R_YOUR_PET); }
     return p ? p->name : "";
 }
 
@@ -142,15 +149,17 @@ static void paint()
             lv_image_set_src(s_img, &ab_glyph[s.glyph]);
             lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
         }
-        lv_label_set_text(s_hint, "gira \xC2\xB7 toca para abrir");
+        lv_label_set_text(s_hint, tr(T_R_HINT));
     } else if (s_level == AGENTS) {
         show_pet(s_img, s_idx_ag, 6, &s_big, kBigPx);
         lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
-        char b[48]; snprintf(b, sizeof(b), "Agentes %d/%d \xC2\xB7 desliza abajo", s_idx_ag + 1, ab_pets_count());
+        char b[48]; snprintf(b, sizeof(b), tr(T_R_AGENTS_HINT), s_idx_ag + 1, ab_pets_count());
         lv_label_set_text(s_hint, b);
     } else {
         show_pet(s_card_img, s_idx_ag, 9, &s_big, kBigPx);
         lv_label_set_text(s_card_name, name());
+        lv_label_set_text(s_card_st, tr(T_R_NOT_CONNECTED));
+        lv_label_set_text(s_card_h, tr(T_R_CARD_HINT));
     }
     lv_label_set_text(s_name, name());
     paint_dots();
@@ -197,7 +206,7 @@ void open()
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
     case A_AGENTS: s_level = AGENTS; paint(); break;
     case A_MUSIC: music::open(); break;
-    default: toast("Pr\xC3\xB3ximamente"); break;
+    default: toast(tr(T_R_SOON)); break;
     }
 }
 
@@ -314,10 +323,10 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -40);
     s_card_name = txt(s_card, "", &ab_font_hanken_30, 0xFFFFFF);
     lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 318);
-    lv_obj_t *st = txt(s_card, "Sin conectar todav\xC3\xAD" "a", &ab_font_hanken_16, 0x9CA3AF);
-    lv_obj_align(st, LV_ALIGN_TOP_MID, 0, 360);
-    lv_obj_t *h = txt(s_card, "toca o desliza abajo para volver", &ab_font_hanken_14, 0x6B7280);
-    lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 388);
+    s_card_st = txt(s_card, "", &ab_font_hanken_16, 0x9CA3AF);
+    lv_obj_align(s_card_st, LV_ALIGN_TOP_MID, 0, 360);
+    s_card_h = txt(s_card, "", &ab_font_hanken_14, 0x6B7280);
+    lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 388);
     lv_obj_add_flag(s_card, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);

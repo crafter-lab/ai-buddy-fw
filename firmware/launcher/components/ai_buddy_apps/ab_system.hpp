@@ -30,7 +30,7 @@ bool nvs_ok();                    /* false: shared "nvs" unreadable -> networks 
 bool wifi_enabled();
 void wifi_set_enabled(bool en);
 WifiState wifi_state();
-void wifi_fail_reason(char *out, size_t len);   /* short Spanish text, valid while FAILED */
+void wifi_fail_reason(char *out, size_t len);   /* short text in the UI language, valid while FAILED */
 bool wifi_save_failed();          /* last successful connection could not be saved (nvs full or error) */
 bool wifi_connected_ssid(char *out, size_t len);
 int  wifi_rssi();
@@ -51,6 +51,8 @@ void set_brightness(int pct);
 int  volume();                                /* xiaozhi's audio/output_volume (10..100) */
 bool set_volume(int pct);
 bool time_synced();
+int32_t ext_int(const char *key, int32_t def);   /* nvs_ext integer (launcher-only partition), RAM cached by callers */
+bool ext_set_int(const char *key, int32_t v);
 /* voice-wx: location from IP geolocation (ipwho.is), fallback Arequipa (America/Lima); weather from Open-Meteo every 30 min */
 bool weather(int &kind, int &temp_c);          /* kind = ab_weather_t; false until the first reading */
 const char *location_text();                   /* "Arequipa (por IP)", "Arequipa (predeterminada)" */
@@ -69,7 +71,7 @@ bool set_lock_aod(bool on);
 /* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
 bool gyro_enabled();
 /* ---- Ajustes > Color (nvs_ext key "accent", index 0..8, default 0 = Lima) ---- */
-struct Accent { const char *name; uint32_t rgb; };
+struct Accent { int name_id; uint32_t rgb; };   /* name_id: StrId (ab_i18n.hpp) */
 constexpr int kAccentCount = 9;
 const Accent &accent_info(int idx);
 int  accent_index();

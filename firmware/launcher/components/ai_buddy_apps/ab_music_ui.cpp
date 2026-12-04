@@ -6,6 +6,7 @@
 #include "ab_music.h"
 #include "ab_music_ui.hpp"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -14,6 +15,7 @@ LV_FONT_DECLARE(ab_font_hanken_30)
 namespace ai_buddy::music {
 
 static constexpr int kSwipeMin = 70;
+static lv_obj_t *s_hd;
 static lv_obj_t *s_root, *s_arc, *s_title, *s_by, *s_time, *s_play_lbl, *s_play, *s_msg, *s_bars[5];
 static lv_timer_t *s_poll;
 static lv_point_t s_p0; static uint32_t s_t0; static bool s_drag;
@@ -26,13 +28,15 @@ static void refresh()
     const ab_tune_t *t = ab_music_tune(i);
     const int len = ab_music_tune_ms(i), pos = ab_music_pos_ms();
     const bool on = ab_music_playing();
-    lv_label_set_text(s_title, t->title);
-    lv_label_set_text(s_by, t->by);
+    static const int kTitle[] = {T_M_ODE, T_M_ELISE, T_M_STAR, T_M_ARP};
+    static const int kBy[] = {-1, -1, T_M_TRAD, -2};   /* -1 composer name, -2 project name: not translated */
+    lv_label_set_text(s_title, tr(kTitle[i % 4]));
+    lv_label_set_text(s_by, kBy[i % 4] > 0 ? tr(kBy[i % 4]) : t->by);
     lv_label_set_text_fmt(s_time, "%d:%02d / %d:%02d", pos / 60000, pos / 1000 % 60, len / 60000, len / 1000 % 60);
     lv_bar_set_value(s_arc, len ? (int)(1000LL * pos / len) : 0, LV_ANIM_OFF);
     lv_label_set_text(s_play_lbl, on ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     const int e = ab_music_error();
-    lv_label_set_text(s_msg, e == 1 ? "xiaozhi est\xC3\xA1 hablando" : e == 2 ? "Altavoz no disponible" : "");
+    lv_label_set_text(s_msg, e == 1 ? tr(T_M_VOICE_BUSY) : e == 2 ? tr(T_M_NO_SPEAKER) : "");
     /* tiny level meter: procedural, follows the beat while playing */
     const uint32_t k = lv_tick_get() / 90;
     for (int b = 0; b < 5; b++) {
@@ -115,7 +119,7 @@ void init()
     lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *hd = lv_label_create(s_root);
-    lv_label_set_text(hd, "M\xC3\xBAsica");
+    s_hd = hd; lv_label_set_text(hd, tr(T_M_TITLE));
     lv_obj_set_style_text_font(hd, &ab_font_hanken_16, 0);
     lv_obj_set_style_text_color(hd, lv_color_hex(0x9CA3AF), 0);
     lv_obj_align(hd, LV_ALIGN_TOP_MID, 0, 64);
@@ -169,6 +173,7 @@ void open()
     lv_obj_set_style_bg_color(s_arc, lv_color_hex(sys::accent()), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s_play, lv_color_hex(sys::accent()), 0);
     for (int b = 0; b < 5; b++) { lv_obj_set_style_bg_color(s_bars[b], lv_color_hex(sys::accent()), 0); }
+    lv_label_set_text(s_hd, tr(T_M_TITLE));
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     refresh();

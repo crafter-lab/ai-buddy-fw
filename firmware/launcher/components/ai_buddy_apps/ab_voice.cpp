@@ -9,6 +9,7 @@
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -46,24 +47,24 @@ static const char *err_text(int err)
 {
     static char b[64];
     switch (err) {
-    case AB_XZ_ERR_NO_ACTIVATION: return "xiaozhi no est\xC3\xA1 activado en este equipo";
-    case AB_XZ_ERR_NO_WIFI: return "Sin Wi-Fi: con\xC3\xA9" "ctate en Ajustes";
-    case AB_XZ_ERR_CONNECT: return "No pude conectar con xiaozhi.me";
-    case AB_XZ_ERR_HELLO: return "xiaozhi.me no respondi\xC3\xB3";
-    case AB_XZ_ERR_AUDIO: return "Fallo de audio";
-    case AB_XZ_ERR_ACTIVATE: snprintf(b, sizeof b, "Act\xC3\xADvalo en xiaozhi.me: %s", ab_xz_activation_code()); return b;
-    case AB_XZ_ERR_CLOSED: return "Conversaci\xC3\xB3n cerrada";
-    default: return "Sin memoria";
+    case AB_XZ_ERR_NO_ACTIVATION: return tr(T_V_NO_ACT);
+    case AB_XZ_ERR_NO_WIFI: return tr(T_V_NO_WIFI);
+    case AB_XZ_ERR_CONNECT: return tr(T_V_CONNECT);
+    case AB_XZ_ERR_HELLO: return tr(T_V_HELLO);
+    case AB_XZ_ERR_AUDIO: return tr(T_V_AUDIO);
+    case AB_XZ_ERR_ACTIVATE: snprintf(b, sizeof b, tr(T_V_ACTIVATE), ab_xz_activation_code()); return b;
+    case AB_XZ_ERR_CLOSED: return tr(T_V_CLOSED);
+    default: return tr(T_V_NOMEM);
     }
 }
 
 static void show_state(int st)
 {
     switch (st) {
-    case AB_XZ_CONNECTING: lv_label_set_text(s_state_lbl, "Conectando\xE2\x80\xA6"); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_NEUTRAL); break;
-    case AB_XZ_LISTENING: lv_label_set_text(s_state_lbl, "Escuchando\xE2\x80\xA6"); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_LISTENING); break;
-    case AB_XZ_THINKING: lv_label_set_text(s_state_lbl, "Pensando\xE2\x80\xA6"); ab_lockface_set_mood(AB_MOOD_NEUTRAL); ab_lockface_set_look(14, -16); break;
-    case AB_XZ_SPEAKING: lv_label_set_text(s_state_lbl, "Hablando"); ab_lockface_set_look(0, 0); ab_lockface_set_mood((ab_mood_t)s_mood); break;
+    case AB_XZ_CONNECTING: lv_label_set_text(s_state_lbl, tr(T_V_CONNECTING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_NEUTRAL); break;
+    case AB_XZ_LISTENING: lv_label_set_text(s_state_lbl, tr(T_V_LISTENING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_LISTENING); break;
+    case AB_XZ_THINKING: lv_label_set_text(s_state_lbl, tr(T_V_THINKING)); ab_lockface_set_mood(AB_MOOD_NEUTRAL); ab_lockface_set_look(14, -16); break;
+    case AB_XZ_SPEAKING: lv_label_set_text(s_state_lbl, tr(T_V_SPEAKING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood((ab_mood_t)s_mood); break;
     default: break;
     }
     ESP_UTILS_LOGI("voice: state %d", st);
@@ -76,7 +77,7 @@ static void poll_cb(lv_timer_t *)
         if (!s_active) { continue; }
         switch (ev.kind) {
         case AB_XZ_EV_STATE:
-            if (ev.state == AB_XZ_OFF) { if (!s_close_tm) { lv_label_set_text(s_state_lbl, "Hasta luego"); ab_lockface_play(AB_ANIM_WINK); close_later(1200); } }
+            if (ev.state == AB_XZ_OFF) { if (!s_close_tm) { lv_label_set_text(s_state_lbl, tr(T_V_BYE)); ab_lockface_play(AB_ANIM_WINK); close_later(1200); } }
             else { show_state(ev.state); if (ev.state == AB_XZ_LISTENING) { s_mood = AB_MOOD_HAPPY; } }
             break;
         case AB_XZ_EV_USER_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0x9CA3AF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
@@ -167,7 +168,7 @@ void stop()
 {
     if (!s_active) { return; }
     ab_xz_stop();
-    if (!s_close_tm) { lv_label_set_text(s_state_lbl, "Hasta luego"); close_later(900); }
+    if (!s_close_tm) { lv_label_set_text(s_state_lbl, tr(T_V_BYE)); close_later(900); }
 }
 
 } // namespace ai_buddy::voice

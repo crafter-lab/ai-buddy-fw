@@ -13,6 +13,7 @@
 #include "ab_lockface.h"
 #include "ab_pwr_sense.h"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
 #include "ab_ring.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
@@ -62,10 +63,10 @@ static lv_obj_t *box(lv_obj_t *p, int w, int h, uint32_t c, int r)
 }
 static void build_uso(lv_obj_t *p)
 {
-    lv_obj_t *t = txt(p, "USO ACUMULADO", &ab_font_hanken_22, 0xE5E7EB);
+    lv_obj_t *t = txt(p, tr(T_USO_TITLE), &ab_font_hanken_22, 0xE5E7EB);
     lv_obj_set_style_text_letter_space(t, 3, 0);
     lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 40);
-    lv_obj_t *st = txt(p, "este mes \xC2\xB7 todos los agentes", &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_t *st = txt(p, tr(T_USO_SUB), &ab_font_hanken_14, 0x9CA3AF);
     lv_obj_align(st, LV_ALIGN_TOP_MID, 0, 70);
     for (int i = 0; i < 6; i++) {
         const UsoRow &r = kUso[i];
@@ -84,7 +85,7 @@ static void build_uso(lv_obj_t *p)
         lv_obj_t *bar = box(tr, 252 * r.pct / 100, 8, r.col, 4);
         lv_obj_align(bar, LV_ALIGN_LEFT_MID, 0, 0);
     }
-    lv_obj_t *d = txt(p, "datos de ejemplo", &ab_font_hanken_14, 0x6B7280);
+    lv_obj_t *d = txt(p, tr(T_USO_SAMPLE), &ab_font_hanken_14, 0x6B7280);
     lv_obj_align(d, LV_ALIGN_TOP_MID, 0, 384);
 }
 
@@ -217,6 +218,13 @@ void unlock()
     ab_lockface_set_view(AB_LOCK_CLOCK);   /* frees the face timer/widgets while hidden */
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_display_trigger_activity(nullptr);  /* restart the auto-lock countdown */
+}
+
+void refresh_language()
+{
+    if (!s_uso) { return; }
+    lv_obj_clean(s_uso);   /* the usage page is the only lock screen with text */
+    build_uso(s_uso);
 }
 
 bool locked() { return s_locked; }

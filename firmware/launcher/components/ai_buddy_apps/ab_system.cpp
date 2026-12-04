@@ -43,6 +43,7 @@
 #define ESP_UTILS_LOG_TAG "AbSys"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
 #include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
@@ -266,7 +267,7 @@ static char s_pending_ssid[33];
 static char s_pending_pass[65];
 static volatile bool s_pending_save = false;
 static int s_retries = 0;
-static char s_fail[112];
+static int s_fail_id = -1; static char s_fail_arg[40];   /* failure text is chosen at read time, in the UI language */
 static bool s_last_user = false;           /* the last attempt came from Ajustes (do not auto-retry over it) */
 static int s_hidden_try = 0;               /* round-robin over saved networks not seen in the scan (hidden SSIDs) */
 static esp_timer_handle_t s_retry_tm = nullptr;
@@ -287,10 +288,20 @@ WifiState wifi_state()
     if (s_scanning && (s == WifiState::IDLE || s == WifiState::FAILED)) { return WifiState::SCANNING; }
     return s;
 }
-void wifi_fail_reason(char *out, size_t len) { Lock l; strlcpy(out, s_fail, len); }
+void wifi_fail_reason(char *out, size_t len)
+{
+    Lock l;
+    if (s_fail_id < 0) { out[0] = 0; return; }
+    if (s_fail_id == T_FAIL_START) { snprintf(out, len, tr(s_fail_id), s_fail_arg); }
+    else if (s_fail_id == T_FAIL_CODE) { snprintf(out, len, tr(s_fail_id), atoi(s_fail_arg)); }
+    else { snprintf(out, len, "%s", tr(s_fail_id)); }
+}
+static void set_fail(int id, const char *arg = "") { Lock l; s_fail_id = id; strlcpy(s_fail_arg, arg, sizeof s_fail_arg); }
 bool wifi_save_failed() { return s_save_failed; }
 uint32_t wifi_scan_generation() { return s_scan_gen; }
 bool time_synced() { return s_synced; }
+int32_t ext_int(const char *key, int32_t def) { return ext_get_i32(key, def); }
+bool ext_set_int(const char *key, int32_t v) { return ext_set_i32(key, v); }
 void set_time_synced_for_test() { s_synced = true; }
 
 bool wifi_connected_ssid(char *out, size_t len)
@@ -318,12 +329,17 @@ bool wifi_ip(char *out, size_t len)
 static constexpr double kFallbackLat = -16.3989, kFallbackLon = -71.5350;   /* Arequipa */
 static constexpr int kFallbackOffset = -5 * 3600;                          /* America/Lima, no DST */
 static volatile int s_wx_kind = 0, s_wx_temp = 0; static volatile bool s_wx_ok = false;
-static char s_loc_text[48] = "Arequipa (predeterminada)";
+static char s_city[32]; static bool s_loc_ip = false;   /* city only from IP geolocation; shown in Acerca de, never logged */
 static volatile int s_tz_offset = kFallbackOffset; static volatile bool s_tz_pending = false;
 static bool s_net_task = false;
 
 bool weather(int &kind, int &temp_c) { if (!s_wx_ok) { return false; } kind = s_wx_kind; temp_c = s_wx_temp; return true; }
-const char *location_text() { return s_loc_text; }
+const char *location_text()
+{
+    static char b[56]; Lock l;
+    if (s_loc_ip) { snprintf(b, sizeof b, tr(T_LOC_IP), s_city); } else { snprintf(b, sizeof b, "%s", tr(T_LOC_DEFAULT)); }
+    return b;
+}
 void set_weather_for_test(int kind, int temp_c) { s_wx_kind = kind; s_wx_temp = temp_c; s_wx_ok = true; }
 
 static int http_get(const char *url, char *buf, int cap)
@@ -369,13 +385,13 @@ static void net_task(void *)
                 cJSON *off = tz ? cJSON_GetObjectItem(tz, "offset") : nullptr;
                 if (cJSON_IsTrue(suc) && cJSON_IsNumber(la) && cJSON_IsNumber(lo)) {
                     lat = la->valuedouble; lon = lo->valuedouble; ok = true;
-                    { Lock l; snprintf(s_loc_text, sizeof s_loc_text, "%.30s (por IP)", cJSON_IsString(city) ? city->valuestring : "?"); }
+                    { Lock l; snprintf(s_city, sizeof s_city, "%.30s", cJSON_IsString(city) ? city->valuestring : "?"); s_loc_ip = true; }
                     if (cJSON_IsNumber(off) && off->valueint > -14 * 3600 && off->valueint < 15 * 3600) { s_tz_offset = off->valueint; s_tz_pending = true; }
                 }
                 cJSON_Delete(r);
             }
             ESP_UTILS_LOGI("location: %s", ok ? "from IP geolocation" : "IP geolocation failed, Arequipa fallback");
-            if (!ok) { lat = kFallbackLat; lon = kFallbackLon; { Lock l; snprintf(s_loc_text, sizeof s_loc_text, "Arequipa (predeterminada)"); } }
+            if (!ok) { lat = kFallbackLat; lon = kFallbackLon; { Lock l; s_loc_ip = false; } }
             next_geo = now + (ok ? 6 * 3600 : 600);
             next_wx = 0;
         }
@@ -473,7 +489,7 @@ static bool begin_connect(const char *ssid, const char *password, bool save)
         memset(s_pending_pass, 0, sizeof(s_pending_pass));
         if (password) { strlcpy(s_pending_pass, password, sizeof(s_pending_pass)); }
         s_pending_save = save;
-        s_fail[0] = 0;
+        s_fail_id = -1;
         s_last_user = save;
     }
     s_retries = 0;
@@ -487,7 +503,7 @@ static bool begin_connect(const char *ssid, const char *password, bool save)
     memset(&cfg, 0, sizeof(cfg));
     if (err == ESP_OK) { err = esp_wifi_connect(); }
     if (err != ESP_OK) {
-        { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo iniciar (%s)", esp_err_to_name(err)); }
+        set_fail(T_FAIL_START, esp_err_to_name(err));
         s_manual_disc = false;
         s_state = WifiState::FAILED;
         return false;
@@ -579,17 +595,17 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
                 case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
                 case WIFI_REASON_HANDSHAKE_TIMEOUT:
                 case WIFI_REASON_AUTH_FAIL:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Contraseña incorrecta"); } break;
+                    set_fail(T_FAIL_PASSWORD); break;
                 case WIFI_REASON_NO_AP_FOUND:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Red no encontrada. Hotspot: 2,4 GHz y su pantalla abierta"); } break;
+                    set_fail(T_FAIL_NOT_FOUND); break;
                 case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Seguridad no compatible: usa WPA2 o WPA2/WPA3"); } break;
+                    set_fail(T_FAIL_SECURITY); break;
                 case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
                 case WIFI_REASON_BEACON_TIMEOUT:
                 case WIFI_REASON_ASSOC_EXPIRE:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Se\xC3\xB1" "al muy d\xC3\xA9" "bil: ac\xC3\xA9rcate"); } break;
+                    set_fail(T_FAIL_WEAK); break;
                 default:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo conectar (código %d)", d->reason); } break;
+                    { char n[12]; snprintf(n, sizeof n, "%d", (int)d->reason); set_fail(T_FAIL_CODE, n); } break;
                 }
                 { Lock l; memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false; }
                 s_state = WifiState::FAILED;
@@ -773,8 +789,8 @@ bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0
 bool set_clock_seconds(bool on) { int v = on ? 1 : 0; s_clk_sec = v; return ext_set_i32("clk_sec", v); }
 bool lock_aod() { if (s_lk_aod < 0) { s_lk_aod = ext_get_i32("lk_aod", 0) != 0 ? 1 : 0; } return s_lk_aod != 0; }
 static const Accent kAccents[kAccentCount] = {   /* flow sheet v4 */
-    {"Lima", 0x2EE6A6}, {"Amarillo", 0xFFD60A}, {"Blanco", 0xF5F5F7}, {"\xC3\x81rtico", 0x38BDF8}, {"Lavanda", 0xA78BFA},
-    {"Fucsia", 0xFF4D8D}, {"Coral", 0xFF6B6B}, {"Mandarina", 0xFF9F43}, {"Ne\xC3\xB3n", 0xC6F432},
+    {T_AC_LIME, 0x2EE6A6}, {T_AC_YELLOW, 0xFFD60A}, {T_AC_WHITE, 0xF5F5F7}, {T_AC_ARCTIC, 0x38BDF8}, {T_AC_LAVENDER, 0xA78BFA},
+    {T_AC_FUCHSIA, 0xFF4D8D}, {T_AC_CORAL, 0xFF6B6B}, {T_AC_TANGERINE, 0xFF9F43}, {T_AC_NEON, 0xC6F432},
 };
 static int s_accent = -1;
 const Accent &accent_info(int idx) { return kAccents[(idx >= 0 && idx < kAccentCount) ? idx : 0]; }

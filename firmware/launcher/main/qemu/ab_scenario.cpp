@@ -17,6 +17,7 @@
 #include "ab_system.hpp"
 #include "ab_ring.hpp"
 #include "ab_music.h"
+#include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
 #include "nvs.h"
 
@@ -173,6 +174,26 @@ static void phase1()
     if (ab_qemu_find_label("Acerca de", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Acerca de not found"); }
     wait(1500); ab_qemu_dump("16f-acerca-de-creditos");
     ab_qemu_swipe(233, 390, 233, 140, 400); wait(900); ab_qemu_dump("16g-acerca-de-abajo");
+    ab_qemu_swipe(233, 140, 233, 390, 400); wait(900);   /* back to the top: the back button scrolls with the page */
+    if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
+    wait(1500);
+    ab_qemu_scroll_to_label("Idioma"); wait(300);
+    if (ab_qemu_find_label("Idioma", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Idioma not found"); }
+    wait(1500); ab_qemu_dump("16h-idioma-es"); ESP_LOGW("QEMU", "AB_LANG %d", ai_buddy::language());
+    if (ab_qemu_find_label("English", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW English not found"); }
+    wait(1500); ESP_LOGW("QEMU", "AB_LANG %d code=%s", ai_buddy::language(), ai_buddy::language_code()); ab_qemu_dump("16i-idioma-en");
+    if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
+    wait(1500); ab_qemu_dump("16j-ajustes-menu-en");
+    ab_qemu_scroll_to_label("About"); wait(300);
+    if (ab_qemu_find_label("About", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW About not found"); }
+    wait(1500); ab_qemu_dump("16k-about-en");
+    if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
+    wait(1500);
+    ab_qemu_scroll_to_label("Language"); wait(300);
+    if (ab_qemu_find_label("Language", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Language(en) not found"); }
+    wait(1500);
+    if (ab_qemu_find_label("Espa\xC3\xB1ol", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Espanol not found"); }
+    wait(1500); ESP_LOGW("QEMU", "AB_LANG %d (back to es)", ai_buddy::language()); ab_qemu_dump("16l-idioma-vuelve-es");
     if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
     wait(1500);
     ab_qemu_scroll_to_label("Pantalla de bloqueo"); wait(300);
@@ -229,6 +250,15 @@ static void phase2()
     if (ab_qemu_find_label("Pantalla de bloqueo", &x, &y)) { ab_qemu_tap(x, y); }
     wait(2000); ab_qemu_dump("24-ajustes-bloqueo-cara-default");
     log_state("final");
+    /* English tour (0.4.2): ring names, hint, usage page, then back to Spanish */
+    ai_buddy::set_language(ai_buddy::LANG_EN); ab_qemu_lock(-1); ai_buddy::lock::refresh_language(); ab_qemu_unlock();
+    pwr(); wait(1500);
+    swipe_left(); swipe_left(); swipe_left(); wait(500); ab_qemu_dump("50-en-uso");
+    swipe_up(); wait(1200); ring_reset(); ab_qemu_dump("51-en-ring-settings");
+    swipe_left(); swipe_left(); swipe_left(); wait(600); ab_qemu_dump("52-en-ring-music");
+    ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("53-en-music");
+    swipe_down(); wait(800); ring_reset();
+    ai_buddy::set_language(ai_buddy::LANG_ES); ab_qemu_lock(-1); ai_buddy::lock::refresh_language(); ab_qemu_unlock();
     ESP_LOGW("QEMU", "AB_HEAP internal_free=%u internal_min=%u psram_free=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

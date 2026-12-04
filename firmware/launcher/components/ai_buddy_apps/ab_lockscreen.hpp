@@ -16,6 +16,7 @@ void init(esp_brookesia::systems::phone::Phone *phone);   /* after phone->begin(
 void show();                       /* lock now: the default screen */
 void show_screen(int screen);      /* lock layer on a given screen (ring: Reloj / Uso open the carousel there) */
 void unlock();
+void refresh_language();           /* repaint the text of the lock screens after Ajustes > Idioma */
 bool locked();
 int  screen();                     /* 0 Cara, 1 Reloj analógico, 2 Reloj digital, 3 Uso acumulado */
 
