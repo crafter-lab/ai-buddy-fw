@@ -252,12 +252,13 @@ static void phase2()
     log_state("final");
     /* English tour (0.4.2): ring names, hint, usage page, then back to Spanish */
     ai_buddy::set_language(ai_buddy::LANG_EN); ab_qemu_lock(-1); ai_buddy::lock::refresh_language(); ab_qemu_unlock();
-    pwr(); wait(1500);
-    swipe_left(); swipe_left(); swipe_left(); wait(500); ab_qemu_dump("50-en-uso");
-    swipe_up(); wait(1200); ring_reset(); ab_qemu_dump("51-en-ring-settings");
+    ab_qemu_lock(-1); ai_buddy::sys::go_home(); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1500); ring_reset();
+    ab_qemu_dump("51-en-ring-settings");
     swipe_left(); swipe_left(); swipe_left(); wait(600); ab_qemu_dump("52-en-ring-music");
     ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("53-en-music");
     swipe_down(); wait(800); ring_reset();
+    pwr(); wait(1500);
+    swipe_left(); swipe_left(); swipe_left(); wait(500); ab_qemu_dump("50-en-uso");
     ai_buddy::set_language(ai_buddy::LANG_ES); ab_qemu_lock(-1); ai_buddy::lock::refresh_language(); ab_qemu_unlock();
     ESP_LOGW("QEMU", "AB_HEAP internal_free=%u internal_min=%u psram_free=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
