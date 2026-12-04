@@ -390,6 +390,10 @@ Fuente: decisiones de Ignacio del 4 dic 2026. Este orden manda sobre las listas 
 Notas por etapa, tal como las dio Ignacio. Son propuestas por etapa; no abren trabajo nuevo y no cambian el orden vigente de arriba.
 
 - **Etapa 2:** alarma (sin temporizador).
+- **Etapa 2 (nota t1171u): sonidos del sistema** inspirados en la sensación del XMB de la PSP: un tick suave al girar entre apps en el anillo, abrir, cerrar y volver.
+  - No se usa audio de Sony (tiene derechos de autor y este repo es MIT). Se mide la referencia solo como guía de sensación (duración en ms, frecuencia fundamental en Hz, ataque y caída, LUFS) y se sintetizan sonidos propios con esa sensación.
+  - Procedurales (generados por código) o WAV cortos propios; cuidar el presupuesto de flash.
+  - Solo anotado: no se empieza antes de terminar las caras.
 - **Etapa 3 (app de Mac):**
   - Gestionar el servidor MCP de xiaozhi desde la app.
   - Instalador automático de versiones nuevas, en Ajustes.
