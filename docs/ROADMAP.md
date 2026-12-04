@@ -396,10 +396,27 @@ Este bloque manda sobre las listas de abajo. Las listas numeradas siguen como de
 
 - **Alarma** (nota de la etapa 2).
 - **Apps de fidget:** laberinto, fidget spinner, burbujas (detalle en la fase 2).
-- **Todos los personajes con todas sus expresiones** (criterio de cierre de Ignacio, t1188u): cada piel de agente con su set completo de parches (reposo, parpadeo, feliz, sueño, sorpresa, guiño, y el resto de ánimos), no solo el ganso recoloreado.
+- **Todos los personajes con todas sus expresiones** (criterio de cierre de Ignacio, t1188u y t1191u): cada piel de agente con su set completo de parches (reposo, parpadeo, feliz, sueño, sorpresa, guiño, y el resto de ánimos), no solo el ganso recoloreado. **Además: el aura (resplandor suave) alrededor de los ojos de la cara base v4 tiene que estar en TODA cara y TODA expresión en el aparato real.** Hoy la sonrisa y otras expresiones sin ese halo se ven planas, como un SVG recortado. Medición con `tools/host-preview/` (4 dic, relojes congelados t=1000 ms, mood_ms=2000; anillo de 2 a 8 px fuera del núcleo brillante, filas < 425; un aura real llena ese anillo: en v4 reposo cobertura 1,00, luma media 83, máximo 125; un borde plano solo deja anti-alias, luma media 14–20, máximo 17–31):
+  - **v4 (cara base), SIN aura (se ven planas):** feliz (cov 0,29, media 14, máx 17), celebrando (igual que feliz), risa (0,43 / 16 / 30), amor (0,32 / 16 / 46), sorpresa (0,46 / 20 / 31).
+  - **v4, CON aura:** reposo, escuchando, hablando, pensando, concentrado, confundido, parpadeo (abierto y a 95 ms), sueño (todas cov 1,00, media 81–87, máx 125); decidido (0,72 / 86 / 125); guiño (0,64 / 68 / 125, un ojo cerrado); triste (presente pero más tenue: 1,00 / 42 / 127).
+  - **Grok Bot:** el aura está en 15 de 16 expresiones (feliz, risa, sorpresa y celebrando sí la tienen, a diferencia de v4). Falta o queda débil solo en **amor** (cov 0,95, media 33, máx 107: hay algo de resplandor en los corazones, mucho más tenue que el de las pastillas).
+  - **Mascota propia (mine):** ninguna de las 16 tiene el aura suave de v4 (sprite 24×24 de píxeles duros; los ojos son puntos negros sin halo).
+  - **Pieles de agentes (15, las 16 expresiones de cada una):** ninguna tiene el aura suave de los ojos v4. Son sprites 24×24 de píxeles duros (el recuento automático a veces confunde el color del cuerpo con un halo; la revisión visual de los PNG lo descarta).
 - **Juegos de agentes** (fase 6: mascota tipo PokePET, Tilt-a-tron, fallback offline).
 
 **App Store = catálogo de conectores MCP** (Ignacio, t1183u; etapas 4 y 5): sobre la conexión de xiaozhi, el Store del aparato es un catálogo de conectores MCP (Composio, Maritime, Granola), no un repositorio de firmware. Ya anotado en el backlog (Conectar apps y pasarela MCP del puente). Además, el buddy se expone como servidor MCP hacia los bots (`self.*` del aparato), de modo que los agentes también lo usan. Conectar sigue pidiendo toque físico; la voz no conecta ni aprueba.
+
+
+### Carriles paralelos (Ignacio, t1191u, 4 dic 2026)
+
+Para avanzar más rápido, con el mismo listón de calidad. Los carriles pueden correr a la vez; el ensamblado y el flasheo no.
+
+- **Firmware / aparato: solo Grok Bot.** Un único dueño de build y flash. Nadie más flashea ni publica un binario del aparato.
+- **Sonidos XMB:** síntesis en el box (sonidos propios, sin audio de Sony).
+- **Meta Muse y arte de expresiones:** el Reverse Engineering Bot mide (referencias, colores, proporciones); Musa Bot dibuja (solo archivos de arte). Grok Bot integra el arte en el overlay y el firmware.
+- **App de Mac (etapa 3):** SWE Bot, en Orca, en su propio repo o worktree.
+- **Puente MCP en dos sentidos y diseño del App Store (catálogo de conectores):** SWE Bot, en un segundo worktree; primero el diseño, después el código.
+- **Toda fusión pasa por Grok Bot**, con una puerta de `host-preview` (PNG de caras y pieles, comparación píxel a píxel cuando aplique) y revisión de un segundo agente. QEMU solo en la comprobación final, antes de flashear.
 
 ### Detalle del orden anterior (aprobado el 2026-12-04)
 
