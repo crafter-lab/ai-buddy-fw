@@ -395,6 +395,12 @@ Notas por etapa, tal como las dio Ignacio. Son propuestas por etapa; no abren tr
   - Instalador automático de versiones nuevas, en Ajustes.
   - Ajustes de agentes.
   - Spike de audio a auriculares Bluetooth. El ESP32-S3 solo tiene BLE, sin A2DP, así que el spike evalúa el teléfono como relevo; BLE queda para emparejar y para la presencia.
+- **Etapa 3 (nota t1170u):** la app de escritorio es primero para Mac, pero sobre una base multiplataforma para que Windows llegue después. Se comparan Tauri, Electron y otras opciones en `docs/MAC-APP-PLAN.md` (sección 11).
+- **Etapa 3b (nueva, t1170u): app móvil.** Primero Android (Ignacio tiene Android), después iOS.
+  - Emparejamiento por BLE con el buddy.
+  - Uso en la calle sobre el hotspot del teléfono.
+  - Relevo de audio a auriculares Bluetooth: el teléfono recibe el audio y lo reproduce por A2DP, lo que resuelve la falta de A2DP en el S3.
+  - La comparación de stack de escritorio y móvil está en `docs/MAC-APP-PLAN.md` (sección 11).
 - **Etapa 4:** app de IoT sobre el túnel, con una base de código abierto (Home Assistant o similar).
 
 ### Respecto a `OS-BASE-SPEC` sección 11

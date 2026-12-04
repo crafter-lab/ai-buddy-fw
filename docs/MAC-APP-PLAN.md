@@ -106,3 +106,28 @@ Arreglo propuesto (no aplicado; toca el comportamiento de la herramienta que ve 
 - **Medición:** registrar solo ids y tiempos (ya se hace en `_log`): `t_inbox → t_inicio_turno → t_outbox`, para ver qué tramo domina antes de optimizar.
 
 Esto no necesita cambiar nada en xiaozhi.me: es el código del servidor MCP del box (`bridge/xiaozhi-bridge/server.py`). Se aplica con OK de Ignacio porque cambia lo que el aparato dice en voz alta.
+
+## 11. Anexo: stack de escritorio y móvil (propuesta, sin decidir)
+
+Pedido de Ignacio (t1170u): la app de escritorio sale primero para Mac pero sobre una base multiplataforma (Windows después), y hay una etapa 3b de app móvil, Android primero y luego iOS, con emparejamiento BLE, uso en la calle sobre el hotspot y relevo de audio a auriculares Bluetooth (el ESP32-S3 solo tiene BLE, sin A2DP; el teléfono reproduce por A2DP).
+
+Qué debe resolver la base, sea cual sea: ECDH P-256 y SAS (M1), cliente/servidor WSS del túnel (M2), BLE central en móvil, audio en streaming hacia A2DP, helper local con PTY en escritorio (M3), STT local (M4). La parte crítica (cripto, túnel, protocolo) conviene en un núcleo único que no dependa de la UI.
+
+| Opción | Escritorio (Mac, luego Windows) | Móvil (Android, luego iOS) | BLE | Peso aprox. | Lenguajes | Notas |
+|---|---|---|---|---|---|---|
+| **Tauri 2** | Sí, usa el webview del sistema | Sí, soporte móvil estable desde Tauri 2 (Android e iOS), plugins nativos | Plugins de la comunidad (btleplug, tauri-plugin-blec); en móvil puede pedir código nativo propio | Instalador de unos pocos MB | Núcleo en Rust, UI web (TS) | Un solo núcleo Rust para cripto y túnel en los tres. El móvil es más joven que Electron o Flutter. |
+| **Electron** | Sí, Chromium propio, el más probado | No | Web Bluetooth o módulo nativo en escritorio | Instalador de ~100 MB o más, más RAM | JS/TS | Madurez y ecosistema altos, pero no cubre el móvil: habría que duplicar la app móvil. |
+| **Flutter** | Sí (macOS, Windows, Linux) | Sí, Android e iOS maduros | `flutter_blue_plus` bien mantenido | Medio (motor propio) | Dart | Un solo código de UI en todo; el núcleo cripto/túnel iría en Dart o por FFI a Rust. |
+| **React Native** | macOS y Windows por proyectos de Microsoft, menos pulido | Sí, muy maduro | `react-native-ble-plx` | Medio | TS | Móvil excelente; el escritorio es menos estándar. |
+| **Kotlin Multiplatform + Compose** | Sí (JVM) | Android sí, iOS con Compose Multiplatform | Por plataforma | Medio a alto (JVM) | Kotlin | Bueno si Ignacio quiere Kotlin; menos usado para herramientas de escritorio ligeras. |
+| **Nativo (SwiftUI + Kotlin)** | Solo Mac; Windows aparte | Una app por plataforma | Mejor control de CoreBluetooth y BLE Android | Mínimo | Swift, Kotlin | Mejor integración y permisos, pero 3 bases de código. |
+
+Lectura (criterio mío, no un benchmark, sin medir nada): **Tauri 2 con el núcleo en Rust** encaja mejor con "Mac primero, Windows después, móvil en 3b" porque comparte cripto, túnel y protocolo en los tres y mantiene el binario pequeño; **Flutter** es la alternativa si pesa más la calidad del móvil que reusar el núcleo. Electron queda descartado por no cubrir el móvil. Si el spike de Tauri móvil falla (BLE o audio en segundo plano), el plan B es Flutter para el móvil y Tauri solo en escritorio, compartiendo el núcleo Rust por FFI.
+
+Riesgos a verificar con un spike antes de comprometerse (no se ha probado nada de esto):
+- **BLE en móvil:** permisos de Android 12+ (BLUETOOTH_SCAN y CONNECT) y límites de iOS en segundo plano; el emparejamiento ECDH con SAS por el bisel sigue igual, solo cambia el transporte.
+- **Audio hacia auriculares:** el teléfono recibe el audio del buddy por el túnel WSS (hotspot) y lo saca por A2DP; hay que medir latencia y que siga sonando con la pantalla apagada (servicio en primer plano en Android).
+- **Uso en la calle:** el buddy se conecta al hotspot del teléfono, y el túnel debe reconectar con el mismo backoff corto (tope 30 a 60 s) que el puente.
+- **Windows:** BLE y webview (WebView2) cambian poco, pero el helper con PTY usa ConPTY en vez de PTY.
+
+Decisión que pido a Ignacio (D-nueva): elegir el stack tras un spike corto de una tarde (Tauri 2 en Mac y Android: pintar una pantalla, hacer BLE scan, abrir el WSS). No se empieza nada hasta su OK.
