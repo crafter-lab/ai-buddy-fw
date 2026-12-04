@@ -145,7 +145,7 @@ static void phase1()
     struct timeval tv = { .tv_sec = 1796214521, .tv_usec = 0 };   /* 2026-12-02 07:28:41 Lima */
     settimeofday(&tv, nullptr); wait(1500); ab_qemu_dump("11-analogico-hora");
     swipe_left();  wait(500); ab_qemu_dump("12-digital");
-    ai_buddy::sys::set_weather_for_test(2 /* PARTLY */, 19); wait(2200); ab_qemu_dump("12w-digital-clima-sobre-fecha");
+    ai_buddy::sys::set_time_synced_for_test(); ai_buddy::sys::set_weather_for_test(2 /* PARTLY */, 19); wait(2200); ab_qemu_dump("12w-digital-clima-sobre-fecha");
     swipe_left();  wait(500); ab_qemu_dump("12b-uso-acumulado");
     swipe_left();  wait(1200); ab_qemu_dump("13-vuelta-a-cara");
     swipe_right(); wait(500); ab_qemu_dump("14-swipe-der-uso");

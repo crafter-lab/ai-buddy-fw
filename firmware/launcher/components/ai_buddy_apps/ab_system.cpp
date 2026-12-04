@@ -291,6 +291,7 @@ void wifi_fail_reason(char *out, size_t len) { Lock l; strlcpy(out, s_fail, len)
 bool wifi_save_failed() { return s_save_failed; }
 uint32_t wifi_scan_generation() { return s_scan_gen; }
 bool time_synced() { return s_synced; }
+void set_time_synced_for_test() { s_synced = true; }
 
 bool wifi_connected_ssid(char *out, size_t len)
 {

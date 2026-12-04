@@ -55,6 +55,7 @@ bool time_synced();
 bool weather(int &kind, int &temp_c);          /* kind = ab_weather_t; false until the first reading */
 const char *location_text();                   /* "Arequipa (por IP)", "Arequipa (predeterminada)" */
 void set_weather_for_test(int kind, int temp_c);
+void set_time_synced_for_test();                /* QEMU: no SNTP there */
 
 /* ---- Ajustes > Pantalla de bloqueo (nvs_ext, launcher only; keys lk_def, clk_sec, lk_aod) ---- */
 enum LockScreen : int { LOCK_FACE = 0, LOCK_ANALOG = 1, LOCK_DIGITAL = 2, LOCK_USAGE = 3, LOCK_COUNT = 4 };
