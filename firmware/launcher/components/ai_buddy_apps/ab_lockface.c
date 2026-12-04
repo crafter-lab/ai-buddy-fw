@@ -180,6 +180,7 @@ static void build_analog(lv_obj_t *p)
 #define HOUR_Y 82
 #define MIN_Y 232
 #define RCX 336
+#define WX_Y 146      /* voice-wx: weather (icon, then temperature) above the date */
 
 static lv_obj_t *mk_label(lv_obj_t *p, const lv_font_t *f, uint32_t color)
 {
@@ -206,7 +207,7 @@ static void build_weather(lv_obj_t *p)
     lv_obj_remove_style_all(s_wx);
     lv_obj_remove_flag(s_wx, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(s_wx, 120, 100);
-    lv_obj_set_pos(s_wx, RCX - 60, 168 - 50);
+    lv_obj_set_pos(s_wx, RCX - 60, WX_Y - 50);
     const int ox = 60, oy = 50, sx = ox - 10, sy = oy - 12, r = 22;
     static lv_point_precise_t rays[8][2];
     for (int k = 0; k < 8; k++) {
@@ -265,15 +266,15 @@ static void apply_digital(void)
     lv_obj_set_style_text_color(s_dh, lv_color_hex(dig), 0);
     lv_obj_set_style_text_color(s_dm, lv_color_hex(dig), 0);
     lv_obj_set_style_text_color(s_date, lv_color_hex(s_aod ? 0x969696 : 0xFFFFFF), 0);
-    place(s_date, RCX, 258, true);
     const bool wx = !s_aod && s_wx_kind != AB_WX_NONE;
+    place(s_date, RCX, wx ? 290 : 258, true);
     if (wx) { lv_obj_remove_flag(s_wx, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_temp, LV_OBJ_FLAG_HIDDEN); }
     else { lv_obj_add_flag(s_wx, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_temp, LV_OBJ_FLAG_HIDDEN); }
     if (wx) {
         if (s_wx_kind == AB_WX_SUN) { lv_obj_add_flag(s_wx_cloud, LV_OBJ_FLAG_HIDDEN); }
         else { lv_obj_remove_flag(s_wx_cloud, LV_OBJ_FLAG_HIDDEN); }
     }
-    if (wx) { lv_label_set_text_fmt(s_temp, "%d\xC2\xB0", s_temp_c); place(s_temp, RCX, 306, true); }
+    if (wx) { lv_label_set_text_fmt(s_temp, "%d\xC2\xB0", s_temp_c); place(s_temp, RCX, 228, true); }
     if (s_show_sec && !s_aod && s_time_ok) {
         lv_label_set_text_fmt(s_dsec, ":%02d", s_ss % 60); place(s_dsec, RCX, 350, true);
         lv_obj_remove_flag(s_dsec, LV_OBJ_FLAG_HIDDEN);

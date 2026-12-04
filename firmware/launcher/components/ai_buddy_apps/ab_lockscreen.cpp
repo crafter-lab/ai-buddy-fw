@@ -98,6 +98,8 @@ static void push_time()
     ab_lockface_set_time_valid(valid);
     if (valid) { ab_lockface_set_time(t.tm_hour, t.tm_min, t.tm_sec); }
     if (synced) { ab_lockface_set_date(t.tm_mon + 1, t.tm_mday); } else { ab_lockface_set_date(0, 0); }
+    int wk, wt;
+    if (sys::weather(wk, wt)) { ab_lockface_set_weather((ab_weather_t)wk, wt); }
 }
 
 static void paint_dots()

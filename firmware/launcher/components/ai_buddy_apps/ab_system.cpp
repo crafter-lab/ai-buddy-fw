@@ -21,6 +21,10 @@
 #include "esp_sntp.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "driver/gpio.h"
@@ -261,7 +265,11 @@ static char s_pending_ssid[33];
 static char s_pending_pass[65];
 static volatile bool s_pending_save = false;
 static int s_retries = 0;
-static char s_fail[48];
+static char s_fail[112];
+static bool s_last_user = false;           /* the last attempt came from Ajustes (do not auto-retry over it) */
+static int s_hidden_try = 0;               /* round-robin over saved networks not seen in the scan (hidden SSIDs) */
+static esp_timer_handle_t s_retry_tm = nullptr;
+static int s_retry_s = 30;
 static char s_ip[16];
 static volatile bool s_synced = false;
 static volatile bool s_manual_disc = false;   /* our own esp_wifi_disconnect() is pending */
@@ -300,6 +308,99 @@ bool wifi_ip(char *out, size_t len)
     Lock l; strlcpy(out, s_ip, len); return true;
 }
 
+
+/* ------------------------------------------------------------------ location + weather (voice-wx) */
+/* Before 0.4.2 the timezone was fixed to America/Lima (UTC-5) and nothing set the weather (the lock never showed it).
+ * Now: IP geolocation (ipwho.is, HTTPS, no key) for coordinates and UTC offset; if it fails, Arequipa (America/Lima).
+ * Weather: Open-Meteo current temperature + WMO code, every 30 min. No GPS. The city is shown in Acerca de, never logged. */
+static constexpr double kFallbackLat = -16.3989, kFallbackLon = -71.5350;   /* Arequipa */
+static constexpr int kFallbackOffset = -5 * 3600;                          /* America/Lima, no DST */
+static volatile int s_wx_kind = 0, s_wx_temp = 0; static volatile bool s_wx_ok = false;
+static char s_loc_text[48] = "Arequipa (predeterminada)";
+static volatile int s_tz_offset = kFallbackOffset; static volatile bool s_tz_pending = false;
+static bool s_net_task = false;
+
+bool weather(int &kind, int &temp_c) { if (!s_wx_ok) { return false; } kind = s_wx_kind; temp_c = s_wx_temp; return true; }
+const char *location_text() { return s_loc_text; }
+void set_weather_for_test(int kind, int temp_c) { s_wx_kind = kind; s_wx_temp = temp_c; s_wx_ok = true; }
+
+static int http_get(const char *url, char *buf, int cap)
+{
+    esp_http_client_config_t c = {};
+    c.url = url; c.timeout_ms = 8000; c.crt_bundle_attach = esp_crt_bundle_attach; c.buffer_size = 1536;
+    esp_http_client_handle_t h = esp_http_client_init(&c);
+    if (!h) { return -1; }
+    int got = -1;
+    if (esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 && esp_http_client_get_status_code(h) == 200) {
+        got = 0; int r;
+        while (got < cap - 1 && (r = esp_http_client_read(h, buf + got, cap - 1 - got)) > 0) { got += r; }
+        buf[got] = 0;
+    }
+    esp_http_client_cleanup(h);
+    return got;
+}
+static void apply_tz(int off)   /* POSIX TZ: name, then the offset with the sign inverted (UTC-5 -> "<-05>5") */
+{
+    char tz[32]; const int a = off < 0 ? -off : off, h = a / 3600, m = (a % 3600) / 60;
+    const char *ps = off > 0 ? "-" : "";
+    if (m) { snprintf(tz, sizeof tz, "<%c%02d%02d>%s%d:%02d", off < 0 ? '-' : '+', h, m, ps, h, m); }
+    else { snprintf(tz, sizeof tz, "<%c%02d>%s%d", off < 0 ? '-' : '+', h, ps, h); }
+    setenv("TZ", tz, 1); tzset();
+    ESP_UTILS_LOGI("timezone %s", tz);
+}
+static int wmo_kind(int code) { return code <= 1 ? 1 /* AB_WX_SUN */ : 2 /* AB_WX_PARTLY: cloud, fog, rain (one icon for now) */; }
+
+static void net_task(void *)
+{
+    char *buf = static_cast<char *>(heap_caps_malloc(2048, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    double lat = kFallbackLat, lon = kFallbackLon;
+    int64_t next_geo = 0, next_wx = 0;
+    for (;;) {
+        if (s_state != WifiState::CONNECTED || !buf) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+        int64_t now = esp_timer_get_time() / 1000000;
+        if (now >= next_geo) {
+            bool ok = false;
+            if (http_get("https://ipwho.is/?fields=success,city,latitude,longitude,timezone", buf, 2048) > 0) {
+                cJSON *r = cJSON_Parse(buf);
+                cJSON *suc = cJSON_GetObjectItem(r, "success"), *la = cJSON_GetObjectItem(r, "latitude"), *lo = cJSON_GetObjectItem(r, "longitude");
+                cJSON *city = cJSON_GetObjectItem(r, "city"), *tz = cJSON_GetObjectItem(r, "timezone");
+                cJSON *off = tz ? cJSON_GetObjectItem(tz, "offset") : nullptr;
+                if (cJSON_IsTrue(suc) && cJSON_IsNumber(la) && cJSON_IsNumber(lo)) {
+                    lat = la->valuedouble; lon = lo->valuedouble; ok = true;
+                    { Lock l; snprintf(s_loc_text, sizeof s_loc_text, "%.30s (por IP)", cJSON_IsString(city) ? city->valuestring : "?"); }
+                    if (cJSON_IsNumber(off) && off->valueint > -14 * 3600 && off->valueint < 15 * 3600) { s_tz_offset = off->valueint; s_tz_pending = true; }
+                }
+                cJSON_Delete(r);
+            }
+            ESP_UTILS_LOGI("location: %s", ok ? "from IP geolocation" : "IP geolocation failed, Arequipa fallback");
+            if (!ok) { lat = kFallbackLat; lon = kFallbackLon; { Lock l; snprintf(s_loc_text, sizeof s_loc_text, "Arequipa (predeterminada)"); } }
+            next_geo = now + (ok ? 6 * 3600 : 600);
+            next_wx = 0;
+        }
+        if (now >= next_wx) {
+            snprintf(buf, 2048, "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code&timezone=auto", lat, lon);
+            char url[180]; strlcpy(url, buf, sizeof url);
+            bool ok = false;
+            if (http_get(url, buf, 2048) > 0) {
+                cJSON *r = cJSON_Parse(buf), *cur = cJSON_GetObjectItem(r, "current");
+                cJSON *t = cur ? cJSON_GetObjectItem(cur, "temperature_2m") : nullptr, *c = cur ? cJSON_GetObjectItem(cur, "weather_code") : nullptr;
+                if (cJSON_IsNumber(t) && cJSON_IsNumber(c)) {
+                    s_wx_temp = (int)(t->valuedouble + (t->valuedouble < 0 ? -0.5 : 0.5)); s_wx_kind = wmo_kind(c->valueint); s_wx_ok = true; ok = true;
+                    ESP_UTILS_LOGI("weather: %d C, code %d", s_wx_temp, c->valueint);
+                }
+                cJSON_Delete(r);
+            }
+            next_wx = now + (ok ? 1800 : 300);
+        }
+        vTaskDelay(pdMS_TO_TICKS(10000));
+    }
+}
+static void start_net_task()
+{
+    if (s_net_task) { return; }
+    s_net_task = xTaskCreatePinnedToCoreWithCaps(net_task, "ab_net", 6144, nullptr, 3, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
+}
+
 static void sntp_cb(struct timeval *) { s_synced = true; }
 static void start_sntp()
 {
@@ -312,13 +413,56 @@ static void start_sntp()
     esp_sntp_init();
 }
 
+static const char *reason_name(int r)
+{
+    switch (r) {
+    case WIFI_REASON_AUTH_EXPIRE: return "auth expire";
+    case WIFI_REASON_AUTH_FAIL: return "auth fail";
+    case WIFI_REASON_ASSOC_EXPIRE: return "assoc expire";
+    case WIFI_REASON_ASSOC_LEAVE: return "assoc leave";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT: return "4-way handshake timeout (password?)";
+    case WIFI_REASON_HANDSHAKE_TIMEOUT: return "handshake timeout";
+    case WIFI_REASON_BEACON_TIMEOUT: return "beacon timeout (signal)";
+    case WIFI_REASON_NO_AP_FOUND: return "no AP found (5 GHz only? asleep?)";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY: return "no AP with compatible security";
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD: return "no AP above auth threshold";
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD: return "no AP above rssi threshold";
+    case WIFI_REASON_CONNECTION_FAIL: return "connection fail";
+    case WIFI_REASON_SA_QUERY_TIMEOUT: return "SA query timeout (PMF)";
+    default: return "other";
+    }
+}
+bool wifi_scan_start();
+/* Slow background retry for saved networks (phone hotspots sleep until their screen is opened): 30 s, 60 s, 120 s, ... 5 min. */
+static void schedule_retry()
+{
+    if (s_last_user || !s_enabled) { return; }
+    if (!s_retry_tm) {
+        esp_timer_create_args_t a = {};
+        a.callback = [](void *) {
+            if (s_enabled && (s_state == WifiState::IDLE || s_state == WifiState::FAILED) && !s_scanning) {
+                ESP_UTILS_LOGI("Wi-Fi: background retry");
+                s_autoconnect = true; wifi_scan_start();
+            }
+        };
+        a.name = "wifi_retry";
+        if (esp_timer_create(&a, &s_retry_tm) != ESP_OK) { return; }
+    }
+    esp_timer_stop(s_retry_tm);
+    esp_timer_start_once(s_retry_tm, (uint64_t)s_retry_s * 1000000ULL);
+    ESP_UTILS_LOGI("Wi-Fi: next retry in %d s", s_retry_s);
+    s_retry_s = s_retry_s * 2 > 300 ? 300 : s_retry_s * 2;
+}
+
 static bool begin_connect(const char *ssid, const char *password, bool save)
 {
     wifi_config_t cfg = {};
     strlcpy(reinterpret_cast<char *>(cfg.sta.ssid), ssid, sizeof(cfg.sta.ssid));
     if (password) { strlcpy(reinterpret_cast<char *>(cfg.sta.password), password, sizeof(cfg.sta.password)); }
     cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    cfg.sta.threshold.rssi = -127;
     cfg.sta.pmf_cfg.capable = true;
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;   /* WPA3 hotspots (Android 13+) often need hash-to-element */
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     {
@@ -328,6 +472,7 @@ static bool begin_connect(const char *ssid, const char *password, bool save)
         if (password) { strlcpy(s_pending_pass, password, sizeof(s_pending_pass)); }
         s_pending_save = save;
         s_fail[0] = 0;
+        s_last_user = save;
     }
     s_retries = 0;
     s_save_failed = false;
@@ -355,7 +500,13 @@ static void autoconnect_from_scan()
     for (const auto &e : saved) {
         bool seen = false;
         { Lock l; for (const auto &ap : s_aps) { if (e.ssid == ap.ssid) { seen = true; break; } } }
-        if (seen) { begin_connect(e.ssid.c_str(), e.password.c_str(), false); return; }
+        if (seen) { ESP_UTILS_LOGI("Wi-Fi: autoconnect to a saved network seen in the scan"); begin_connect(e.ssid.c_str(), e.password.c_str(), false); return; }
+    }
+    if (!saved.empty()) {   /* none seen: it may be hidden (or asleep, like a phone hotspot); a directed probe finds hidden SSIDs */
+        const auto &e = saved[s_hidden_try++ % saved.size()];
+        ESP_UTILS_LOGI("Wi-Fi: no saved network in the scan, directed probe for saved #%d of %d", (s_hidden_try - 1) % (int)saved.size() + 1, (int)saved.size());
+        begin_connect(e.ssid.c_str(), e.password.c_str(), false);
+        return;
     }
     if (s_state == WifiState::OFF || s_state == WifiState::SCANNING) { s_state = WifiState::IDLE; }
 }
@@ -381,6 +532,17 @@ static void on_scan_done()
         aps.push_back(a);
     }
     std::sort(aps.begin(), aps.end(), [](const ApInfo &a, const ApInfo &b) { return a.rssi > b.rssi; });
+    {   /* diagnostics without names: how many APs, and the best saved one (rssi, channel, security) */
+        int best = -1;
+        for (int i = 0; i < n; i++) {
+            const char *ss = reinterpret_cast<const char *>(rec[i].ssid);
+            bool sv = std::any_of(saved.begin(), saved.end(), [&](const XzEntry &e) { return e.ssid == ss; });
+            if (sv && (best < 0 || rec[i].rssi > rec[best].rssi)) { best = i; }
+        }
+        int hidden = 0; for (int i = 0; i < n; i++) { if (!rec[i].ssid[0]) { hidden++; } }
+        if (best >= 0) { ESP_UTILS_LOGI("Wi-Fi scan: %d APs (%d hidden), saved network seen: rssi %d ch %d auth %d", n, hidden, rec[best].rssi, rec[best].primary, (int)rec[best].authmode); }
+        else { ESP_UTILS_LOGI("Wi-Fi scan: %d APs (%d hidden), no saved network seen (%d saved)", n, hidden, (int)saved.size()); }
+    }
     { Lock l; s_aps.swap(aps); }
     s_scanning = false;
     s_scan_gen++;
@@ -391,7 +553,11 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT) {
         switch (id) {
-        case WIFI_EVENT_STA_START:
+        case WIFI_EVENT_STA_START: {
+            esp_wifi_set_max_tx_power(80);   /* 20 dBm (units of 0.25 dBm), the PHY maximum on the S3 */
+            int8_t p = 0; esp_wifi_get_max_tx_power(&p);
+            ESP_UTILS_LOGI("Wi-Fi: max TX power %d.%02d dBm", p / 4, (p % 4) * 25);
+        }
             s_state = WifiState::IDLE;
             s_autoconnect = true;
             wifi_scan_start();
@@ -401,6 +567,7 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
             break;
         case WIFI_EVENT_STA_DISCONNECTED: {
             auto *d = static_cast<wifi_event_sta_disconnected_t *>(data);
+            ESP_UTILS_LOGW("Wi-Fi: disconnected, reason %d (%s), rssi %d, state %d, try %d", d->reason, reason_name(d->reason), d->rssi, (int)s_state, s_retries);
             if (!s_enabled) { break; }
             if (d->reason == WIFI_REASON_ASSOC_LEAVE && s_manual_disc) { s_manual_disc = false; break; }   /* ours */
             if (s_state == WifiState::IDLE || s_state == WifiState::OFF) { s_manual_disc = false; break; }
@@ -412,12 +579,19 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
                 case WIFI_REASON_AUTH_FAIL:
                     { Lock l; snprintf(s_fail, sizeof(s_fail), "Contraseña incorrecta"); } break;
                 case WIFI_REASON_NO_AP_FOUND:
-                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Red no encontrada"); } break;
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Red no encontrada. Hotspot: 2,4 GHz y su pantalla abierta"); } break;
+                case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Seguridad no compatible: usa WPA2 o WPA2/WPA3"); } break;
+                case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+                case WIFI_REASON_BEACON_TIMEOUT:
+                case WIFI_REASON_ASSOC_EXPIRE:
+                    { Lock l; snprintf(s_fail, sizeof(s_fail), "Se\xC3\xB1" "al muy d\xC3\xA9" "bil: ac\xC3\xA9rcate"); } break;
                 default:
                     { Lock l; snprintf(s_fail, sizeof(s_fail), "No se pudo conectar (código %d)", d->reason); } break;
                 }
                 { Lock l; memset(s_pending_pass, 0, sizeof(s_pending_pass)); s_pending_save = false; }
                 s_state = WifiState::FAILED;
+                schedule_retry();
             } else if (s_state == WifiState::CONNECTED) {
                 s_state = WifiState::CONNECTING;          /* lost link: reconnect to the same AP */
                 s_retries = 0;
@@ -444,8 +618,10 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         if (save) { s_save_failed = !xz_add(ss, pw, ap.primary); }   /* same list xiaozhi reads at its next boot */
         memset(pw, 0, sizeof(pw));
         s_state = WifiState::CONNECTED;
-        ESP_UTILS_LOGI("Wi-Fi connected, IP obtained (rssi %d)", ap.rssi);
+        s_retry_s = 30; s_hidden_try = 0;
+        ESP_UTILS_LOGI("Wi-Fi connected, IP obtained (rssi %d, ch %d, auth %d)", ap.rssi, ap.primary, (int)ap.authmode);
         start_sntp();
+        start_net_task();
     }
 }
 
@@ -635,6 +811,7 @@ bool set_volume(int pct)
 static Phone *s_phone = nullptr;
 static void status_timer_cb(lv_timer_t *)
 {
+    if (s_tz_pending) { s_tz_pending = false; apply_tz(s_tz_offset); }
     StatusBar *sb = s_phone->getDisplay().getStatusBar();
     if (!sb) { return; }
     StatusBar::WifiState ws = StatusBar::WifiState::DISCONNECTED;
