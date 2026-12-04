@@ -579,12 +579,22 @@ void SettingsApp::buildSound()
 void SettingsApp::buildAbout()
 {
     title(_page, "Acerca de", this, true);
+    /* credits first (t1114u): this is Ignacio's own OS */
+    lv_obj_add_flag(_page, LV_OBJ_FLAG_SCROLLABLE);   /* longer page: scroll vertically, round screen needs bottom room */
+    lv_obj_set_scroll_dir(_page, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(_page, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_pad_bottom(_page, 120, 0);
+    lv_obj_t *os = label(_page, "AI Buddy OS", &ab_font_hanken_30, kText);
+    lv_obj_align(os, LV_ALIGN_TOP_MID, 0, 96);
+    lv_obj_t *by = label(_page, "Creado por Ignacio Vel\xC3\xA1squez\nTheVeller", &ab_font_hanken_22, sys::accent());
+    lv_obj_set_style_text_align(by, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align_to(by, os, LV_ALIGN_OUT_BOTTOM_MID, 0, 6);
     _status = label(_page, "", &ab_font_hanken_16, kText);
     lv_obj_set_width(_status, 320);
     lv_obj_set_style_text_align(_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(_status, 6, 0);
     lv_label_set_long_mode(_status, LV_LABEL_LONG_WRAP);
-    lv_obj_align(_status, LV_ALIGN_TOP_MID, 0, 100);
+    lv_obj_align_to(_status, by, LV_ALIGN_OUT_BOTTOM_MID, 0, 14);
 
     const esp_app_desc_t *me = esp_app_get_description();
     const char *xz = sys::xiaozhi_version();   /* cached at boot: no flash reads on the PSRAM LVGL stack */
@@ -593,11 +603,13 @@ void SettingsApp::buildAbout()
     char ip[16] = "sin red";
     sys::wifi_ip(ip, sizeof(ip));
     lv_label_set_text_fmt(_status,
-        "Launcher: %s\nAsistente: %s\nESP-IDF %s\nMAC %02X:%02X:%02X:%02X:%02X:%02X\nIP: %s\n"
-        "Memoria libre: %u KB interna · %u KB PSRAM\nHora: %s\n\nLicencias: Apache-2.0 (Espressif, Waveshare) · MIT (Pana) · OFL (Hanken)",
-        me->version, xz, esp_get_idf_version(), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ip,
-        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-        sys::time_synced() ? "sincronizada (Lima)" : "sin sincronizar");
+        "Versi\xC3\xB3n: %s\nVoz: xiaozhi.me, dentro del sistema\nESP-IDF %s\nMAC %02X:%02X:%02X:%02X:%02X:%02X\nIP: %s\n"
+        "Ubicaci\xC3\xB3n: %s\nHora: %s\nMemoria libre: %u KB interna · %u KB PSRAM\n\n"
+        "\xC2\xA9 2026 Ignacio Vel\xC3\xA1squez (TheVeller)\nIncluye software de terceros: Apache-2.0 (Espressif, Waveshare) · MIT (xiaozhi-esp32, Pana) · OFL (Hanken Grotesk)",
+        me->version, esp_get_idf_version(), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ip, sys::location_text(),
+        sys::time_synced() ? "sincronizada" : "sin sincronizar",
+        (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    (void)xz;
 }
 
 /* ---------------------------------------------------------------- poll */

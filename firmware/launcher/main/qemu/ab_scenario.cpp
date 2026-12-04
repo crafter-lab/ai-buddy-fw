@@ -134,6 +134,7 @@ static void phase1()
     struct timeval tv = { .tv_sec = 1796214521, .tv_usec = 0 };   /* 2026-12-02 07:28:41 Lima */
     settimeofday(&tv, nullptr); wait(1500); ab_qemu_dump("11-analogico-hora");
     swipe_left();  wait(500); ab_qemu_dump("12-digital");
+    ai_buddy::sys::set_weather_for_test(2 /* PARTLY */, 19); wait(2200); ab_qemu_dump("12w-digital-clima-sobre-fecha");
     swipe_left();  wait(500); ab_qemu_dump("12b-uso-acumulado");
     swipe_left();  wait(1200); ab_qemu_dump("13-vuelta-a-cara");
     swipe_right(); wait(500); ab_qemu_dump("14-swipe-der-uso");
@@ -157,6 +158,12 @@ static void phase1()
     if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }   /* back to the menu */
     wait(1500);
     ab_qemu_dump("16e-ajustes-menu-lavanda");
+    ab_qemu_scroll_to_label("Acerca de"); wait(300);
+    if (ab_qemu_find_label("Acerca de", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Acerca de not found"); }
+    wait(1500); ab_qemu_dump("16f-acerca-de-creditos");
+    ab_qemu_swipe(233, 390, 233, 140, 400); wait(900); ab_qemu_dump("16g-acerca-de-abajo");
+    if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
+    wait(1500);
     ab_qemu_scroll_to_label("Pantalla de bloqueo"); wait(300);
     if (ab_qemu_find_label("Pantalla de bloqueo", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Pantalla de bloqueo not found"); }
     wait(2000); ab_qemu_dump("17-ajustes-bloqueo");
