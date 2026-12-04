@@ -14,7 +14,7 @@ typedef enum {
     AB_XZ_OK = 0, AB_XZ_ERR_NO_ACTIVATION,   /* no uuid in nvs: xiaozhi never ran on this board */
     AB_XZ_ERR_NO_WIFI, AB_XZ_ERR_CONNECT, AB_XZ_ERR_HELLO, AB_XZ_ERR_AUDIO, AB_XZ_ERR_ACTIVATE, AB_XZ_ERR_CLOSED, AB_XZ_ERR_MEMORY
 } ab_xz_err_t;
-typedef enum { AB_XZ_EV_STATE = 0, AB_XZ_EV_USER_TEXT, AB_XZ_EV_BOT_TEXT, AB_XZ_EV_EMOTION, AB_XZ_EV_ERROR } ab_xz_ev_kind_t;
+typedef enum { AB_XZ_EV_STATE = 0, AB_XZ_EV_USER_TEXT, AB_XZ_EV_BOT_TEXT, AB_XZ_EV_EMOTION, AB_XZ_EV_ERROR, AB_XZ_EV_RETRY } ab_xz_ev_kind_t;   /* RETRY: err = attempt (1..2) */
 typedef struct { ab_xz_ev_kind_t kind; int state; int err; char text[160]; } ab_xz_event_t;
 
 void ab_xz_boot_load(void);       /* app_main, internal stack: read nvs (uuid, websocket url/token) once */

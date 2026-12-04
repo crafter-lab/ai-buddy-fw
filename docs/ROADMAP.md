@@ -366,6 +366,22 @@ Tiempos de referencia (unidad 466, a adaptar):
 - La decisión 1 de v3 (Wi-Fi compartido vs `nvs_ext`) en la práctica ya está resuelta en 0.3.0-base2 (Wi-Fi compartido). Se revisa solo si el puerto a 0.8 obliga a cambiarlo.
 - Las decisiones 3 y 4 de v3 (historial; claves y listas blancas de agentes) siguen abiertas y se listan como incógnitas de la fase 3.
 
+## Orden vigente (aprobado por Ignacio el 2026-12-04)
+
+Fuente: decisiones de Ignacio del 4 dic 2026. Este orden manda sobre las listas anteriores cuando choquen.
+
+0. **xiaozhi estable (prioridad).** Hecho en 0.4.3: el envio de audio ya no corta la conversacion (timeout de escritura de 200 ms a 3 s). 0.4.5: reintento con espera (1,5 s y 3 s) solo cuando el usuario llama a xiaozhi, refresco del OTA en el ultimo intento, mensajes claros (sin Wi-Fi, servidor que no responde, reintentando), reposo tras 12 s de silencio. xiaozhi nunca se abre ni reconecta solo: se llama con BOOT corto en la Cara o el Inicio, pulsacion larga en la Cara o xiaozhi en Agentes. Tras cada respuesta vuelve a escuchar sin boton.
+1. **Base 0.4.x entregada:** anillo, Agentes, Musica, idioma, Wi-Fi, reloj y clima.
+2. **Caras v4** (hoja "AI buddy caras y expresiones v4"): Escuchando primero (dos ojos verticales de reposo y anillo de puntos verdes #2EE6A6 animado), luego las 16 expresiones A ligadas a los estados de xiaozhi, despues las 12 del ganso propio (24x24, nunca el sprite de Petdex). Dibujadas por codigo, dentro del presupuesto de tamano.
+3. **App de Mac y emparejamiento (lo fundacional)**, con la voz que controla el OS en paralelo:
+   - Herramientas MCP del aparato (rama `voice-mcp-f1`, sin flashear): `self.list_apps`, `self.open_app` (ajustes, reloj, uso, musica, agentes), `self.go_home`, `self.lock`, `self.unlock`, `self.set_volume`, `self.set_brightness`, `self.set_mood`, descripciones en espanol con frases de ejemplo y cara de respuesta (bien / fallo).
+   - Despues: lectura (`get_time`, `get_battery`, `get_wifi_status` sin SSID, `now_playing`, `agents_status`), controles por app (reproductor, Respiracion, Agentes), "dile a Grok Bot..." que solo encola, mascota y Tamagotchi por voz.
+   - Regla: la voz es no confiable. Solo navegacion, lectura y ajustes reversibles; nada de borrar, flashear, enviar, gastar ni red saliente nueva; lo sensible pide confirmacion tactil.
+   - El MCP en la nube de xiaozhi ya existe: el puente `bridge/xiaozhi-bridge` (agentic-os-input) en el box.
+4. **Apps tunel** (no empezadas; fuente: spike terminal y navegador, ronda 2):
+   - **Terminal:** cliente delgado. El Mac ejecuta (PTY), el aparato pinta con el TSM de esperdeck (MIT); libtmt y breezy_term de plan B. Teclado en pantalla, atajos fijos, voz y scroll con el bisel. Primer hito en QEMU antes de la app de Mac: grilla LVGL ~32x16 comiendo una secuencia ANSI de ejemplo.
+   - **Lector / browser:** Trafilatura en el Mac (mozilla/readability de respaldo) saca el articulo; el aparato muestra texto y enlaces tocables, scroll con el bisel, voz para abrir una pagina. Primer hito en QEMU con texto de ejemplo.
+
 ### Respecto a `OS-BASE-SPEC` sección 11
 
 - El **orden de las seis fases no cambia**; este documento lo detalla (objetivo, entregables, listo cuando, incógnitas).

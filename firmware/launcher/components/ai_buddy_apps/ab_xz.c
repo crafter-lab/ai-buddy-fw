@@ -94,7 +94,7 @@ void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text) { post(kind, s_state
 #define OTA_URL "https://api.tenclass.net/xiaozhi/ota/"
 #define RATE 16000
 #define FRAME_SAMPLES (RATE / 1000 * 60)
-#define LISTEN_IDLE_US (20 * 1000000LL)   /* no words for 20 s while listening -> close */
+#define LISTEN_IDLE_US (12 * 1000000LL)   /* no words for 12 s while listening -> close (back to rest) */
 /* 0.4.3: esp_websocket_client aborts the whole connection when a TLS write times out (transport poll_write == 0), so a short
  * send timeout turned any Wi-Fi hiccup into "Conversación cerrada". Writes now wait up to 3 s (xiaozhi itself blocks). */
 #define SEND_TIMEOUT_MS 3000
@@ -368,14 +368,29 @@ static void ctl_task(void *arg)
             if (!audio_open()) { fail(AB_XZ_ERR_AUDIO); break; }
             s_session[0] = 0; s_st_frames = s_st_fail = s_st_peak = s_st_rx_audio = 0;
             ps_off();
-            if (!ws_connect()) { end_session(AB_XZ_ERR_CONNECT); break; }
-            char b[200]; xz_hello(b, sizeof b); send_text(b);
-            /* the server hello arrives as C_HELLO; give it 10 s */
-            int64_t t0 = esp_timer_get_time(); bool ok = false;
-            while (esp_timer_get_time() - t0 < 10000000LL) {
-                if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(200)) == pdTRUE) { if (c == C_HELLO) { ok = true; break; } if (c == C_STOP || c == C_CLOSED) break; }
+            /* 0.4.5: up to 3 tries (backoff 1.5 s, 3 s), only inside a conversation the user opened; never on its own */
+            bool ok = false, stopped = false; ab_xz_err_t why = AB_XZ_ERR_CONNECT;
+            for (int attempt = 0; attempt < 3 && !ok && !stopped; attempt++) {
+                if (attempt) {
+                    ESP_LOGW(TAG, "retry %d (%s)", attempt, why == AB_XZ_ERR_HELLO ? "no hello" : "connect");
+                    post(AB_XZ_EV_RETRY, AB_XZ_CONNECTING, attempt, NULL);
+                    int64_t w0 = esp_timer_get_time(), wait_us = attempt == 1 ? 1500000LL : 3000000LL;
+                    while (esp_timer_get_time() - w0 < wait_us) { if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(200)) == pdTRUE && c == C_STOP) { stopped = true; break; } }
+                    if (stopped) break;
+                    if (!wifi_up()) { why = AB_XZ_ERR_NO_WIFI; break; }
+                    if (attempt == 2) { int r = ota_check(); if (r == 1) { why = AB_XZ_ERR_ACTIVATE; break; } }   /* token / url refresh */
+                }
+                s_session[0] = 0;
+                if (!ws_connect()) { ESP_LOGW(TAG, "websocket connect failed (try %d)", attempt + 1); ws_close(); why = AB_XZ_ERR_CONNECT; continue; }
+                char b[200]; xz_hello(b, sizeof b); send_text(b);
+                /* the server hello arrives as C_HELLO; 8 s per try */
+                int64_t t0 = esp_timer_get_time();
+                while (esp_timer_get_time() - t0 < 8000000LL) {
+                    if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(200)) == pdTRUE) { if (c == C_HELLO) { ok = true; break; } if (c == C_STOP) { stopped = true; break; } if (c == C_CLOSED) break; }
+                }
+                if (!ok && !stopped) { ESP_LOGW(TAG, "no server hello (try %d, last cmd %d)", attempt + 1, c); ws_close(); why = AB_XZ_ERR_HELLO; }
             }
-            if (!ok) { ESP_LOGW(TAG, "no server hello (last cmd %d)", c); end_session(c == C_STOP ? AB_XZ_OK : AB_XZ_ERR_HELLO); break; }
+            if (!ok) { if (!stopped) s_ota_done = false; end_session(stopped ? AB_XZ_OK : why); break; }
             listen_again();
             break;
         }

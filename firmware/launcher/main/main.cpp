@@ -65,7 +65,7 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.3 (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)");
+    ESP_UTILS_LOGI("ai-buddy launcher 0.4.5 (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)");
 
 #ifdef AB_QEMU
     /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */

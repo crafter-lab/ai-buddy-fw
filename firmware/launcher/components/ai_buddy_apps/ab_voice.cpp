@@ -83,6 +83,11 @@ static void poll_cb(lv_timer_t *)
         case AB_XZ_EV_USER_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0x9CA3AF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
         case AB_XZ_EV_BOT_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFFFFFF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
         case AB_XZ_EV_EMOTION: s_mood = ev.err; if (ab_xz_state() == AB_XZ_SPEAKING) { ab_lockface_set_mood((ab_mood_t)s_mood); } break;
+        case AB_XZ_EV_RETRY: {
+            static char rb[48]; snprintf(rb, sizeof rb, tr(T_V_RETRY), ev.err);
+            lv_label_set_text(s_state_lbl, rb);
+            break;
+        }
         case AB_XZ_EV_ERROR:
             lv_label_set_text(s_state_lbl, "");
             lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFCA5A5), 0);
