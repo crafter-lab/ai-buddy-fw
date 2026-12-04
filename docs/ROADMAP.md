@@ -385,6 +385,18 @@ Fuente: decisiones de Ignacio del 4 dic 2026. Este orden manda sobre las listas 
    - **Terminal:** cliente delgado. El Mac ejecuta (PTY), el aparato pinta con el TSM de esperdeck (MIT); libtmt y breezy_term de plan B. Teclado en pantalla, atajos fijos, voz y scroll con el bisel. Primer hito en QEMU antes de la app de Mac: grilla LVGL ~32x16 comiendo una secuencia ANSI de ejemplo.
    - **Lector / browser:** Trafilatura en el Mac (mozilla/readability de respaldo) saca el articulo; el aparato muestra texto y enlaces tocables, scroll con el bisel, voz para abrir una pagina. Primer hito en QEMU con texto de ejemplo.
 
+### Notas de Ignacio (t1168u, 4 dic 2026)
+
+Notas por etapa, tal como las dio Ignacio. Son propuestas por etapa; no abren trabajo nuevo y no cambian el orden vigente de arriba.
+
+- **Etapa 2:** alarma (sin temporizador).
+- **Etapa 3 (app de Mac):**
+  - Gestionar el servidor MCP de xiaozhi desde la app.
+  - Instalador automático de versiones nuevas, en Ajustes.
+  - Ajustes de agentes.
+  - Spike de audio a auriculares Bluetooth. El ESP32-S3 solo tiene BLE, sin A2DP, así que el spike evalúa el teléfono como relevo; BLE queda para emparejar y para la presencia.
+- **Etapa 4:** app de IoT sobre el túnel, con una base de código abierto (Home Assistant o similar).
+
 ### Respecto a `OS-BASE-SPEC` sección 11
 
 - El **orden de las seis fases no cambia**; este documento lo detalla (objetivo, entregables, listo cuando, incógnitas).
