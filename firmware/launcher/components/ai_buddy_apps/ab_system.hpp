@@ -81,6 +81,15 @@ const Accent &accent_info(int idx);
 int  accent_index();
 uint32_t accent();
 bool set_accent_index(int idx);
+#if AB_V6_FLOW
+bool gyro_nav();                  /* rotate-to-select while lying flat (key gyro_nav, default on) */
+bool gyro_tick();                 /* play the ring tick on a gyro step (key gyro_tick, default on) */
+float gyro_bias_dps();            /* rest gz, millidps in key gyro_bias */
+float gyro_dead_dps();            /* |gz| gate from calibration noise (key gyro_nse) */
+bool set_gyro_nav(bool on);
+bool set_gyro_tick(bool on);
+bool set_gyro_cal(float bias_dps, float rms_dps);
+#endif
 bool set_gyro_enabled(bool on);
 
 } // namespace ai_buddy::sys

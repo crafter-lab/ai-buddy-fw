@@ -1,19 +1,23 @@
-/* ai-buddy launcher 0.4.1-ring: the ring selector (flow sheet v4) = Home. One ring of dots, preview in the middle,
- * name below. Lives on lv_layer_sys() (Brookesia's system screen, above its bars, below the lock layer) and is visible whenever no app is in the foreground (below the lock layer).
- *   turn: drag a finger along the bezel (outer ring), 24 deg per stop; or swipe LEFT/RIGHT in the middle (one stop)
- *   tap: open the highlighted stop       swipe DOWN: back (agent card -> Agentes -> main ring)       BOOT short: back to the main ring
- * The list stops at both ends (no wrap),.
- * Main ring: Ajustes, Reloj, Uso, Caras, Focus, Respiracion, Echo, Pong, Trackpad, Composio, Tailscale, Agentes.
- * Caras sub-ring (face styles): v4 (propio, default), Grok Bot, Mascota propia, then one skin per agent of the Agentes roster (tap = choose, persisted in key face_style).
- * Agentes sub-ring: 14 agents + Musa + Tu mascota, each shown as its 24x24 pet with its own fixed palette (the accent never tints a pet).
- * Spin, Dados and Equipos were removed (v3); Reuniones comes last in the build order. */
+/* Home ring, agent cards, face selector and request-driven approval modal. */
 #pragma once
 
 namespace esp_brookesia::systems::phone { class Phone; }
 
 namespace ai_buddy::ring {
 
-enum Level : int { MAIN = 0, AGENTS = 1, CARD = 2, STYLES = 3 };   /* STYLES: Caras stop, the face style selector */
+enum Level : int { MAIN = 0, AGENTS = 1, CARD = 2, STYLES = 3
+#if AB_V6_FLOW || AB_AGENT_OFFICE
+    , FOCUS, DESKTOP, MCP, GAMES, SOON, OFFICE, HUB
+#endif
+};   /* STYLES: Caras stop, the face style selector */
+
+#if AB_AGENT_OFFICE
+bool office_xiaozhi();
+#endif
+#if AB_V6_FLOW
+/* A pending request enables the Home shortcut. Clearing it also closes the modal. */
+void set_approval_pending(bool pending);
+#endif
 
 void init(esp_brookesia::systems::phone::Phone *phone);   /* BEFORE lock::init (stacking), after attach_ui, LVGL lock held */
 bool visible();

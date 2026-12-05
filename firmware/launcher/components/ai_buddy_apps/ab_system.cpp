@@ -50,6 +50,10 @@
 #include "ab_lockscreen.hpp"
 #include "ab_voice.hpp"
 #include "ab_xz.h"
+#if AB_V6_FLOW
+#include <cmath>
+#include "ab_imu.h"
+#endif
 
 using namespace esp_brookesia;
 using esp_brookesia::systems::phone::Phone;
@@ -816,6 +820,32 @@ bool set_accent_index(int idx) { int v = (idx >= 0 && idx < kAccentCount) ? idx 
 static int s_gyro = -1;
 bool gyro_enabled() { if (s_gyro < 0) { s_gyro = ext_get_i32("gyro", 1) != 0 ? 1 : 0; } return s_gyro != 0; }
 bool set_gyro_enabled(bool on) { int v = on ? 1 : 0; s_gyro = v; return ext_set_i32("gyro", v); }
+#if AB_V6_FLOW
+static int s_gyro_nav = -1, s_gyro_tick = -1;
+static int s_gyro_bias = 0, s_gyro_nse = -1;
+bool gyro_nav() { if (s_gyro_nav < 0) { s_gyro_nav = ext_get_i32("gyro_nav", 1) != 0 ? 1 : 0; } return s_gyro_nav != 0; }
+bool set_gyro_nav(bool on) { int v = on ? 1 : 0; s_gyro_nav = v; return ext_set_i32("gyro_nav", v); }
+bool gyro_tick() { if (s_gyro_tick < 0) { s_gyro_tick = ext_get_i32("gyro_tick", 1) != 0 ? 1 : 0; } return s_gyro_tick != 0; }
+bool set_gyro_tick(bool on) { int v = on ? 1 : 0; s_gyro_tick = v; return ext_set_i32("gyro_tick", v); }
+float gyro_bias_dps() { if (s_gyro_nse < 0) { s_gyro_bias = (int)ext_get_i32("gyro_bias", 0); s_gyro_nse = (int)ext_get_i32("gyro_nse", 1500); } return s_gyro_bias / 1000.0f; }
+float gyro_dead_dps()
+{
+    if (s_gyro_nse < 0) { (void)gyro_bias_dps(); }
+    float n = s_gyro_nse / 1000.0f;
+    if (n < 0.5f) { n = 0.5f; }
+    float d = n * 3.0f;
+    return d < 1.5f ? 1.5f : (d > 8.0f ? 8.0f : d);
+}
+bool set_gyro_cal(float bias_dps, float rms_dps)
+{
+    int b = (int)lroundf(bias_dps * 1000.0f), n = (int)lroundf(rms_dps * 1000.0f);
+    if (n < 200) { n = 200; }
+    s_gyro_bias = b; s_gyro_nse = n;
+    bool ok = ext_set_i32("gyro_bias", b);
+    ok = ext_set_i32("gyro_nse", n) && ok;
+    return ok;
+}
+#endif
 bool set_lock_aod(bool on) { int v = on ? 1 : 0; s_lk_aod = v; return ext_set_i32("lk_aod", v); }
 int volume()
 {
@@ -888,6 +918,9 @@ static void boot_btn_cb(lv_timer_t *)
             else if (escuchar::visible()) { ESP_UTILS_LOGI("BOOT short -> close escuchar UI"); escuchar::hide(); }
             else if (lock::locked()) { if (lock::screen() == LOCK_FACE) { ESP_UTILS_LOGI("BOOT short on Cara -> talk"); voice::start(voice::FROM_LOCK); } }
             else if (ring::approve_visible()) { ring::hide_approve(); }
+#if AB_AGENT_OFFICE
+            else if (ring::visible() && ring::office_xiaozhi()) { ESP_UTILS_LOGI("BOOT short on xiaozhi office -> talk"); voice::start(voice::FROM_RING); }
+#endif
             else if (ring::visible() && ring::level() == 0) { ESP_UTILS_LOGI("BOOT short on Home -> talk"); voice::start(voice::FROM_RING); }
             else if (ring::visible()) { ring::home(); }
             else { ESP_UTILS_LOGI("BOOT short press -> Home"); s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
@@ -918,6 +951,9 @@ void init_services()
 #else
     bsp_display_brightness_set(brightness());
     pmu_init();
+#if AB_V6_FLOW
+    ab_imu_init();
+#endif
     wifi_init();
 #endif
 }

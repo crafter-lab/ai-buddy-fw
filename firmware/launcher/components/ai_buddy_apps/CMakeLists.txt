@@ -27,6 +27,15 @@ idf_component_register(
                   esp_driver_gpio esp_driver_i2c esp_timer esp_http_client mbedtls hal bt esp_rom joltwallet__littlefs
     WHOLE_ARCHIVE
 )
+option(AB_V6_FLOW "Enable the v6 launcher menus and gyroscope navigation" OFF)
+option(AB_AGENT_OFFICE "Open agent offices from the agent selector" OFF)
+foreach(feature AB_V6_FLOW AB_AGENT_OFFICE)
+    if(${feature})
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC ${feature}=1)
+    endif()
+endforeach()
+
+# A public CI job building without the staged overlay must pass -DAB_ALLOW_PUBLIC_ART=ON.
 option(AB_ALLOW_PUBLIC_ART "Allow public CI builds without private launcher artwork" OFF)
 if(NOT AB_ALLOW_PUBLIC_ART)
     foreach(asset ab_face_watt.c ab_pets_private.c watt_face.c watt_face.h)
