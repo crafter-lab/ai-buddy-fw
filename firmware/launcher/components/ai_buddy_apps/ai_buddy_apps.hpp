@@ -55,9 +55,9 @@ public:
     bool back(void) override;
     bool close(void) override;
 #if AB_V6_FLOW
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, GYRO, GYRO_CAL };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, GYRO, GYRO_CAL, STORAGE, STORAGE_DETAIL };
 #else
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, STORAGE, STORAGE_DETAIL };
 #endif
     void show(Page p);
 private:
@@ -66,6 +66,7 @@ private:
     static void pollCb(lv_timer_t *t);
     void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
     void buildDisplay(); void buildLock(); void buildColor(); void buildLanguage(); void buildSound(); void buildAbout();
+    void buildStorage(); void buildStorageDetail();
 #if AB_V6_FLOW
     void buildGyro(); void buildGyroCal();
 #endif
@@ -77,6 +78,8 @@ private:
     lv_obj_t *_sw = nullptr;
     Page _cur = Page::MENU;
     uint32_t _seen_gen = 0;
+    uint32_t _usage_gen = 0;   /* Almacenamiento: last drawn scan */
+    uint32_t _usage_ticks = 0;
     char _target[33] = {};
 };
 

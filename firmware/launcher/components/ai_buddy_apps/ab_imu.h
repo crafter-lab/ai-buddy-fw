@@ -11,6 +11,10 @@ bool ab_imu_ok(void);
 /* ax,ay,az in g; gx,gy,gz in deg/s. False if the chip is missing or the read failed. */
 bool ab_imu_read(float *ax, float *ay, float *az, float *gx, float *gy, float *gz);
 int  ab_imu_whoami(void);   /* 0 if missing */
+#if defined(AB_QEMU) || !defined(ESP_PLATFORM)
+/* Simulator only: pretend a flat QMI8658 is present and turning at gz deg/s (ok=false removes it again). */
+void ab_imu_sim(bool ok, float gz_dps);
+#endif
 
 #ifdef __cplusplus
 }

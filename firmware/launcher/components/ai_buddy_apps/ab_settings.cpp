@@ -26,6 +26,8 @@
 #include "ab_gyro.h"
 #endif
 #include "ab_icons.h"
+#include "ab_escuchar_store.h"
+#include "ab_sfx.h"
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -90,6 +92,7 @@ static lv_obj_t *column(lv_obj_t *p, int w, int h, int y)
     return c;
 }
 
+static bool s_st_repaint;          /* Almacenamiento: repaint after a scan, do not request another one */
 static lv_obj_t *s_lk_btn[4];     /* Ajustes > Pantalla de bloqueo: default-screen rows (valid only on Page::LOCK) */
 static lv_obj_t *s_lk_err;        /* "No se pudo guardar" notice on Page::LOCK */
 #if AB_V6_FLOW
@@ -97,6 +100,57 @@ static lv_timer_t *s_gcal_tm;
 static lv_obj_t *s_gcal_st;
 static void gyro_cal_stop_tm();
 #endif
+
+/* 0.5.6: progress ring without lv_arc (CONFIG_LV_USE_ARC=n since 0.5.5): two lv_draw_arc calls in DRAW_MAIN.
+ * Only one ring is on screen at a time (Almacenamiento or the gyro calibration), so its style lives in statics. */
+static uint32_t s_pr_track = 0x1A2230, s_pr_ind = 0x2EE6A6;
+static int s_pr_width = 12;
+static void prog_ring_draw(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.center.x = (a.x1 + a.x2) / 2;
+    d.center.y = (a.y1 + a.y2) / 2;
+    d.radius = (uint16_t)(lv_area_get_width(&a) / 2);
+    d.width = s_pr_width;
+    d.rounded = 1;
+    d.color = lv_color_hex(s_pr_track);
+    d.start_angle = 0;
+    d.end_angle = 360;
+    lv_draw_arc(layer, &d);
+    const int pm = (int)(intptr_t)lv_obj_get_user_data(o);   /* 0..1000 */
+    if (pm > 0) {
+        d.color = lv_color_hex(s_pr_ind);
+        d.start_angle = 270;
+        d.end_angle = 270 + (pm >= 1000 ? 360 : pm * 360 / 1000);
+        lv_draw_arc(layer, &d);
+    }
+}
+static lv_obj_t *prog_ring(lv_obj_t *p, int size, int y, int width, uint32_t track, uint32_t ind)
+{
+    s_pr_track = track; s_pr_ind = ind; s_pr_width = width;
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, size, size);
+    lv_obj_align(o, LV_ALIGN_TOP_MID, 0, y);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_user_data(o, (void *)(intptr_t)0);
+    lv_obj_add_event_cb(o, prog_ring_draw, LV_EVENT_DRAW_MAIN, nullptr);
+    return o;
+}
+static void prog_ring_set(lv_obj_t *o, int permille)
+{
+    if (!o) { return; }
+    if (permille < 0) { permille = 0; }
+    if (permille > 1000) { permille = 1000; }
+    if ((int)(intptr_t)lv_obj_get_user_data(o) == permille) { return; }
+    lv_obj_set_user_data(o, (void *)(intptr_t)permille);
+    lv_obj_invalidate(o);
+}
 
 /* ---------------------------------------------------------------- app */
 SettingsApp *SettingsApp::_instance = nullptr;
@@ -129,6 +183,7 @@ bool SettingsApp::back(void)
 #if AB_V6_FLOW
     case Page::GYRO_CAL: show(Page::GYRO); return true;
 #endif
+    case Page::STORAGE_DETAIL: show(Page::STORAGE); return true;
     case Page::MENU:   return notifyCoreClosed();
     default:           show(Page::MENU); return true;
     }
@@ -148,10 +203,10 @@ bool SettingsApp::close(void)
     return true;
 }
 
-static void title(lv_obj_t *p, const char *t, SettingsApp *app, bool with_back)
+static void title(lv_obj_t *p, const char *t, SettingsApp *app, bool with_back, const lv_font_t *font = &ab_font_hanken_30)
 {
-    lv_obj_t *l = label(p, t, &ab_font_hanken_30, kText);
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 34);
+    lv_obj_t *l = label(p, t, font, kText);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 34 + (lv_font_get_line_height(&ab_font_hanken_30) - lv_font_get_line_height(font)) / 2);
     lv_obj_set_width(l, 220);
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
@@ -192,6 +247,10 @@ void SettingsApp::show(Page p)
     case Page::COLOR:    buildColor(); break;
     case Page::ABOUT:    buildAbout(); break;
     case Page::LANGUAGE: buildLanguage(); break;
+    case Page::STORAGE:
+        if (!s_st_repaint) { _usage_ticks = 0; ab_escuchar_store_request_usage(); }   /* fresh scan on entry only */
+        buildStorage(); break;
+    case Page::STORAGE_DETAIL: buildStorageDetail(); break;
 #if AB_V6_FLOW
     case Page::GYRO:     buildGyro(); break;
     case Page::GYRO_CAL: buildGyroCal(); break;
@@ -213,6 +272,7 @@ static const MenuItem kMenu[] = {
 #endif
     {LV_SYMBOL_TINT, T_COLOR, SettingsApp::Page::COLOR},
     {LV_SYMBOL_KEYBOARD, T_LANGUAGE, SettingsApp::Page::LANGUAGE},
+    {LV_SYMBOL_SD_CARD, T_STORAGE, SettingsApp::Page::STORAGE},
     {LV_SYMBOL_LIST, T_ABOUT, SettingsApp::Page::ABOUT},
 };
 
@@ -744,68 +804,305 @@ void SettingsApp::buildGyro()
     }
 }
 
-static void gyro_cal_sample(lv_timer_t *)
+/* 0.5.6 guided calibration (#19): 1) one slow flat lap, 24° per tick, the full lap is the "tope";
+ * 2) 2 s still to measure the gz bias, restarted if it moves; 3) result, saved by the firmware in nvs_ext. */
+static constexpr int kCalTicks = 15;            /* 360 / AB_GYRO_STEP_DEG */
+static constexpr float kCalDead = 3.0f;         /* deg/s ignored while turning (sheet contract) */
+static constexpr float kCalMoved = 20.0f;       /* |gz| above this during step 2 means it moved */
+static float s_gcal_deg;                         /* step 1: accumulated |turn| */
+static int s_gcal_ticks;
+static uint32_t s_gcal_last;
+static float s_gcal_bias, s_gcal_rms;
+static bool s_gcal_saved;
+static lv_obj_t *s_gcal_arc, *s_gcal_val, *s_gcal_dot[kCalTicks];
+
+static void gyro_cal_paint_turn()
+{
+    if (!s_gcal_val || !lv_obj_is_valid(s_gcal_val)) { return; }
+    int deg = (int)s_gcal_deg;
+    if (deg > 360) { deg = 360; }
+    lv_label_set_text_fmt(s_gcal_val, tr(T_GYRO_TURN_DEG), deg);
+    prog_ring_set(s_gcal_arc, deg * 1000 / 360);
+    for (int i = 0; i < kCalTicks; i++) {
+        lv_obj_set_style_bg_color(s_gcal_dot[i], lv_color_hex(i < s_gcal_ticks ? kAccent : kRow), 0);
+    }
+}
+
+static void gyro_cal_turn_sample(lv_timer_t *)
 {
     float ax, ay, az, gx, gy, gz;
-    if (ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) {
-        ab_gyro_cal_add(&s_gcal, gz);
-        s_gcal_ok++;
+    const uint32_t now = lv_tick_get();
+    float dt = (float)(now - s_gcal_last) / 1000.0f;
+    s_gcal_last = now;
+    if (dt <= 0.0f || dt > 0.25f) { dt = 0.05f; }
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    float w = fabsf(gz - sys::gyro_bias_dps());
+    if (w < kCalDead) { return; }
+    s_gcal_deg += w * dt;
+    int t = (int)(s_gcal_deg / AB_GYRO_STEP_DEG);
+    if (t > kCalTicks) { t = kCalTicks; }
+    if (t != s_gcal_ticks) {
+        s_gcal_ticks = t;
+        if (t < kCalTicks && sys::gyro_tick()) { ab_sfx_play(AB_SFX_TICK); }
     }
-    s_gcal_n++;
-    if (s_gcal_n >= 40) {   /* ~2 s at 50 ms */
+    gyro_cal_paint_turn();
+    if (s_gcal_deg >= 360.0f) {   /* tope: the lap is complete, move on by itself */
         gyro_cal_stop_tm();
-        if (s_gcal_ok < 20) {
-            if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); }
-            return;
-        }
-        float bias = 0, rms = 0;
-        ab_gyro_cal_end(&s_gcal, &bias, &rms);
-        sys::set_gyro_cal(bias, rms);
-        if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) {
-            char n[40];
-            snprintf(n, sizeof n, tr(T_GYRO_NOISE), (int)lroundf(rms * 1000.0f));
-            lv_label_set_text_fmt(s_gcal_st, "%s\n%s", tr(T_GYRO_DONE), n);
+        ab_sfx_play(AB_SFX_CONFIRM);
+        s_gcal_step = 1;
+        SettingsApp::requestInstance()->show(SettingsApp::Page::GYRO_CAL);
+    }
+}
+
+static void gyro_cal_still_sample(lv_timer_t *)
+{
+    float ax, ay, az, gx, gy, gz;
+    s_gcal_n++;
+    if (ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) {
+        if (fabsf(gz) > kCalMoved) {   /* it moved: start the 2 s again */
+            ab_gyro_cal_begin(&s_gcal);
+            s_gcal_n = 0;
+            s_gcal_ok = 0;
+            if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) { lv_label_set_text(s_gcal_st, tr(T_GYRO_MOVED)); }
+        } else {
+            ab_gyro_cal_add(&s_gcal, gz);
+            s_gcal_ok++;
+            if (s_gcal_ok == 10 && s_gcal_st && lv_obj_is_valid(s_gcal_st)) { lv_label_set_text(s_gcal_st, ""); }   /* still again */
         }
     }
+    if (s_gcal_val && lv_obj_is_valid(s_gcal_val)) {
+        int ds = s_gcal_n / 2;   /* 50 ms samples -> tenths of a second */
+        if (ds > 20) { ds = 20; }
+        lv_label_set_text_fmt(s_gcal_val, tr(T_GYRO_STILL_T), ds / 10, ds % 10);
+        prog_ring_set(s_gcal_arc, ds * 50);
+    }
+    if (s_gcal_n < 40) { return; }   /* ~2 s at 50 ms */
+    gyro_cal_stop_tm();
+    if (s_gcal_ok < 20) {
+        if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); }
+        return;
+    }
+    s_gcal_bias = 0;
+    s_gcal_rms = 0;
+    ab_gyro_cal_end(&s_gcal, &s_gcal_bias, &s_gcal_rms);
+    s_gcal_saved = sys::set_gyro_cal(s_gcal_bias, s_gcal_rms);   /* firmware's own nvs_ext keys gyro_bias / gyro_nse */
+    ab_sfx_play(s_gcal_saved ? AB_SFX_CONFIRM : AB_SFX_ERROR);
+    s_gcal_step = 2;
+    SettingsApp::requestInstance()->show(SettingsApp::Page::GYRO_CAL);
+}
+
+static lv_obj_t *gyro_cal_ring(lv_obj_t *page, int range, bool ticks)
+{
+    (void)range;
+    s_gcal_arc = prog_ring(page, 196, 156, 10, kRow, kAccent);
+    for (int i = 0; i < kCalTicks; i++) { s_gcal_dot[i] = nullptr; }
+    if (ticks) {   /* one mark per 24° step, outside the ring */
+        for (int i = 0; i < kCalTicks; i++) {
+            const float a = (float)i * (2.0f * 3.14159265f / kCalTicks) - 3.14159265f / 2.0f;
+            lv_obj_t *d = lv_obj_create(page);
+            lv_obj_remove_style_all(d);
+            lv_obj_set_size(d, 8, 8);
+            lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(kRow), 0);
+            lv_obj_set_pos(d, 233 + (int)lroundf(cosf(a) * 112.0f) - 4, 254 + (int)lroundf(sinf(a) * 112.0f) - 4);
+            s_gcal_dot[i] = d;
+        }
+    }
+    s_gcal_val = label(page, "", &ab_font_hanken_22, kText);
+    lv_obj_align(s_gcal_val, LV_ALIGN_TOP_MID, 0, 240);
+    return s_gcal_arc;
 }
 
 void SettingsApp::buildGyroCal()
 {
-    title(_page, tr(s_gcal_step ? T_GYRO_CAL2 : T_GYRO_CAL1), this, true);
-    lv_obj_t *h = label(_page, tr(s_gcal_step ? T_GYRO_CAL2H : T_GYRO_CAL1H), &ab_font_hanken_16, kDim);
-    lv_obj_set_width(h, 300);
-    lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 120);
-    s_gcal_st = label(_page, s_gcal_step ? tr(T_GYRO_CAL2H) : "", &ab_font_hanken_16, kAccent);
-    lv_obj_set_width(s_gcal_st, 300);
-    lv_label_set_long_mode(s_gcal_st, LV_LABEL_LONG_WRAP);
+    s_gcal_val = nullptr;
+    s_gcal_arc = nullptr;
+    if (s_gcal_step == 2) {   /* result: tap anywhere to go back to Giroscopio */
+        lv_obj_t *ok = lv_obj_create(_page);
+        lv_obj_remove_style_all(ok);
+        lv_obj_set_size(ok, 96, 96);
+        lv_obj_align(ok, LV_ALIGN_TOP_MID, 0, 84);
+        lv_obj_set_style_radius(ok, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(ok, 4, 0);
+        lv_obj_set_style_border_color(ok, lv_color_hex(s_gcal_saved ? kAccent : kWarn), 0);
+        lv_obj_center(sym(ok, s_gcal_saved ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE, s_gcal_saved ? kAccent : kWarn));
+        lv_obj_t *t = label(_page, tr(s_gcal_saved ? T_GYRO_DONE : T_GYRO_NOTSAVED), &ab_font_hanken_30, kText);
+        lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 200);
+        lv_obj_t *eq = label(_page, tr(T_GYRO_STEP_EQ), &ab_font_hanken_16, kText);
+        lv_obj_align(eq, LV_ALIGN_TOP_MID, 0, 250);
+        const int b10 = (int)lroundf(s_gcal_bias * 10.0f);
+        const int ab10 = b10 < 0 ? -b10 : b10;
+        lv_obj_t *bl = label(_page, "", &ab_font_hanken_14, s_gcal_saved ? kAccent : kWarn);
+        lv_label_set_text_fmt(bl, tr(T_GYRO_SAVED), b10 < 0 ? "-" : "", ab10 / 10, ab10 % 10);
+        lv_obj_align(bl, LV_ALIGN_TOP_MID, 0, 280);
+        char n[40];
+        snprintf(n, sizeof n, tr(T_GYRO_NOISE), (int)lroundf(s_gcal_rms * 1000.0f));
+        lv_obj_t *nl = label(_page, n, &ab_font_hanken_14, kDim);
+        lv_obj_align(nl, LV_ALIGN_TOP_MID, 0, 304);
+        lv_obj_t *tb = label(_page, tr(T_GYRO_TAP_BACK), &ab_font_hanken_14, kDim);
+        lv_obj_align(tb, LV_ALIGN_TOP_MID, 0, 372);
+        lv_obj_t *tap = lv_obj_create(_page);   /* full-screen tap target, cleaned with the page */
+        lv_obj_remove_style_all(tap);
+        lv_obj_set_size(tap, 466, 466);
+        lv_obj_add_flag(tap, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(tap, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(tap, [](lv_event_t *) {
+            s_gcal_step = 0;
+            SettingsApp::requestInstance()->show(Page::GYRO);
+        }, LV_EVENT_CLICKED, nullptr);
+        return;
+    }
+    title(_page, tr(s_gcal_step ? T_GYRO_STEP2_T : T_GYRO_STEP1_T), this, true, &ab_font_hanken_16);
+    lv_obj_t *big = label(_page, tr(s_gcal_step ? T_GYRO_STILL : T_GYRO_TURN), &ab_font_hanken_22, kText);
+    lv_obj_align(big, LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_t *h = label(_page, tr(s_gcal_step ? T_GYRO_STILL_H : T_GYRO_TURN_H), &ab_font_hanken_14, kDim);
+    lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 124);
+    s_gcal_st = label(_page, "", &ab_font_hanken_14, kWarn);
+    lv_obj_set_width(s_gcal_st, 280);
     lv_obj_set_style_text_align(s_gcal_st, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_gcal_st, LV_ALIGN_TOP_MID, 0, 220);
+    lv_obj_align(s_gcal_st, LV_ALIGN_TOP_MID, 0, 370);
+    gyro_cal_stop_tm();
     if (s_gcal_step == 0) {
-        lv_obj_t *go = button(_page, tr(T_CONTINUE), 200, 52, kAccent, 0x001018);
-        lv_obj_align(go, LV_ALIGN_TOP_MID, 0, 320);
-        lv_obj_add_event_cb(go, [](lv_event_t *) {
+        gyro_cal_ring(_page, 360, true);
+        s_gcal_deg = 0;
+        s_gcal_ticks = 0;
+        gyro_cal_paint_turn();
+        lv_obj_t *skip = button(_page, tr(T_GYRO_SKIP), 120, 40, kRow, kText);
+        lv_obj_align(skip, LV_ALIGN_TOP_MID, 0, 392);
+        lv_obj_add_event_cb(skip, [](lv_event_t *) {
+            gyro_cal_stop_tm();
             s_gcal_step = 1;
             SettingsApp::requestInstance()->show(Page::GYRO_CAL);
         }, LV_EVENT_CLICKED, nullptr);
-    } else if (!ab_imu_ok()) {
-        lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR));
-    } else {
-        gyro_cal_stop_tm();
-        ab_gyro_cal_begin(&s_gcal);
-        s_gcal_n = 0;
-        s_gcal_ok = 0;
-        s_gcal_tm = lv_timer_create(gyro_cal_sample, 50, nullptr);
+        if (!ab_imu_ok()) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); return; }
+        s_gcal_last = lv_tick_get();
+        s_gcal_tm = lv_timer_create(gyro_cal_turn_sample, 50, nullptr);
+        return;
     }
+    gyro_cal_ring(_page, 20, false);
+    lv_label_set_text_fmt(s_gcal_val, tr(T_GYRO_STILL_T), 0, 0);
+    if (!ab_imu_ok()) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); return; }
+    ab_gyro_cal_begin(&s_gcal);
+    s_gcal_n = 0;
+    s_gcal_ok = 0;
+    s_gcal_tm = lv_timer_create(gyro_cal_still_sample, 50, nullptr);
 }
 #endif
+/* ---------------------------------------------------------------- almacenamiento (#67): read-only LittleFS usage */
+static void fmt_size(uint32_t b, char *out, size_t n)   /* "4,8 MiB" / "820 KiB" (Spanish decimal comma) */
+{
+    if (b >= 1024u * 1024u) {
+        uint32_t t = (uint32_t)(((uint64_t)b * 10u + 512u * 1024u) / (1024u * 1024u));
+        if (t % 10u) { snprintf(out, n, "%u,%u MiB", (unsigned)(t / 10u), (unsigned)(t % 10u)); }
+        else { snprintf(out, n, "%u MiB", (unsigned)(t / 10u)); }
+    } else {
+        snprintf(out, n, "%u KiB", (unsigned)((b + 512u) / 1024u));
+    }
+}
+
+void SettingsApp::buildStorage()
+{
+    title(_page, tr(T_STORAGE), this, true, &ab_font_hanken_22);
+    ab_esc_usage_t u;
+    ab_escuchar_store_usage(&u);
+    _usage_gen = u.gen;
+    if (u.gen == 0) { ab_escuchar_store_request_usage(); }
+    if (!u.mounted || u.fs_total == 0) {
+        lv_obj_t *l = label(_page, tr(u.mounted ? T_ST_SCANNING : T_ST_NOFS), &ab_font_hanken_16, kDim);
+        lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+        return;
+    }
+    const uint32_t pct = (uint32_t)(((uint64_t)u.fs_used * 100u + u.fs_total / 2u) / u.fs_total);
+    const bool full = pct >= 90u;
+    const uint32_t ring_c = full ? kWarn : kAccent;
+    lv_obj_t *ring_o = prog_ring(_page, 236, 92, 14, kRow, ring_c);
+    prog_ring_set(ring_o, (int)(pct > 100u ? 1000u : pct * 10u));
+
+    char used[24], tot[24], fre[24], line[64];
+    fmt_size(u.fs_used, used, sizeof used);
+    fmt_size(u.fs_total, tot, sizeof tot);
+    fmt_size(u.fs_total > u.fs_used ? u.fs_total - u.fs_used : 0, fre, sizeof fre);
+    lv_obj_t *big = label(_page, used, &ab_font_hanken_30, kText);
+    lv_obj_align(big, LV_ALIGN_TOP_MID, 0, 162);
+    snprintf(line, sizeof line, tr(T_ST_USED_OF), tot, (unsigned)pct);
+    lv_obj_t *sub = label(_page, line, &ab_font_hanken_14, kDim);
+    lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 204);
+    snprintf(line, sizeof line, tr(T_ST_FREE), fre);
+    lv_obj_t *fl = label(_page, line, &ab_font_hanken_14, ring_c);
+    lv_obj_align(fl, LV_ALIGN_TOP_MID, 0, 228);
+
+    lv_obj_t *bd = button(_page, tr(T_ST_BREAKDOWN), 170, 46, kRow, kText);
+    lv_obj_align(bd, LV_ALIGN_TOP_MID, 0, 342);
+    lv_obj_add_event_cb(bd, [](lv_event_t *) { SettingsApp::requestInstance()->show(Page::STORAGE_DETAIL); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *note = label(_page, tr(full ? T_ST_FULL : T_ST_READONLY), &ab_font_hanken_14, full ? kWarn : kDim);
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 398);
+}
+
+void SettingsApp::buildStorageDetail()
+{
+    title(_page, tr(T_ST_BREAKDOWN), this, true);
+    ab_esc_usage_t u;
+    ab_escuchar_store_usage(&u);
+    _usage_gen = u.gen;
+    if (u.gen == 0) { ab_escuchar_store_request_usage(); }
+    lv_obj_t *col = column(_page, 330, 240, 104);
+    lv_obj_set_style_pad_row(col, 10, 0);
+    char sub_q[48];
+    snprintf(sub_q, sizeof sub_q, tr(T_ST_QUEUE_SUB), (unsigned)u.queue_sessions, (unsigned)u.pending_chunks);
+    const struct { int name; const char *sub; uint32_t bytes; uint32_t color; } rows[] = {
+        {T_ST_REC, tr(T_ST_REC_SUB), u.rec_bytes, 0xEF4444},
+        {T_ST_QUEUE, sub_q, u.queue_bytes, 0xFBBF24},
+        {T_ST_OTHER, tr(T_ST_OTHER_SUB), u.other_bytes, 0x6B7280},
+    };
+    const uint32_t used = u.fs_used ? u.fs_used : 1u;
+    for (const auto &r : rows) {
+        lv_obj_t *rw = row(col, 320, 70);
+        lv_obj_remove_flag(rw, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *n = label(rw, tr(r.name), &ab_font_hanken_16, kText);
+        lv_obj_align(n, LV_ALIGN_TOP_LEFT, 20, 10);
+        char sz[24];
+        fmt_size(r.bytes, sz, sizeof sz);
+        lv_obj_t *v = label(rw, sz, &ab_font_hanken_16, kText);
+        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -20, 10);
+        lv_obj_t *sb = label(rw, r.sub, &ab_font_hanken_14, kDim);
+        lv_obj_align(sb, LV_ALIGN_TOP_LEFT, 20, 32);
+        lv_obj_t *track = lv_obj_create(rw);
+        lv_obj_remove_style_all(track);
+        lv_obj_set_size(track, 280, 6);
+        lv_obj_align(track, LV_ALIGN_BOTTOM_MID, 0, -8);
+        lv_obj_set_style_radius(track, 3, 0);
+        lv_obj_set_style_bg_color(track, lv_color_hex(0x0B1118), 0);
+        lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+        uint32_t w = (uint32_t)(((uint64_t)r.bytes * 280u + used / 2u) / used);
+        if (r.bytes && w < 6u) { w = 6u; }
+        if (w > 280u) { w = 280u; }
+        if (w) {
+            lv_obj_t *bar = lv_obj_create(track);
+            lv_obj_remove_style_all(bar);
+            lv_obj_set_size(bar, (int32_t)w, 6);
+            lv_obj_set_style_radius(bar, 3, 0);
+            lv_obj_set_style_bg_color(bar, lv_color_hex(r.color), 0);
+            lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        }
+    }
+    lv_obj_t *note = label(_page, tr(T_ST_NOTE), &ab_font_hanken_14, kDim);
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 356);
+}
+
 /* ---------------------------------------------------------------- poll */
 void SettingsApp::pollCb(lv_timer_t *t)
 {
     auto *self = static_cast<SettingsApp *>(lv_timer_get_user_data(t));
     if (!self->_page) { return; }
     if (self->_cur == Page::MENU || self->_cur == Page::WIFI) { self->refreshWifiStatus(); }
+    if (self->_cur == Page::STORAGE || self->_cur == Page::STORAGE_DETAIL) {
+        /* ask for a fresh read-only scan every ~5 s; repaint when a new one lands */
+        if (++self->_usage_ticks >= 10) { self->_usage_ticks = 0; ab_escuchar_store_request_usage(); }
+        ab_esc_usage_t u;
+        ab_escuchar_store_usage(&u);
+        if (u.gen != self->_usage_gen) { s_st_repaint = true; self->show(self->_cur); s_st_repaint = false; return; }
+    }
     if (self->_cur == Page::WIFI) {
         self->refreshWifiList();
         if (self->_sw) {
