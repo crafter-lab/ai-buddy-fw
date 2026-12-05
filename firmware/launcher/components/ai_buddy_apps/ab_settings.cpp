@@ -380,12 +380,22 @@ void SettingsApp::refreshWifiList()
     }
 }
 
+#if CONFIG_AB_SERIAL_SHOT
+/* LVGL briefly displays the most recently typed password character. */
+static lv_obj_t *s_password_field;
+extern "C" bool ab_shot_password_visible() { return s_password_field && lv_obj_is_visible(s_password_field); }
+#endif
+
 void SettingsApp::buildPassword()
 {
     title(_page, _target, this, true);
     lv_obj_t *hint = label(_page, tr(T_PASSWORD), &ab_font_hanken_16, kDim);
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 92);
     _ta = lv_textarea_create(_page);
+#if CONFIG_AB_SERIAL_SHOT
+    s_password_field = _ta;
+    lv_obj_null_on_delete(&s_password_field);
+#endif
     lv_obj_set_size(_ta, 300, 52);
     lv_obj_align(_ta, LV_ALIGN_TOP_MID, 0, 118);
     lv_textarea_set_one_line(_ta, true);
