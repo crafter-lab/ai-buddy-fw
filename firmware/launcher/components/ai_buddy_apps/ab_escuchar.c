@@ -203,7 +203,10 @@ static void enc_task(void *arg)
 {
     (void)arg;
     int16_t *pcm = (int16_t *)ps_malloc(AB_CAP_FRAME_BYTES);
-    uint8_t *opus = (uint8_t *)ps_malloc(AB_ABEC_MAX_OPUS_BYTES);
+    /* 0.5.1: esp_opus_enc_process() checks out.len >= get_frame_size() (180 B @ 32 kb/s 20 ms); allocate >= 256 B
+     * and enforce encoded_bytes <= AB_ABEC_MAX_OPUS_BYTES (160 B) without truncation. */
+    size_t opus_buf_cap = 256;
+    uint8_t *opus = (uint8_t *)ps_malloc(opus_buf_cap);
     uint8_t *abec_buf = (uint8_t *)ps_malloc(AB_ABEC_MAX_CHUNK_LEN);
     if (!pcm || !opus || !abec_buf) {
         ESP_LOGE(TAG, "no PSRAM for Escuchar buffers");
@@ -241,6 +244,12 @@ static void enc_task(void *arg)
             xSemaphoreGive(s_mx);
             continue;
         }
+        int enc_in_sz = AB_CAP_FRAME_BYTES, enc_out_sz = 180;
+        if (esp_opus_enc_get_frame_size(enc, &enc_in_sz, &enc_out_sz) == ESP_AUDIO_ERR_OK && enc_out_sz > (int)opus_buf_cap) {
+            uint8_t *nb = (uint8_t *)ps_malloc((size_t)enc_out_sz);
+            if (nb) { free(opus); opus = nb; opus_buf_cap = (size_t)enc_out_sz; }
+        }
+        ESP_LOGI(TAG, "opus codec 21 ready: in_sz=%d out_req=%d buf_cap=%u", enc_in_sz, enc_out_sz, (unsigned)opus_buf_cap);
 
         /* Single evaluation of time validity (no torn timestamp) */
         time_t now = time(NULL);
@@ -275,14 +284,16 @@ static void enc_task(void *arg)
             ESP_LOGW(TAG, "storage begin_session failed; continuing (BLE-only if active)");
         }
 
-        /* Start NimBLE on demand; if internal RAM dips below 40 KB floor, tear down BLE and keep LittleFS + LAN */
+        /* Start NimBLE on demand; if EITHER live internal RAM or transient startup min dips below 40 KB floor,
+         * tear down BLE automatically (Option B fallback) and keep LittleFS + HTTP LAN running cleanly. */
         bool ram_fb = false;
         if (ab_escuchar_ble_is_enabled()) {
             if (ab_escuchar_ble_start()) {
                 size_t int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-                if (int_free < AB_ESC_RAM_FLOOR_BYTES) {
-                    ESP_LOGW(TAG, "BLE start left %u B internal (< 40 KB); tearing down BLE, keeping LittleFS+LAN",
-                             (unsigned)int_free);
+                size_t int_min  = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+                if (int_free < AB_ESC_RAM_FLOOR_BYTES || int_min < AB_ESC_RAM_FLOOR_BYTES) {
+                    ESP_LOGW(TAG, "BLE start RAM floor breach (int=%u min=%u < 40 KB); auto-fallback to LittleFS+LAN",
+                             (unsigned)int_free, (unsigned)int_min);
                     ram_fb = true;
                     ab_escuchar_ble_teardown();
                 }
@@ -319,13 +330,15 @@ static void enc_task(void *arg)
             int pk = 0;
             if (ab_audio_cap_read(AB_CAP_USER_ESCUCHAR, pcm, 100, &pk)) {
                 esp_audio_enc_in_frame_t in = { .buffer = (uint8_t *)pcm, .len = AB_CAP_FRAME_BYTES };
-                /* Pass exact 160 B cap so libopus never produces a frame requiring silent truncation */
-                esp_audio_enc_out_frame_t out = { .buffer = opus, .len = AB_ABEC_MAX_OPUS_BYTES };
+                /* Pass full buffer (>= esp_opus_enc_get_frame_size() = 180 B); filter >160 B without truncating */
+                esp_audio_enc_out_frame_t out = { .buffer = opus, .len = (uint32_t)opus_buf_cap };
                 int64_t t0 = esp_timer_get_time();
                 esp_audio_err_t er = esp_opus_enc_process(enc, &in, &out);
                 uint32_t dt_us = (uint32_t)(esp_timer_get_time() - t0);
 
-                if (er == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0 && out.encoded_bytes <= AB_ABEC_MAX_OPUS_BYTES) {
+                if (er == ESP_AUDIO_ERR_OK && out.encoded_bytes > AB_ABEC_MAX_OPUS_BYTES) {
+                    ESP_LOGW(TAG, "opus frame %u B > 160 B cap; dropped (not truncated)", (unsigned)out.encoded_bytes);
+                } else if (er == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0) {
                     if (dt_us > s_enc_us_max) s_enc_us_max = dt_us;
                     s_enc_us_sum += dt_us;
                     uint16_t olen = (uint16_t)out.encoded_bytes;

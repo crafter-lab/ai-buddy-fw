@@ -71,7 +71,7 @@ static QueueHandle_t s_jobq = nullptr;
 static TaskHandle_t s_worker = nullptr;
 static SemaphoreHandle_t s_call_mx = nullptr, s_call_done = nullptr;
 static StaticTask_t s_worker_tcb;
-static StackType_t s_worker_stack[8192 / sizeof(StackType_t)];   /* .bss = internal DRAM (NVS + LittleFS) */
+static StackType_t s_worker_stack[7168 / sizeof(StackType_t)];   /* .bss = internal DRAM (NVS + LittleFS) */
 
 static void worker_task(void *)
 {
