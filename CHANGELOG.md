@@ -12,6 +12,21 @@ Times are America/Lima. Versions are the launcher's unless noted.
 - **Idioma:** Ajustes > Idioma picks Español (default) or English. One string table (`ab_strings.def`, 107 strings), stored in `nvs_ext` key `lang`, whole UI follows (Ajustes, ring, lock Uso page, voice, Música, Wi-Fi errors, location line). Host test `tests/i18n`. The xiaozhi voice language will follow this setting later (`language_code()`).
 - Common CA bundle instead of the full one. Image 1,775,968 B (96 % of the 1.75 MiB budget).
 
+## 0.5.2 - 2026-12-05 (flashed on device)
+- **Modo Escuchar UI & audio:** estado de puente (`/v1/health`) y cola offline en pantalla, manteniendo banner de consentimiento y punto rojo visible; silencio inicial de 200 ms y ganancia PGA +34,5 dB en ES7210.
+- **Hub multiplataforma (`desktop-app/`):** base Tauri 2 con registro modular (`HubModule`), supervision automatica del puente local, soporte BLE (`tauri-plugin-blec`) y `docs/hub-architecture.md`.
+- **Imagen:** `2,071,952 B` (79 % del presupuesto de 2,50 MiB, 50 % del slot de 4 MiB libre), boot limpio (`0 E (`).
+- **Plan v5 (`docs/ROADMAP.md`):** 7 fases aprobadas, anillo principal de 13 entradas y submenus alineados con milestones e issues de GitHub.
+
+## 0.5.0-0.5.1 - 2026-12-04 (flashed on device)
+- **BLE NimBLE + Modo Escuchar:** servicio Omi de audio + linea NUS + emparejamiento LE SC con passkey; captura ES7210 -> Opus, almacenamiento LittleFS en particion `storage` (`#58`), formato ABEC v1 y cliente HTTP LAN RFC1918 con HMAC-SHA256.
+- **RAM con BLE activo (`0.5.1`):** ajuste de buffer de dibujo y Wi-Fi estatico (`49,3 KB` heap interno minimo con BLE + Opus + LAN simultaneos, `#43`).
+
+## 0.4.5-0.4.9 - 2026-12-04 (flashed on device)
+- **Voz estable (`0.4.5`):** reconexion xiaozhi con backoff, causas claras en pantalla y pruebas de puente.
+- **Caras v4 y estilos (`0.4.6-0.4.8`):** caras procedurales v4, selector de estilos en Caras, render por dirty boxes, sonidos propios sintetizados y `tools/host-preview/`.
+- **Recursos (`0.4.9`):** DMA interno doble buffer, cache halo A8, `AbPerf v2` y ajuste Wi-Fi/PSRAM (`94,6 KB` heap interno minimo en voz+TLS).
+
 ## 0.4.0-lock2.1 - 2026-12-03 (safe-exit release; Asistente hidden)
 - **Why:** on 2026-12-03 Ignacio tapped Asistente in lock2 and got stuck in xiaozhi (ota_0 marks itself valid; no safe exit exists until the Y-lite bootloader is flashed). Recovery was an otadata erase over USB.
 - **Asistente is not registered** in this build (`AB_ENABLE_ASSISTANT=0`, `components/ai_buddy_apps/CMakeLists.txt`): the launcher shows Ajustes + Reloj only and no code path can reach ota_0. Y-lite variant: `-DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1` (needs the hardened bootloader flashed first).
