@@ -45,6 +45,7 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar_ui.hpp"
 #include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_voice.hpp"
@@ -70,7 +71,7 @@ static QueueHandle_t s_jobq = nullptr;
 static TaskHandle_t s_worker = nullptr;
 static SemaphoreHandle_t s_call_mx = nullptr, s_call_done = nullptr;
 static StaticTask_t s_worker_tcb;
-static StackType_t s_worker_stack[6144 / sizeof(StackType_t)];   /* .bss = internal DRAM */
+static StackType_t s_worker_stack[7168 / sizeof(StackType_t)];   /* .bss = internal DRAM (NVS + LittleFS) */
 
 static void worker_task(void *)
 {
@@ -873,6 +874,7 @@ static void boot_btn_cb(lv_timer_t *)
         ESP_UTILS_LOGI("BOOT hold -> Home");
         if (voice::active()) { voice::stop(); }
         music::hide();
+        escuchar::hide();
         if (lock::locked()) { lock::unlock(); }
         s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
     }
@@ -882,6 +884,7 @@ static void boot_btn_cb(lv_timer_t *)
         if (ms >= 30 && ms < 800) {   /* DECISIONS v4: on Home (Cara or the ring) BOOT short = talk to the Home agent */
             if (voice::active()) { ESP_UTILS_LOGI("BOOT short -> voice tap"); voice::on_gesture(0, 0, 0); }
             else if (music::visible()) { ESP_UTILS_LOGI("BOOT short -> music play/pause"); music::toggle(); }
+            else if (escuchar::visible()) { ESP_UTILS_LOGI("BOOT short -> close escuchar UI"); escuchar::hide(); }
             else if (lock::locked()) { if (lock::screen() == LOCK_FACE) { ESP_UTILS_LOGI("BOOT short on Cara -> talk"); voice::start(voice::FROM_LOCK); } }
             else if (ring::visible() && ring::level() == 0) { ESP_UTILS_LOGI("BOOT short on Home -> talk"); voice::start(voice::FROM_RING); }
             else if (ring::visible()) { ring::home(); }
@@ -900,7 +903,6 @@ void init_services()
     worker_start();
     nvs_shared_init();
     if (s_nvs_ok) { flash_call([] { ab_xz_boot_load(); }); }   /* xiaozhi activation (uuid, websocket) from the shared nvs, read-only */
-    ab_xz_debug_hook();                  /* "xz start|stop|tap" on the USB console, for bench tests */
     flash_call([] {
         ext_init();
         const esp_partition_t *ota0 = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
@@ -937,3 +939,82 @@ void attach_ui(Phone *phone)
 }
 
 } // namespace ai_buddy::sys
+
+extern "C" {
+
+bool ab_sys_ext_get_str(const char *key, char *out, size_t out_sz)
+{
+    if (!key || !out || out_sz < 2) { return false; }
+    out[0] = 0;
+    bool ok = false;
+    ai_buddy::sys::flash_call([&] {
+        if (!ai_buddy::sys::ext_init()) { return; }
+        nvs_handle_t h;
+        if (nvs_open_from_partition(ai_buddy::sys::kExtPart, ai_buddy::sys::kExtNs, NVS_READONLY, &h) == ESP_OK) {
+            size_t len = out_sz;
+            if (nvs_get_str(h, key, out, &len) == ESP_OK) { ok = true; }
+            nvs_close(h);
+        }
+    });
+    return ok;
+}
+
+bool ab_sys_ext_set_str(const char *key, const char *val)
+{
+    if (!key || !val) { return false; }
+    bool ok = false;
+    ai_buddy::sys::flash_call([&] {
+        if (!ai_buddy::sys::ext_init()) { return; }
+        nvs_handle_t h;
+        if (nvs_open_from_partition(ai_buddy::sys::kExtPart, ai_buddy::sys::kExtNs, NVS_READWRITE, &h) == ESP_OK) {
+            esp_err_t e = nvs_set_str(h, key, val);
+            if (e == ESP_OK) { e = nvs_commit(h); }
+            nvs_close(h);
+            ok = (e == ESP_OK);
+        }
+    });
+    return ok;
+}
+
+bool ab_sys_ext_erase(const char *key)
+{
+    if (!key) { return false; }
+    bool ok = false;
+    ai_buddy::sys::flash_call([&] {
+        if (!ai_buddy::sys::ext_init()) { return; }
+        nvs_handle_t h;
+        if (nvs_open_from_partition(ai_buddy::sys::kExtPart, ai_buddy::sys::kExtNs, NVS_READWRITE, &h) == ESP_OK) {
+            esp_err_t e = nvs_erase_key(h, key);
+            if (e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND) { nvs_commit(h); ok = true; }
+            nvs_close(h);
+        }
+    });
+    return ok;
+}
+
+bool ab_sys_battery(int *percent, bool *charging)
+{
+    int p = 0; bool c = false;
+    if (!ai_buddy::sys::battery(p, c)) { return false; }
+    if (percent) { *percent = p; }
+    if (charging) { *charging = c; }
+    return true;
+}
+
+bool ab_sys_wifi_connected(void)
+{
+    return ai_buddy::sys::wifi_state() == ai_buddy::sys::WifiState::CONNECTED;
+}
+
+bool ab_sys_time_synced(void)
+{
+    return ai_buddy::sys::time_synced();
+}
+
+void ab_sys_flash_call_c(void (*fn)(void *), void *arg)
+{
+    if (!fn) { return; }
+    ai_buddy::sys::flash_call([&] { fn(arg); });
+}
+
+} // extern "C"

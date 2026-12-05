@@ -9,6 +9,8 @@
 #include "esp_lib_utils.h"
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar.h"
+#include "ab_escuchar_ui.hpp"
 #include "ab_voice.hpp"
 #include "ab_lockface.h"
 #include "ab_pets.h"
@@ -135,7 +137,7 @@ static void apply_screen(int idx)
         lv_obj_add_flag(s_uso, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_lf, LV_OBJ_FLAG_HIDDEN);
         if (s_cur == sys::LOCK_FACE) {
-            ab_lockface_set_mood(aod ? AB_MOOD_TIRED : AB_MOOD_SOFT);
+            ab_lockface_set_mood(aod ? AB_MOOD_TIRED : (ab_escuchar_recording() ? AB_MOOD_FOCUSED : AB_MOOD_SOFT));
             ab_lockface_set_view(AB_LOCK_FACE);
         } else {
             ab_lockface_set_clock_style(s_cur == sys::LOCK_DIGITAL ? AB_CLOCK_DIGITAL : AB_CLOCK_ANALOG, sec, aod);
@@ -241,7 +243,8 @@ void on_pwr_short()
 {
     ESP_UTILS_LOGI("PWR short press -> lock screen");
     if (voice::active()) { voice::stop(); }
-    music::hide();   /* the music keeps playing under the lock */
+    music::hide();      /* the music keeps playing under the lock */
+    escuchar::hide();   /* recording keeps running under the lock with red dot visible */
     if (s_locked) {   /* already locked: back to the default screen with a small reaction */
         apply_screen(sys::lock_default());
         if (s_cur == sys::LOCK_FACE) { ab_lockface_play(AB_ANIM_JOY_HOP); }

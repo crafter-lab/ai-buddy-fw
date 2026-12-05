@@ -114,7 +114,7 @@ static bool out_open(void)
 static void out_close(void)
 {
 #ifndef AB_QEMU
-    esp_codec_dev_close((esp_codec_dev_handle_t)ab_xz_speaker());
+    ab_xz_codec_close(ab_xz_speaker());
 #endif
 }
 static void out_write(int16_t *b, int n)

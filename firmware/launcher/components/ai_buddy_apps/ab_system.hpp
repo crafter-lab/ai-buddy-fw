@@ -84,3 +84,14 @@ bool set_accent_index(int idx);
 bool set_gyro_enabled(bool on);
 
 } // namespace ai_buddy::sys
+
+/* C-callable helpers for pure-C modules (e.g. Modo Escuchar) running on internal flash worker. */
+extern "C" {
+bool ab_sys_ext_get_str(const char *key, char *out, size_t out_sz);
+bool ab_sys_ext_set_str(const char *key, const char *val);
+bool ab_sys_ext_erase(const char *key);
+bool ab_sys_battery(int *percent, bool *charging);
+bool ab_sys_wifi_connected(void);
+bool ab_sys_time_synced(void);
+void ab_sys_flash_call_c(void (*fn)(void *), void *arg);
+}

@@ -58,7 +58,7 @@ static void ring_phase()
     swipe_left();  ring_log("swipe"); ab_qemu_dump("31-ring-reloj");
     bezel(-80, 0); ring_log("bezel +80deg"); ab_qemu_dump("32-ring-aro");   /* 80 deg = 3 stops -> Focus */
     bezel(0, -26); ring_log("bezel -26deg");                         /* back one stop */
-    while (ai_buddy::ring::index() < 7) { swipe_left(); }   /* Música is stop 3 since 0.4.2 */
+    while (ai_buddy::ring::index() < 8) { swipe_left(); }   /* Escuchar is stop 4 since 0.5.0 -> Echo is 8 */
     ring_log("echo"); ab_qemu_dump("33-ring-echo");
     ab_qemu_tap(233, 215); wait(500); ring_log("tap echo"); ab_qemu_dump("33b-echo-proximamente");
     while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
@@ -215,7 +215,7 @@ static void style_gallery()
     style_set(AB_STYLE_V4, -1); wait(400);
     ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(1200);
     ring_reset();
-    ab_qemu_lock(-1); for (int i = 0; i < 4; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(600);
+    ab_qemu_lock(-1); for (int i = 0; i < 5; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(600);
     ring_log("caras"); ab_qemu_dump("g-r-00-anillo-caras");
     ab_qemu_tap(233, 215); wait(900); ring_log("open caras"); ab_qemu_dump("g-r-01-v4");
     const int total = ai_buddy::ring::count();
@@ -230,7 +230,7 @@ static void style_gallery()
     swipe_down(); ring_reset(); wait(400);
     pwr(); wait(2200); ab_qemu_dump("g-r-31-bloqueo-con-grok");
     swipe_up(); wait(800);
-    ring_reset(); ab_qemu_lock(-1); for (int i = 0; i < 4; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(400);
+    ring_reset(); ab_qemu_lock(-1); for (int i = 0; i < 5; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock(); wait(400);
     ab_qemu_tap(233, 215); wait(900);
     while (ai_buddy::ring::index() < total - 1) { swipe_left(); }   /* the last skin: Meta Muse */
     ring_log("metamuse"); ab_qemu_tap(233, 215); wait(900); ab_qemu_dump("g-r-32-elegido-metamuse");

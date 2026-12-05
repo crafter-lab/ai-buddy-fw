@@ -18,6 +18,9 @@
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar.h"
+#include "ab_escuchar_ui.hpp"
+#include "ab_xz.h"
 #include "ab_voice.hpp"
 #include "ab_ring.hpp"
 #ifdef AB_QEMU
@@ -113,10 +116,9 @@ extern "C" void app_main(void)
     display_config.touch_flags.mirror_x = 1;
     display_config.touch_flags.mirror_y = 1;
 
-    /* 0.4.9 resources+fps: 2x24-row double draw buffers in internal DMA SRAM (44.7 KB fixed at boot; >8 KB so never RTC FAST).
-     * Eliminates PSRAM cache thrashing during LVGL blending and removes the transient ~46.6 KB spi_master DMA bounce-buffer
-     * malloc + CPU memcpy per flush. Note: bsp_display_get_input_dev() is unused (Brookesia uses lv_indev_get_next). */
-    constexpr uint16_t AB_DRAW_BUF_ROWS = 24;
+    /* 0.5.1: 2x20-row double draw buffers in internal DMA SRAM (37.3 KB fixed at boot; saves 7.5 KB internal DMA
+     * vs 24 rows so NimBLE startup transient min stays >= 45 KB while keeping CO5300 2-px alignment). */
+    constexpr uint16_t AB_DRAW_BUF_ROWS = 20;
     static_assert(AB_DRAW_BUF_ROWS >= 12 && (AB_DRAW_BUF_ROWS % 2) == 0, "even rows >= 12 to stay in DMA DRAM and match CO5300 alignment");
     ESP_UTILS_CHECK_ERROR_EXIT(esp_lv_adapter_init(&lv_adapter_config), "Init LVGL adapter failed");
     const bsp_display_config_t panel_bus_cfg = {
@@ -171,6 +173,8 @@ extern "C" void app_main(void)
 
     /* System services on app_main's internal stack, outside the LVGL lock (COUNCIL-B1 #8) */
     ai_buddy::sys::init_services();
+    ab_escuchar_init();
+    ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 
     {
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL
@@ -198,8 +202,9 @@ extern "C" void app_main(void)
 
         /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
         ai_buddy::lock::init(phone);
-        ai_buddy::voice::init();   /* above the lock: talking to xiaozhi on the Cara */
-        ai_buddy::music::init();   /* ring > Música */
+        ai_buddy::voice::init();      /* above the lock: talking to xiaozhi on the Cara */
+        ai_buddy::music::init();      /* ring > Música */
+        ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {

@@ -39,7 +39,7 @@ static bool voice_or_music(void) { return ab_xz_state() != AB_XZ_OFF || ab_music
 static void out_close(void)
 {
     if (!s_open) { return; }
-    if (!s_abandon) { esp_codec_dev_close((esp_codec_dev_handle_t)ab_xz_speaker()); }   /* never close a codec voice/music already took over */
+    if (!s_abandon) { ab_xz_codec_close(ab_xz_speaker()); }   /* never close a codec voice/music already took over */
     s_open = false; s_abandon = false;
     xSemaphoreGive(s_owner);
 }
@@ -52,7 +52,7 @@ static bool out_open(void)
     int open_ret = ab_xz_codec_open(spk, SFX_RATE);
     if (open_ret != ESP_CODEC_DEV_OK) {
         ESP_LOGW(TAG, "speaker open failed (%d)", open_ret);
-        esp_codec_dev_close(spk);   /* the codec may have set its opened flags before failing: leave it closed for xiaozhi and music */
+        ab_xz_codec_close(spk);   /* the codec may have set its opened flags before failing: leave it closed for xiaozhi and music */
         xSemaphoreGive(s_owner);
         return false;
     }
