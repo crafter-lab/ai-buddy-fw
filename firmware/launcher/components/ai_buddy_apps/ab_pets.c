@@ -10,9 +10,11 @@
 #endif
 
 /* Public roster (names only, docs/ROADMAP.md plantilla + the 14-agent list): placeholder art. */
+/* v6 Agentes order (docs/ROADMAP.md): xiaozhi, Grok Bot, Claude Code, Orca, Hermes/Pana, T3 Code, Instinct, Cue,
+ * OpenBot, ZeroClaw, NullClaw, OpenClaw, Codex, Antigravity, Meta Muse, Tu mascota last. Public roster is names only. */
 static const ab_pet_t k_roster[] = {
-    {"xiaozhi", "xiaozhi"}, {"claude", "Claude Code"}, {"grokbot", "Grok Bot"}, {"hermes", "Hermes"}, {"cue", "Cue"},
-    {"instinct", "Instinct"}, {"openbot", "OpenBot"}, {"orca", "Orca"}, {"t3code", "T3 Code"}, {"zeroclaw", "ZeroClaw"},
+    {"xiaozhi", "xiaozhi"}, {"grokbot", "Grok Bot"}, {"claude", "Claude Code"}, {"orca", "Orca"}, {"hermes", "Hermes/Pana"},
+    {"t3code", "T3 Code"}, {"instinct", "Instinct"}, {"cue", "Cue"}, {"openbot", "OpenBot"}, {"zeroclaw", "ZeroClaw"},
     {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
     {"mascota", "Tu mascota"},
 };
@@ -38,6 +40,42 @@ static void build_view(void)
 void ab_pets_register(const ab_pet_t *pets, int n) { if (pets && n > 0) { s_src = pets; s_src_n = n; s_n = -1; } }
 int ab_pets_count(void) { if (s_n < 0) { build_view(); } return s_n; }
 const ab_pet_t *ab_pet(int idx) { if (s_n < 0) { build_view(); } return (idx >= 0 && idx < s_n) ? &s_view[idx] : NULL; }
+
+/* Frozen 0.5.2 roster order for NVS face_style = 3 + i. Display order (k_roster) may change; ids must not. */
+static const char *const k_nvs_id[] = {
+    "xiaozhi", "claude", "grokbot", "hermes", "cue",
+    "instinct", "openbot", "orca", "t3code", "zeroclaw",
+    "nullclaw", "openclaw", "codex", "antigravity", "metamuse",
+};
+#define AB_NVS_N ((int)(sizeof k_nvs_id / sizeof k_nvs_id[0]))
+
+int ab_pet_find_id(const char *id)
+{
+    if (!id) { return -1; }
+    const int n = ab_pets_count();
+    for (int i = 0; i < n; i++) {
+        const ab_pet_t *p = ab_pet(i);
+        if (p && p->id && !strcmp(p->id, id)) { return i; }
+    }
+    return -1;
+}
+int ab_pet_style_code(int display_idx)
+{
+    const ab_pet_t *p = ab_pet(display_idx);
+    if (!p || !p->id) { return 0; }
+    if (!strcmp(p->id, "mascota")) { return 2; }
+    for (int i = 0; i < AB_NVS_N; i++) {
+        if (!strcmp(p->id, k_nvs_id[i])) { return 3 + i; }
+    }
+    return 0;
+}
+int ab_pet_from_style(int face_style)
+{
+    if (face_style < 3) { return -1; }
+    const int i = face_style - 3;
+    if (i < 0 || i >= AB_NVS_N) { return -1; }
+    return ab_pet_find_id(k_nvs_id[i]);
+}
 
 const char *ab_pet_row(const ab_pet_t *p, ab_pet_expr_t ex, int row)
 {

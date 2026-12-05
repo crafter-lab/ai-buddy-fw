@@ -124,6 +124,7 @@ int ab_xz_codec_close(void *dev) { (void)dev; return 0; }
 #include "hal/usb_serial_jtag_ll.h"
 #include "ab_face_fx.h"
 #include "ab_lockface.h"
+#include "ab_pets.h"
 
 #define BOARD_NAME "esp32-s3-touch-amoled-1.75c"
 #define XZ_VERSION "2.5.2"
@@ -518,7 +519,11 @@ static void fx_cmd(const char *a)
     if (bsp_display_lock(500) != ESP_OK) { ESP_LOGW(TAG, "serial: fx busy"); return; }
     if (sscanf(a, "perf %d", &v) == 1) { ab_fx_perf_enable(v != 0); }
     else if (sscanf(a, "legacy %d", &v) == 1) { ab_fx_legacy = v != 0; }
-    else if (sscanf(a, "style %d", &v) == 1) { if (v >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, v - 3); } else { ab_lockface_set_style((ab_face_style_t)v, -1); } }
+    else if (sscanf(a, "style %d", &v) == 1) {
+        const int disp = ab_pet_from_style(v);
+        if (disp >= 0) { ab_lockface_set_style(AB_STYLE_SKIN, disp); }
+        else { ab_lockface_set_style((ab_face_style_t)v, -1); }
+    }
     else if (sscanf(a, "mood %d", &v) == 1) { ab_lockface_set_mood((ab_mood_t)v); }
     else if (sscanf(a, "anim %d", &v) == 1) { ab_lockface_play((ab_anim_t)v); }
     bsp_display_unlock();

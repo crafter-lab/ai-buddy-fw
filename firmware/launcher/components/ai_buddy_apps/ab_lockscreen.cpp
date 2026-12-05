@@ -121,8 +121,9 @@ static void apply_screen(int idx)
     s_cur = ((idx % kScreens) + kScreens) % kScreens;
     ab_lockface_set_accent(sys::accent());
     {
-        const int fs = sys::face_style();   /* skins beyond the roster (or the pet slot itself) fall back to v4 */
-        if (fs >= 3 && fs - 3 < ab_pets_count() - 1) { ab_lockface_set_style(AB_STYLE_SKIN, fs - 3); }
+        const int fs = sys::face_style();   /* 3+ codes are frozen ids; unknown skins fall back to v4 */
+        const int disp = ab_pet_from_style(fs);
+        if (disp >= 0) { ab_lockface_set_style(AB_STYLE_SKIN, disp); }
         else if (fs == 1 || fs == 2) { ab_lockface_set_style((ab_face_style_t)fs, -1); }
         else { ab_lockface_set_style(AB_STYLE_V4, -1); }
     }
