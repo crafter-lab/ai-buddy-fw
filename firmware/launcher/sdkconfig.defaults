@@ -52,6 +52,8 @@ CONFIG_ESP_WIFI_RX_BA_WIN=4
 # STA-only device: disable unused IPv6 and DHCP server (saves internal RAM + ~25 KB flash)
 CONFIG_LWIP_IPV6=n
 CONFIG_LWIP_DHCPS=n
+# 0.5.5: STA-only device (ab_system.cpp sets WIFI_MODE_STA; no AP mode, AP netif or AP config anywhere in the tree)
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
 # CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE is not set
 # CONFIG_ESP_WIFI_NVS_ENABLED is not set
 # COUNCIL-B1 #3: sys_evt runs scan/connect handlers
@@ -95,9 +97,16 @@ CONFIG_LV_DRAW_SW_SUPPORT_RGB888=n
 CONFIG_LV_DRAW_SW_SUPPORT_L8=n
 CONFIG_LV_DRAW_SW_SUPPORT_AL88=n
 CONFIG_LV_DRAW_SW_SUPPORT_I1=n
-# IDF: no assertion text, no DEBUG/VERBOSE log strings (INFO stays at runtime for serial bring-up)
+# IDF: no assertion text. 0.5.5: app log level WARN (default = maximum), so INFO/DEBUG strings of IDF and
+# managed components are compiled out. ai_buddy_apps and main keep INFO (LOG_LOCAL_LEVEL, ESP_UTILS_CONF_LOG_LEVEL in
+# their CMakeLists) and app_main raises the runtime level, so the serial telemetry (AbRing heap, esc status) survives.
+# The bootloader log level is unchanged.
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
-CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y
+# esp-lib-utils (Brookesia): check macros return silently, library logs WARN and up
+CONFIG_ESP_UTILS_CHECK_HANDLE_WITH_NONE=y
+CONFIG_ESP_UTILS_CONF_LOG_LEVEL_WARNING=y
 # SquareLine UI helpers need lv_arc/lv_spinbox and the launcher has no SquareLine screens
 CONFIG_ESP_BROOKESIA_GUI_ENABLE_SQUARELINE=n
 # voice (0.4.2): TLS buffers in PSRAM so the xiaozhi websocket + OTA check leave internal RAM to the panel DMA
