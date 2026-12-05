@@ -5,6 +5,11 @@
 # WORKTREE selects the repository; both builds use its committed snapshot.
 # SCRATCH_DIR, COMMIT and ALLOWLIST are the corresponding environment defaults.
 # Each allowlist line is a normalized frame stem, a tab, and a reason.
+# Heap guard: simulator stdout is saved to report/sim-*.log and scanned, plus
+# any device or QEMU serial captures listed in HEAP_LOG (colon-separated paths).
+# The gate fails when the lowest minimum internal heap is below HEAP_MIN_BYTES
+# (default 40960). Logs without a heap line are skipped; HEAP_REQUIRE=1 makes a
+# missing reading fail too. See tools/scripts/heap-guard.py.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -111,7 +116,7 @@ capture() {
     cmake -S "$sim" -B "$sim/build" -G Ninja "${sim_flags[@]}" >> "$report/host.log" 2>&1
     cmake --build "$sim/build" --parallel 6 >> "$report/host.log" 2>&1
     for part in 1 2; do
-        SIM_OUT="$out" "$sim/build/ab_sim_p$part" >/dev/null 2>&1
+        SIM_OUT="$out" "$sim/build/ab_sim_p$part" > "$report/sim-${scenario%.cpp}-p$part.log" 2>&1
     done
 }
 stage=main-capture
@@ -125,6 +130,22 @@ for frame in "$run/approve/"*.png; do
     [[ ! -e $dest ]] || die "Frame collision: $dest"
     mv "$frame" "$dest"
 done
+
+stage=heap-guard
+heap_logs=()
+for log in "$report"/sim-*.log; do
+    [[ -f $log ]] && heap_logs+=("sim=$log")
+done
+IFS=: read -r -a device_logs <<< "${HEAP_LOG:-}"
+for log in ${device_logs[@]+"${device_logs[@]}"}; do
+    [[ -n $log ]] || continue
+    test -r "$log" || die "Unreadable HEAP_LOG entry: $log"
+    heap_logs+=("serial=$log")
+done
+heap_args=(--min-bytes "${HEAP_MIN_BYTES:-40960}" --report "$report/heap.tsv")
+[[ ${HEAP_REQUIRE:-0} == 1 ]] && heap_args+=(--require)
+python3 "$script_dir/heap-guard.py" "${heap_args[@]}" ${heap_logs[@]+"${heap_logs[@]}"} > "$report/heap.txt" ||
+    die "Heap guard failed: $(tail -1 "$report/heap.txt")"
 
 stage=golden-gate
 rc=0

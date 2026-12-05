@@ -32,6 +32,8 @@ scripts/check-size.sh --sources                          # ningún bitmap C nuev
 scripts/check-size.sh firmware/launcher/build/esp-brookesia.bin factory   # tamaño vs presupuesto
 ```
 
+El gate de pre-flash (`tools/scripts/preflash-gate.sh`) también corre `tools/scripts/heap-guard.py`: lee los logs del simulador y las capturas serie que pases en `HEAP_LOG` (rutas separadas por `:`), y falla si el mínimo de heap interno queda bajo `HEAP_MIN_BYTES` (40960 por defecto). Las capturas serie son privadas: nunca van al repo.
+
 Incluye en el PR el tamaño de la imagen **antes y después** (`idf.py size`, `size-components` o `size-files` dicen de dónde viene).
 
 ## Otras reglas
