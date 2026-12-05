@@ -2,6 +2,14 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.5.3 - 2026-12-05 (v6 device flow, not verified on hardware)
+- **Shared ring (#90, #65 partial):** one selector widget for Home and every submenu. Main ring has 13 stops in approved order: Ajustes, Reloj, Uso, Música, Escuchar, Focus, Caras, Patio, Agentes, Desktop, MCP Apps, App Store, Juegos. Aprobar is a floating overlay on `lv_layer_sys()`, not a ring entry.
+- **Gyroscope navigation (#91, #19 partial, #92):** QMI8658 polling (I2C 0x6B then 0x6A). While the device is lying flat, `gz` integrates at 24°/step with enter/leave hysteresis. Touch, bezel and BOOT keep working. Ajustes > Giroscopio: Activado (existing `gyro` key), Navegar apoyado, Tic por paso, Paso 24°, Calibrar (slow turn then 2 s still). New keys `gyro_nav`, `gyro_tick`, `gyro_bias`, `gyro_nse` do not rename or drop `gyro`.
+- **Próximamente:** every destination that is not built yet opens a full screen (not a toast). Desktop items open the Sin hub card (no Mac hub in this build).
+- **Submenus:** Agentes (16, v6 order, Hermes/Pana, Tu mascota last), Desktop (10), MCP Apps (9), Juegos (#95: Emulador slot first, then Pong, Echo, Radar del Dragón, Laberinto, Spinner, Burbujas, Tetris fácil, PokePET; generic shapes only), Focus (Focus + Respiración), Caras (#93: 17 stops = v4 + Grok Bot + 15 skins; NVS `face_style=2` still valid on the lock). Música player unchanged.
+- **Agent office (#76 partial):** tap an agent opens Tamagotchi bars (Comida, Ánimo, Energía, Orden) and swipe pages Hablar / Encargos / Uso / Aprobar. xiaozhi tap no longer starts voice; short BOOT on that office (or tap Hablar) keeps the existing talk path.
+- Host test `tests/gyro`. Factory size budget in `scripts/check-size.sh` aligned with ROADMAP (2.50 MiB); GNU `stat -c` is tried first so the gate works on Linux. Image **2,043,568 B** (77 % of 2.50 MiB, 49 % of the 4 MiB slot used), sha256 `e26e40c5a8f1a1ee59a25dc140839df5f6df86543804ca483a3881a432d3302b`. Built with Docker `espressif/idf:v5.5.5` (ESP-IDF v5.5.5). **Not flashed; IMU axis sign, flat detection and calibration need a human on the device.**
+
 ## 0.4.2 - 2026-12-03 (voice, Wi-Fi hardening, weather, Música)
 - **Voice:** native xiaozhi.me client in the launcher (WebSocket v1, Opus 16 kHz, MCP), reusing the activation in the shared NVS. Never logs the token. Long press on the Cara, BOOT short on Home, or ring > Agentes > xiaozhi opens it. Escuchando, Pensando, and Hablando drive the face.
 - **Wi-Fi:** WPA3 SAE H2E and hunt-and-peck, no RSSI floor, directed probe of saved networks (hidden SSIDs and sleeping phone hotspots), retry backoff 30 s to 300 s, TX power 20 dBm, reason codes in the log (never the SSID), and clearer errors (2.4 GHz hotspot, WPA3-only, weak signal).

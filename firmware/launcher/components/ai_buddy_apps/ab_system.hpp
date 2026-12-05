@@ -72,8 +72,15 @@ bool set_face_style(int style);
 bool face_pet();                              /* style == 2 (kept for the Ajustes switch) */
 bool set_face_pet(bool on);
 
-/* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
+/* ---- Ajustes > Giroscopio (nvs_ext). "gyro" master switch (default on) must survive; extra keys are new. ---- */
 bool gyro_enabled();
+bool gyro_nav();                  /* rotate-to-select while lying flat (key gyro_nav, default on) */
+bool gyro_tick();                 /* play the ring tick on a gyro step (key gyro_tick, default on) */
+float gyro_bias_dps();            /* rest gz, millidps in key gyro_bias */
+float gyro_dead_dps();            /* |gz| gate from calibration noise (key gyro_nse) */
+bool set_gyro_nav(bool on);
+bool set_gyro_tick(bool on);
+bool set_gyro_cal(float bias_dps, float rms_dps);
 /* ---- Ajustes > Color (nvs_ext key "accent", index 0..8, default 0 = Lima) ---- */
 struct Accent { int name_id; uint32_t rgb; };   /* name_id: StrId (ab_i18n.hpp) */
 constexpr int kAccentCount = 9;

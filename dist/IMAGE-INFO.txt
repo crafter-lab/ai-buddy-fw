@@ -142,3 +142,11 @@ factory-launcher-ai-buddy-0.4.0-lock2.1.bin  1,345,728 B  sha256 8fb222cf70ba300
 
 bootloader-ylite-idf5.5.5-32MBhdr.bin  23,376 B  sha256 cb7c757246dd0221991e0b7f37ddcf4e48eb89892e69bd3b0a342db0ac820c16
   Same config as bootloader-ALT-idf5.5.5-32MBhdr.bin (32MB, dio, 80m, rollback on, table at 0x8000; built from the launcher-175c-q sdkconfig) plus the hardened ylite/ab_exit hook. Flashed at 0x0 on 2026-12-03 (America/Lima); only 0x0..0x5c4f written. Rollback: write the previous bootloader-ALT back at 0x0.
+
+== factory-launcher-ai-buddy-0.5.3.bin (2026-12-05, ESP-IDF v5.5.5 via docker espressif/idf:v5.5.5, NOT flashed)
+Image size: 2043568 bytes (77 % of 2.50 MiB factory budget, 49 % of the 0x3f0000 slot)
+sha256: e26e40c5a8f1a1ee59a25dc140839df5f6df86543804ca483a3881a432d3302b
+Project name: esp-brookesia
+App version: ai-buddy-launcher-0.5.3
+ESP-IDF: v5.5.5
+Flash: app partition only at 0x410000. Do not use idf.py flash / merged-binary.bin.

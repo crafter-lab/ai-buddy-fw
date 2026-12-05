@@ -19,11 +19,11 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 1. **Procedural primero:** caras, íconos, reloj y UI se dibujan con primitivas de LVGL. `scripts/check-size.sh --sources` falla si aparecen bitmaps prohibidos.
 2. **Presupuesto por partición (tabla Q, 32 MB):**
 
-| Partición | Tamaño | Presupuesto | Estado en `0.5.2` |
+| Partición | Tamaño | Presupuesto | Estado en `0.5.3` |
 |---|---|---|---|
 | bootloader (`0x0`) | 32 KiB | 28 KiB | 22.4 KiB |
 | `nvs` / `nvs_ext` | 16 KiB / 64 KiB | `nvs_ext`: 32 KiB | pocos bytes |
-| `factory` (`0x410000`, launcher) | 4,128,768 B | **2.50 MiB (2,621,440 B)** | `2,071,952 B` (79 % presupuesto, 50 % slot) |
+| `factory` (`0x410000`, launcher) | 4,128,768 B | **2.50 MiB (2,621,440 B)** | `2,043,568 B` (77 % presupuesto, 49 % slot) |
 | `ota_0` (`0x20000`) | 4,128,768 B | 3.6 MiB | firmware de agente / pruebas |
 | `assets` (`0x800000`) | 8 MiB | 4 MiB total | 2.85 MiB (modelos de voz y fuentes) |
 | `storage` (`0x1000000`) | 16 MiB | paquetes y datos locales | LittleFS montado (`#58`) |

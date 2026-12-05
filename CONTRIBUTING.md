@@ -18,7 +18,7 @@ Qué significa en la práctica:
 
 | Partición | Límite duro | Presupuesto |
 |---|---|---|
-| `factory` (launcher) | 4,128,768 B | **1,835,008 B (1.75 MiB)** |
+| `factory` (launcher) | 4,128,768 B | **2,621,440 B (2.50 MiB)** |
 | `ota_0` (apps de terceros) | 4,128,768 B | 3,686,400 B (3.6 MiB) |
 | `assets` | 8 MiB | 4 MiB en total, 256 KiB nuestros |
 | `nvs_ext` | 64 KiB | 32 KiB |

@@ -10,9 +10,11 @@
 #endif
 
 /* Public roster (names only, docs/ROADMAP.md plantilla + the 14-agent list): placeholder art. */
+/* v6 Agentes order (docs/ROADMAP.md): xiaozhi, Grok Bot, Claude Code, Orca, Hermes/Pana, T3 Code, Instinct, Cue,
+ * OpenBot, ZeroClaw, NullClaw, OpenClaw, Codex, Antigravity, Meta Muse, Tu mascota last. Public roster is names only. */
 static const ab_pet_t k_roster[] = {
-    {"xiaozhi", "xiaozhi"}, {"claude", "Claude Code"}, {"grokbot", "Grok Bot"}, {"hermes", "Hermes"}, {"cue", "Cue"},
-    {"instinct", "Instinct"}, {"openbot", "OpenBot"}, {"orca", "Orca"}, {"t3code", "T3 Code"}, {"zeroclaw", "ZeroClaw"},
+    {"xiaozhi", "xiaozhi"}, {"grokbot", "Grok Bot"}, {"claude", "Claude Code"}, {"orca", "Orca"}, {"hermes", "Hermes/Pana"},
+    {"t3code", "T3 Code"}, {"instinct", "Instinct"}, {"cue", "Cue"}, {"openbot", "OpenBot"}, {"zeroclaw", "ZeroClaw"},
     {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
     {"mascota", "Tu mascota"},
 };

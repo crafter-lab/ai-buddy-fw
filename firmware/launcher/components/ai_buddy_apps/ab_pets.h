@@ -46,7 +46,7 @@ bool ab_pet_key_rgb(const ab_pet_t *p, char k, uint32_t *rgb);
 /* Index of "Tu mascota" (last stop of the Agentes ring). */
 int ab_pet_mine(void);
 
-/* Agentes sub-ring: 14 agents then Tu mascota (last stop). */
+/* Agentes sub-ring: 15 named agents then Tu mascota (last stop). v6 order is in ab_pets.c. */
 int ab_pets_count(void);
 const ab_pet_t *ab_pet(int idx);
 void ab_pets_register(const ab_pet_t *pets, int n);   /* private overlay (constructor), replaces the roster */
