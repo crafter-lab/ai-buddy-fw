@@ -7,6 +7,7 @@
 #include "esp_rom_crc.h"
 #include "mbedtls/base64.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -37,6 +38,7 @@ static void copy_strip(lv_event_t *event)
 const char *ab_shot_capture(uint8_t *pixels)
 {
     if (ab_shot_pin_visible()) return "passkey";
+    if (ab_shot_password_visible() || ab_shot_activation_visible()) return "credential";
     lv_display_t *disp = lv_display_get_default();
     if (!disp || lv_display_get_color_format(disp) != LV_COLOR_FORMAT_RGB565 ||
         lv_display_get_render_mode(disp) != LV_DISPLAY_RENDER_MODE_PARTIAL ||

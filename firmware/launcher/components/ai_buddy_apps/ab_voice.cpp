@@ -23,6 +23,10 @@ static lv_obj_t *s_root, *s_state_lbl, *s_text_lbl;
 static lv_timer_t *s_poll, *s_close_tm;
 static Origin s_from = FROM_LOCK;
 static bool s_active;
+#if CONFIG_AB_SERIAL_SHOT
+static bool s_activation_message;
+extern "C" bool ab_shot_activation_visible() { return s_active && s_activation_message; }
+#endif
 static int s_mood = AB_MOOD_HAPPY;
 static lv_point_t s_p0; static uint32_t s_t0;
 
@@ -99,6 +103,9 @@ static void poll_cb(lv_timer_t *)
             break;
         }
         case AB_XZ_EV_ERROR:
+#if CONFIG_AB_SERIAL_SHOT
+            s_activation_message = ev.err == AB_XZ_ERR_ACTIVATE;
+#endif
             lv_label_set_text(s_state_lbl, "");
             lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFCA5A5), 0);
             lv_label_set_text(s_text_lbl, err_text(ev.err));
@@ -168,6 +175,9 @@ void start(Origin from)
     if (music::visible()) { music::hide(); }
     if (escuchar::visible()) { escuchar::hide(); }
     ab_music_stop();                            /* one speaker: the conversation wins */
+#if CONFIG_AB_SERIAL_SHOT
+    s_activation_message = false;
+#endif
     s_from = from; s_active = true; s_mood = AB_MOOD_HAPPY;
     ESP_UTILS_LOGI("voice: start with %s (from %s)", home_agent(), from == FROM_RING ? "ring" : "lock");
     lock::show_screen(sys::LOCK_FACE);          /* the Cara is the face of the conversation */
