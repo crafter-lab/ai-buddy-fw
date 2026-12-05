@@ -1,0 +1,20 @@
+/* C-callable subset of ai_buddy::sys (internal-stack flash worker, nvs_ext strings, battery, Wi-Fi state). */
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+bool ab_sys_ext_get_str(const char *key, char *out, size_t out_sz);
+bool ab_sys_ext_set_str(const char *key, const char *val);
+bool ab_sys_ext_erase(const char *key);
+bool ab_sys_battery(int *percent, bool *charging);
+bool ab_sys_wifi_connected(void);
+bool ab_sys_time_synced(void);
+void ab_sys_flash_call_c(void (*fn)(void *), void *arg);
+
+#ifdef __cplusplus
+}
+#endif

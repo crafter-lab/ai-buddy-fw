@@ -4,8 +4,10 @@
 #include "esp_lib_utils.h"
 #include "ab_voice.hpp"
 #include "ab_xz.h"
+#include "ab_escuchar.h"
 #include "ab_music.h"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar_ui.hpp"
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
@@ -33,7 +35,7 @@ static void hide_now()
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_active = false;
     ab_lockface_set_look(0, 0);
-    ab_lockface_set_mood(AB_MOOD_SOFT);
+    ab_lockface_set_mood(ab_escuchar_recording() ? AB_MOOD_FOCUSED : AB_MOOD_SOFT);
     if (s_from == FROM_RING) { lock::unlock(); }   /* back to the ring; from the lock, stay on the Cara */
 }
 static void close_later(uint32_t ms)
@@ -164,6 +166,7 @@ void start(Origin from)
     if (s_active && !s_close_tm) { return; }
     if (s_close_tm) { lv_timer_delete(s_close_tm); s_close_tm = nullptr; }
     if (music::visible()) { music::hide(); }
+    if (escuchar::visible()) { escuchar::hide(); }
     ab_music_stop();                            /* one speaker: the conversation wins */
     s_from = from; s_active = true; s_mood = AB_MOOD_HAPPY;
     ESP_UTILS_LOGI("voice: start with %s (from %s)", home_agent(), from == FROM_RING ? "ring" : "lock");

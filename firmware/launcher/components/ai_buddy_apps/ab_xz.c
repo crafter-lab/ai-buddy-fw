@@ -1,5 +1,7 @@
 #include "ab_sfx.h"
 #include "ab_music.h"
+#include "ab_audio_cap.h"
+#include "ab_escuchar_abec.h"
 #include "ab_xz.h"
 #include "ab_xz_proto.h"
 #include <string.h>
@@ -19,6 +21,17 @@ static const char *TAG = "AbXz";
 #define EVQ_LEN 16
 static QueueHandle_t s_evq;
 static volatile ab_xz_state_t s_state = AB_XZ_OFF;
+static volatile ab_xz_tts_cb_t s_tts_cb;
+static volatile bool s_tts_active;
+static void notify_tts(bool speaking)
+{
+    if (s_tts_active == speaking) return;
+    s_tts_active = speaking;
+    ab_xz_tts_cb_t cb = s_tts_cb;
+    if (cb) cb(speaking);
+}
+bool ab_xz_is_speaking(void) { return s_state == AB_XZ_SPEAKING; }
+void ab_xz_set_tts_cb(ab_xz_tts_cb_t cb) { s_tts_cb = cb; }
 static volatile int s_volume = 70;
 static char s_act_code[16];
 static char *s_uuid, *s_url, *s_token;   /* PSRAM copies; s_token is secret */
@@ -35,8 +48,23 @@ static void post(ab_xz_ev_kind_t k, int state, int err, const char *text)
     if (text) snprintf(e.text, sizeof e.text, "%s", text);
     if (xQueueSend(s_evq, &e, 0) != pdTRUE) { ab_xz_event_t drop; xQueueReceive(s_evq, &drop, 0); xQueueSend(s_evq, &e, 0); }
 }
-static void set_state(ab_xz_state_t st) { if (s_state != st) { s_state = st; post(AB_XZ_EV_STATE, st, 0, NULL); ESP_LOGI(TAG, "state %d", st); } }
-static void fail(ab_xz_err_t err) { s_state = AB_XZ_OFF; post(AB_XZ_EV_ERROR, AB_XZ_OFF, err, NULL); post(AB_XZ_EV_STATE, AB_XZ_OFF, 0, NULL); ESP_LOGW(TAG, "error %d", err); }
+static void set_state(ab_xz_state_t st)
+{
+    if (s_state != st) {
+        s_state = st;
+        notify_tts(st == AB_XZ_SPEAKING);
+        post(AB_XZ_EV_STATE, st, 0, NULL);
+        ESP_LOGI(TAG, "state %d", st);
+    }
+}
+static void fail(ab_xz_err_t err)
+{
+    s_state = AB_XZ_OFF;
+    notify_tts(false);
+    post(AB_XZ_EV_ERROR, AB_XZ_OFF, err, NULL);
+    post(AB_XZ_EV_STATE, AB_XZ_OFF, 0, NULL);
+    ESP_LOGW(TAG, "error %d", err);
+}
 
 static void *cj_malloc(size_t n) { return ps_malloc(n); }
 static void ensure_queue(void)
@@ -80,6 +108,8 @@ void ab_xz_debug_hook(void) {}
 void ab_xz_sim_state(ab_xz_state_t st) { set_state(st); }
 void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text) { post(kind, s_state, 0, text); }
 int ab_xz_level(void) { return 0; }
+int ab_xz_codec_open(void *dev, int sample_rate) { (void)dev; (void)sample_rate; return 0; }
+int ab_xz_codec_close(void *dev) { (void)dev; return 0; }
 #else
 /* ------------------------------------------------------------ device */
 #include "esp_mac.h"
@@ -110,7 +140,7 @@ typedef struct { uint16_t len; uint8_t data[]; } pkt_t;
 
 static QueueHandle_t s_cmd, s_playq;
 static esp_websocket_client_handle_t s_ws;
-static esp_codec_dev_handle_t s_spk, s_mic;
+static esp_codec_dev_handle_t s_spk;
 static void *s_enc, *s_dec;
 static TaskHandle_t s_mic_task, s_play_task;
 static volatile bool s_mic_on, s_tts_stopping, s_audio_open;
@@ -119,8 +149,7 @@ static char s_mac[18];
 static bool s_ota_done;
 static char *s_rx; static int s_rx_len, s_rx_cap;   /* websocket fragment reassembly (ws task only) */
 static int64_t s_listen_since;
-static volatile int s_level;   /* 0..100 smoothed mic level for the UI */
-int ab_xz_level(void) { return s_mic_on ? s_level : 0; }
+int ab_xz_level(void) { return s_mic_on ? ab_audio_cap_level() : 0; }
 static volatile int s_st_frames, s_st_fail, s_st_peak, s_st_rx_audio;   /* diagnostics (no content, only counts) */
 static wifi_ps_type_t s_ps_prev = WIFI_PS_MIN_MODEM; static bool s_ps_saved;
 
@@ -195,14 +224,15 @@ static bool audio_open(void)
 {
     if (s_audio_open) return true;
     if (!s_spk) s_spk = (esp_codec_dev_handle_t)ab_xz_speaker();
-    if (!s_mic) s_mic = bsp_audio_codec_microphone_init();
-    if (!s_spk || !s_mic) return false;
+    if (!s_spk) return false;
     int spk_ret = ab_xz_codec_open(s_spk, RATE);
     if (spk_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "speaker open failed (%d)", spk_ret); return false; }
-    int mic_ret = ab_xz_codec_open(s_mic, RATE);
-    if (mic_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "mic open failed (%d)", mic_ret); esp_codec_dev_close(s_spk); return false; }
+    if (!ab_audio_cap_acquire(AB_CAP_USER_XIAOZHI)) {
+        ESP_LOGW(TAG, "shared mic acquire failed");
+        ab_xz_codec_close(s_spk);
+        return false;
+    }
     esp_codec_dev_set_out_vol(s_spk, s_volume);
-    esp_codec_dev_set_in_gain(s_mic, 30.0f);
     if (!s_enc) {
         esp_opus_enc_config_t ec = {.sample_rate = ESP_AUDIO_SAMPLE_RATE_16K, .channel = ESP_AUDIO_MONO, .bits_per_sample = ESP_AUDIO_BIT16,
             .bitrate = ESP_OPUS_BITRATE_AUTO, .frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS, .application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO,
@@ -213,15 +243,14 @@ static bool audio_open(void)
         esp_opus_dec_cfg_t dc = {.sample_rate = RATE, .channel = ESP_AUDIO_MONO, .frame_duration = ESP_OPUS_DEC_FRAME_DURATION_60_MS, .self_delimited = false};
         if (esp_opus_dec_open(&dc, sizeof dc, &s_dec) != ESP_AUDIO_ERR_OK) s_dec = NULL;
     }
-    if (!s_enc || !s_dec) { ESP_LOGW(TAG, "opus open failed (enc %d, dec %d)", s_enc != NULL, s_dec != NULL); esp_codec_dev_close(s_mic); esp_codec_dev_close(s_spk); return false; }
+    if (!s_enc || !s_dec) { ESP_LOGW(TAG, "opus open failed (enc %d, dec %d)", s_enc != NULL, s_dec != NULL); ab_audio_cap_release(AB_CAP_USER_XIAOZHI); ab_xz_codec_close(s_spk); return false; }
     s_audio_open = true;
     return true;
 }
 static SemaphoreHandle_t s_codec_mx;
 static portMUX_TYPE s_codec_init_mux = portMUX_INITIALIZER_UNLOCKED;
-int ab_xz_codec_open(void *dev, int sample_rate)
+static void ensure_codec_mx(void)
 {
-    if (!dev) return ESP_CODEC_DEV_INVALID_ARG;
     if (!s_codec_mx) {
         SemaphoreHandle_t m = xSemaphoreCreateMutex();
         taskENTER_CRITICAL(&s_codec_init_mux);
@@ -229,6 +258,11 @@ int ab_xz_codec_open(void *dev, int sample_rate)
         taskEXIT_CRITICAL(&s_codec_init_mux);
         if (m) vSemaphoreDelete(m);
     }
+}
+int ab_xz_codec_open(void *dev, int sample_rate)
+{
+    if (!dev) return ESP_CODEC_DEV_INVALID_ARG;
+    ensure_codec_mx();
     if (s_codec_mx) xSemaphoreTake(s_codec_mx, portMAX_DELAY);
     esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = (uint32_t)sample_rate};
     /* esp_codec_dev_open() unconditionally calls i2s_channel_disable() before set_fmt even after a clean close,
@@ -239,6 +273,15 @@ int ab_xz_codec_open(void *dev, int sample_rate)
     if (s_codec_mx) xSemaphoreGive(s_codec_mx);
     return ret;
 }
+int ab_xz_codec_close(void *dev)
+{
+    if (!dev) return ESP_CODEC_DEV_INVALID_ARG;
+    ensure_codec_mx();
+    if (s_codec_mx) xSemaphoreTake(s_codec_mx, portMAX_DELAY);
+    int ret = esp_codec_dev_close((esp_codec_dev_handle_t)dev);
+    if (s_codec_mx) xSemaphoreGive(s_codec_mx);
+    return ret;
+}
 void *ab_xz_speaker(void) { if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); return s_spk; }
 int ab_xz_volume(void) { return s_volume; }
 
@@ -246,8 +289,9 @@ static void audio_close(void)
 {
     if (!s_audio_open) return;
     s_audio_open = false;
-    vTaskDelay(pdMS_TO_TICKS(120));   /* let the mic/player loops leave the codec */
-    esp_codec_dev_close(s_mic); esp_codec_dev_close(s_spk);
+    ab_audio_cap_release(AB_CAP_USER_XIAOZHI);
+    vTaskDelay(pdMS_TO_TICKS(80));   /* let the player loop leave the speaker codec */
+    ab_xz_codec_close(s_spk);
 }
 
 static void mic_task(void *arg)
@@ -257,11 +301,16 @@ static void mic_task(void *arg)
     int16_t *pcm = ps_malloc(in_size); uint8_t *opus = ps_malloc(out_size);
     for (;;) {
         if (!s_mic_on || !s_audio_open) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200)); continue; }
-        if (esp_codec_dev_read(s_mic, pcm, in_size) != ESP_CODEC_DEV_OK) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
-        if (!s_mic_on) continue;
-        int pk = 0; for (int i = 0; i < in_size / 2; i++) { int v = pcm[i] < 0 ? -pcm[i] : pcm[i]; if (v > pk) pk = v; }
-        if (pk > s_st_peak) s_st_peak = pk;
-        { int l = pk / 100; if (l > 100) l = 100; s_level = l > s_level ? l : (s_level * 5 + l) / 6; }   /* ~10000 = full ring */
+        /* Gather 3 x 20 ms = 60 ms from the unified capture ring (dual mode safe with Modo Escuchar) */
+        int got_samps = 0, need_samps = in_size / 2, max_pk = 0;
+        while (got_samps + AB_CAP_FRAME_SAMPS <= need_samps && s_mic_on && s_audio_open) {
+            int pk = 0;
+            if (!ab_audio_cap_read(AB_CAP_USER_XIAOZHI, pcm + got_samps, 100, &pk)) break;
+            if (pk > max_pk) max_pk = pk;
+            got_samps += AB_CAP_FRAME_SAMPS;
+        }
+        if (got_samps < need_samps || !s_mic_on) continue;
+        if (max_pk > s_st_peak) s_st_peak = max_pk;
         esp_audio_enc_in_frame_t in = {.buffer = (uint8_t *)pcm, .len = in_size};
         esp_audio_enc_out_frame_t out = {.buffer = opus, .len = out_size};
         if (esp_opus_enc_process(s_enc, &in, &out) == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0 && s_ws && esp_websocket_client_is_connected(s_ws)) {
@@ -371,6 +420,7 @@ static void end_session(ab_xz_err_t err)
 static void listen_again(void)
 {
     char b[160]; xz_listen(b, sizeof b, s_session, true); send_text(b);
+    ab_audio_cap_flush(AB_CAP_USER_XIAOZHI);
     s_listen_since = esp_timer_get_time(); s_mic_on = true; xTaskNotifyGive(s_mic_task);
     set_state(AB_XZ_LISTENING);
 }
@@ -474,11 +524,12 @@ static void fx_cmd(const char *a)
     bsp_display_unlock();
     ESP_LOGI(TAG, "serial: fx %s", a);
 }
+extern void ab_escuchar_serial_cmd(const char *arg);
 static void dbg_task(void *arg)
 {
-    char line[32]; int n = 0;
+    char line[256]; int n = 0;
     for (;;) {
-        uint8_t b[16];
+        uint8_t b[32];
         int got = usb_serial_jtag_ll_rxfifo_data_available() ? usb_serial_jtag_ll_read_rxfifo(b, sizeof b) : 0;
         for (int i = 0; i < got; i++) {
             if (b[i] == '\n' || b[i] == '\r') {
@@ -487,6 +538,9 @@ static void dbg_task(void *arg)
                 else if (!strcmp(line, "xz stop")) { ESP_LOGI(TAG, "serial: stop"); ab_xz_stop(); }
                 else if (!strcmp(line, "xz tap")) { ESP_LOGI(TAG, "serial: tap"); ab_xz_tap(); }
                 else if (!strncmp(line, "fx ", 3)) { fx_cmd(line + 3); }
+                else if (!strncmp(line, "esc ", 4)) { ab_escuchar_serial_cmd(line + 4); }
+                ab_zeroize(line, sizeof line);   /* scrub any provisioned secret from RAM */
+                ab_zeroize(b, sizeof b);
                 n = 0;
             } else if (n < (int)sizeof line - 1) line[n++] = (char)b[i];
         }

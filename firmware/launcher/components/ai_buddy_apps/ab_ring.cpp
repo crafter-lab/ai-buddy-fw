@@ -13,6 +13,7 @@
 #include <cstring>
 #include "ab_voice.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar_ui.hpp"
 #include "ab_icons.h"
 #include "ab_pets.h"
 #include "ab_lockface.h"
@@ -30,11 +31,11 @@ using namespace esp_brookesia;
 
 namespace ai_buddy::ring {
 
-enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES };
+enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES, A_ESCUCHAR };
 struct Stop { int name; int glyph; int act; };   /* name: StrId, or -1 + literal in raw */
 static const Stop kMain[] = {
     {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
-    {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC},
+    {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC}, {T_R_ESCUCHAR, AB_GLYPH_ESCUCHAR, A_ESCUCHAR},
     {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {-1, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
     {-2, AB_GLYPH_ECHO, A_SOON}, {-3, AB_GLYPH_PONG, A_SOON}, {-4, AB_GLYPH_TRACKPAD, A_SOON},
     {-5, AB_GLYPH_COMPOSIO, A_SOON}, {-6, AB_GLYPH_NETWORK, A_SOON}, {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS},
@@ -255,6 +256,7 @@ void open()
     case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
     case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
     case A_MUSIC: ab_sfx_play(AB_SFX_CONFIRM); music::open(); break;
+    case A_ESCUCHAR: ab_sfx_play(AB_SFX_CONFIRM); escuchar::open(); break;
     default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
     }
 }

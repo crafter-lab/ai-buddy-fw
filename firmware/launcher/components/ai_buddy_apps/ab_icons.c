@@ -199,6 +199,12 @@ static void glyph(int g)
     case AB_GLYPH_MUSIC:      /* two beamed eighth notes */
         disc(&p, 30, 72, 13, GW, LV_OPA_COVER); disc(&p, 70, 64, 13, GW, LV_OPA_COVER);
         line(&p, 40, 72, 40, 22, 7, GW, true); line(&p, 80, 64, 80, 14, 7, GW, true); line(&p, 40, 22, 80, 14, 11, GW, true); break;
+    case AB_GLYPH_ESCUCHAR:   /* procedural microphone capsule + cradle + stand + record dot */
+        rect(&p, 36, 14, 60, 52, 12, GW, LV_OPA_COVER);
+        arc(&p, 48, 46, 22, 0, 180, 6, GW, LV_OPA_COVER);
+        line(&p, 48, 68, 48, 82, 6, GW, true);
+        line(&p, 32, 82, 64, 82, 6, GW, true);
+        disc(&p, 76, 20, 7, 0xEF4444, LV_OPA_COVER); break;
     default:                  /* AB_GLYPH_AGENTS: three heads */
         disc(&p, 26, 40, 13, GW, LV_OPA_60); disc(&p, 70, 40, 13, GW, LV_OPA_60); disc(&p, 48, 34, 16, GW, LV_OPA_COVER);
         rect(&p, 26, 56, 70, 82, 13, GW, LV_OPA_COVER); break;

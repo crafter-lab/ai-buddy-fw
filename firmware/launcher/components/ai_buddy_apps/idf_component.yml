@@ -8,3 +8,4 @@ dependencies:
   espressif/cjson: "*"
   espressif/esp_websocket_client: "^1.4.0"
   espressif/esp_audio_codec: "~2.5.0"
+  joltwallet/littlefs: "^1.14.0"

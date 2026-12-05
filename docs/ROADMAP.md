@@ -29,7 +29,7 @@ Regla de Ignacio (2026-12-03): **todo lo que se pueda es código procedural en v
 |---|---|---|---|
 | bootloader (0x0 a 0x8000) | 32 KiB | 28 KiB | 22.4 KiB |
 | `nvs` 0x9000 / `nvs_ext` 0x10000 | 16 KiB / 64 KiB | nvs_ext: 32 KiB | pocos bytes |
-| `factory` 0x410000 (launcher) | 4,128,768 B | **1.75 MiB (1,835,008 B)** | ver CHANGELOG (0.4.0-lock2: 1.29 MiB, 1,355,008 B) |
+| `factory` 0x410000 (launcher) | 4,128,768 B | **2.50 MiB (2,621,440 B)** (subido desde 1.75 MiB en 0.5.0 para NimBLE + LittleFS) | ver CHANGELOG (0.4.9: 1,804,880 B) |
 | `ota_0` 0x20000 (agentes de terceros) | 4,128,768 B | 3.6 MiB (90 %) | xiaozhi ab1: 2.84 MiB |
 | `assets` 0x800000 | 8 MiB | 4 MiB en total, 256 KiB nuestros | 2.85 MiB (xiaozhi: fuente CJK 2.49 MiB, modelos de voz 0.28 MiB, emoji 0.08 MiB) |
 | `storage` 0x1000000 | 16 MiB | paquetes del Store y datos de usuario | vacía |

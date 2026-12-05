@@ -6,8 +6,8 @@
 set -euo pipefail
 SLOT=0x3f0000   # 4,128,768 B, both app slots of table Q
 HARD=$((SLOT))
-# factory: launcher target 1.75 MiB; ota_0: 90 % of the slot (bash 3.2 compatible: no associative arrays)
-budget_of() { case "$1" in factory) echo $((1792*1024));; ota_0) echo $((3600*1024));; *) echo "unknown partition $1" >&2; exit 3;; esac; }
+# factory: launcher target 2.50 MiB (0.5.0: BLE NimBLE + LittleFS; hard slot is 3.94 MiB in table Q); ota_0: 90 % of the slot
+budget_of() { case "$1" in factory) echo $((2560*1024));; ota_0) echo $((3600*1024));; *) echo "unknown partition $1" >&2; exit 3;; esac; }
 
 if [ "${1:-}" = "--sources" ]; then
   cd "$(dirname "$0")/.."

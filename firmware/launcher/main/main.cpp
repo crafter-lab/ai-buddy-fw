@@ -18,6 +18,9 @@
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_escuchar.h"
+#include "ab_escuchar_ui.hpp"
+#include "ab_xz.h"
 #include "ab_voice.hpp"
 #include "ab_ring.hpp"
 #ifdef AB_QEMU
@@ -171,6 +174,8 @@ extern "C" void app_main(void)
 
     /* System services on app_main's internal stack, outside the LVGL lock (COUNCIL-B1 #8) */
     ai_buddy::sys::init_services();
+    ab_escuchar_init();
+    ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 
     {
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL
@@ -198,8 +203,9 @@ extern "C" void app_main(void)
 
         /* Lock screen layer (Cara / Reloj analógico / Reloj digital): first thing on screen, PWR (GPIO3) or BOOT-long re-locks */
         ai_buddy::lock::init(phone);
-        ai_buddy::voice::init();   /* above the lock: talking to xiaozhi on the Cara */
-        ai_buddy::music::init();   /* ring > Música */
+        ai_buddy::voice::init();      /* above the lock: talking to xiaozhi on the Cara */
+        ai_buddy::music::init();      /* ring > Música */
+        ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {
