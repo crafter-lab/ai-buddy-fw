@@ -99,6 +99,34 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 
 </div>
 
+## 🧭 Vision
+
+AI Buddy is planned in phases, from the base OS on the device to a desktop Hub, agents, a mobile app, tunnel apps, an App Store, and games. The plan lives in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+> **Plans and mockups, not shipped UI.** Only Phase 0 is real. Everything else below is a design mockup in Spanish with example data. The full design sheets stay in a private design repo because they carry third-party marks. This page shows only the panels that were checked as public-safe. The other phases get their pictures once the sheets are re-rendered with our own artwork.
+
+<div align="center">
+
+<img src="docs/design/vision/vision-master-public.png" width="900" alt="Overview of the public-safe vision sheets: the Hub menu bar popover, main window and responsive sizes, the Android app first-use flow, Escuchar on the street, headphones relay and connection map, and the real 0.4.2 frames for Phase 0">
+
+<em>Vision overview. Phase 0 is real QEMU frames from 0.4.2. Phases 2 and 4 are plan mockups.</em>
+
+</div>
+
+| Phase | What it is | Picture | State |
+|---|---|---|---|
+| 0. Base OS | Lock face, ring launcher, clocks, weather, idioma, Música, Escuchar groundwork | <img src="docs/screens/0.4.2/hero.png" width="360" alt="Real 0.4.2 frames: face, ring launcher on Ajustes, digital clock with weather, voice, and Música"> | Shipped (0.4.0 to 0.5.2) |
+| 1. Native OS | Ring of 13 stops with submenus, Aprobar overlay outside the ring, Focus with breathing, power and storage | Mockups pending a public-safe re-render | Planned |
+| 2. Desktop Hub (Tauri 2) | Mac menu bar app, main window with Escuchar sessions, Windows parity | <a href="docs/design/vision/hub-menubar-popover.png"><img src="docs/design/vision/hub-menubar-popover.png" width="360" alt="Plan mockup of the Hub menu bar icon with two popovers: bridge OK with battery and pairing, and bridge down with a Reconnect button"></a> <a href="docs/design/vision/hub-main-window.png"><img src="docs/design/vision/hub-main-window.png" width="360" alt="Plan mockup of the Hub main window: a list of Escuchar sessions, a local summary with a disabled dry-run card, and module switches"></a> <a href="docs/design/vision/hub-responsive.png"><img src="docs/design/vision/hub-responsive.png" width="360" alt="Plan mockup of the same Hub window at small, default and large sizes"></a> | In progress |
+| 3. Agents | Fleet of agents with offices, a mascot each, a shared courtyard, and physical approval | Mockups pending a public-safe re-render | Planned |
+| 4. Mobile (Android first, iOS after) | BLE and hotspot use on the street, Escuchar offline queue, audio relay to headphones | <a href="docs/design/vision/mobile-first-use.png"><img src="docs/design/vision/mobile-first-use.png" width="360" alt="Plan mockup of the Android app first use: welcome, nearby devices permission, notifications permission, search, 6-digit code, and paired"></a> <a href="docs/design/vision/mobile-listen-audio.png"><img src="docs/design/vision/mobile-listen-audio.png" width="240" alt="Plan mockup of two Android screens: Escuchar with a recording timer and offline queue, and Audio with a headphones relay switch"></a> <a href="docs/design/vision/mobile-connection-map.png"><img src="docs/design/vision/mobile-connection-map.png" width="360" alt="Plan mockup of the connection chain: device over BLE, Android phone with a Rust core, headphones over A2DP, hotspot or tailnet, and the bridge on the Mac or box"></a> | Planned |
+| 5. Tunnel apps | Escuchar close-out, usage panel, Tailscale, Terminal, Reader, Beeper, Home | Mockups pending a public-safe re-render | Escuchar in progress |
+| 6. App Store and MCP Apps | Signed packages, web installer, MCP gateways with OAuth by QR and no tokens on the device | Mockups pending a public-safe re-render | Planned |
+| 7. Games | Pong, Echo, Radar, maze, spinner, bubbles, easy blocks, and the PokePET mascot | Mockups pending a public-safe re-render | Planned |
+| Parked | Mi Band 5 accessory, smartwatch lock face | None | Parked |
+
+The mockups show how a phase should look when it is done. They are not screenshots. When a phase ships, its row switches to real device or QEMU frames.
+
 ## 🧩 Surfaces / App tools
 
 | | Name | Role | Status |
