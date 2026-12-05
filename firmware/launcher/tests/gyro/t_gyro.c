@@ -40,7 +40,16 @@ int main(void)
     if (ab_gyro_nav_flat(&s)) { printf("FAIL still flat after leave\n"); fail = 1; }
     expect("not-flat-no-step", ab_gyro_nav_feed(&s, 0.8f, 0.0f, 0.5f, 80.0f, 0.05f, 1), 0);
 
+    /* re-enter flat, then disable must drop the latch so in-hand motion cannot step immediately */
+    expect("reflat1", ab_gyro_nav_feed(&s, 0.0f, 0.0f, 1.0f, 0.0f, 0.05f, 1), 0);
+    expect("reflat2", ab_gyro_nav_feed(&s, 0.0f, 0.0f, 1.0f, 0.0f, 0.05f, 1), 0);
+    expect("reflat3", ab_gyro_nav_feed(&s, 0.0f, 0.0f, 1.0f, 0.0f, 0.05f, 1), 0);
+    if (!ab_gyro_nav_flat(&s)) { printf("FAIL not marked flat before disable\n"); fail = 1; }
     expect("disabled", ab_gyro_nav_feed(&s, 0.0f, 0.0f, 1.0f, 48.0f, 0.05f, 0), 0);
+    if (ab_gyro_nav_flat(&s)) { printf("FAIL still flat after disable\n"); fail = 1; }
+    sum = 0;
+    for (int i = 0; i < 10; i++) { sum += ab_gyro_nav_feed(&s, 0.0f, 0.0f, 1.0f, 50.0f, 0.05f, 1); }
+    expect("no-step-until-reenter", sum, 0);
 
     ab_gyro_cal_t c;
     ab_gyro_cal_begin(&c);

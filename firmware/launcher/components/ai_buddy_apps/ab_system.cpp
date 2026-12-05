@@ -791,7 +791,8 @@ bool set_lock_default(int screen) { int v = (screen >= 0 && screen < LOCK_COUNT)
 bool clock_seconds() { if (s_clk_sec < 0) { s_clk_sec = ext_get_i32("clk_sec", 0) != 0 ? 1 : 0; } return s_clk_sec != 0; }
 bool set_clock_seconds(bool on) { int v = on ? 1 : 0; s_clk_sec = v; return ext_set_i32("clk_sec", v); }
 bool lock_aod() { if (s_lk_aod < 0) { s_lk_aod = ext_get_i32("lk_aod", 0) != 0 ? 1 : 0; } return s_lk_aod != 0; }
-/* Face style (Caras ring stop), key face_style: 0 v4 (own, default), 1 Grok Bot style, 2 Mascota propia, 3 + n = skin of roster pet n.
+/* Face style (Caras ring stop), key face_style: 0 v4 (own, default), 1 Grok Bot style, 2 Mascota propia,
+ * 3 + n = skin of the frozen 0.5.2 id list (ab_pet_from_style), not the v6 display index.
  * An older face_pet=1 (Ajustes switch of 0.4.6) reads as 2 until a style is chosen. */
 static int s_face_style = -1;
 int face_style()

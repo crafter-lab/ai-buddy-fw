@@ -87,7 +87,7 @@ static lv_obj_t *s_root, *s_prev, *s_img, *s_name, *s_hint, *s_toast, *s_quad[4]
 static lv_obj_t *s_dots[kMaxStops];
 static lv_obj_t *s_pv[2];
 static lv_obj_t *s_stat_row[4], *s_stat_fill[4], *s_stat_lbl[4], *s_off_dot[kOffN], *s_off_page;
-static lv_obj_t *s_ap_btn, *s_ap_root, *s_ap_toast;
+static lv_obj_t *s_ap_btn, *s_ap_root, *s_ap_toast, *s_ap_title, *s_ap_hint, *s_ap_no_l, *s_ap_ok, *s_ap_ok_l;
 static lv_image_dsc_t s_big, s_quad_dsc[4];
 static lv_timer_t *s_poll, *s_toast_tm, *s_ap_tm;
 static int s_level = MAIN, s_idx[11], s_back, s_soon_name, s_soon_glyph, s_off_i;
@@ -113,15 +113,17 @@ static bool is_sel()
     return s_level == MAIN || s_level == AGENTS || s_level == STYLES
         || s_level == FOCUS || s_level == DESKTOP || s_level == MCP || s_level == GAMES;
 }
-/* Caras: 17 stops = v4 (code 0) + Grok Bot (code 1) + 15 skins (codes 3..17). Code 2 (Mascota propia) stays readable. */
+/* Caras: 17 stops = v4 (code 0) + Grok Bot (code 1) + 15 skins in v6 display order. NVS codes stay on frozen ids. */
 static int style_count() { return 2 + (ab_pets_count() > 1 ? ab_pets_count() - 1 : 0); }
-static int style_code(int stop) { return stop <= 1 ? stop : stop + 1; }
+static int style_code(int stop) { return stop <= 1 ? stop : ab_pet_style_code(stop - 2); }
 static int style_stop(int code)
 {
     if (code <= 1) { return code < 0 ? 0 : code; }
     if (code == 2) { return 0; }   /* dedicated stop removed; lock face still shows mascota */
-    int s = code - 1;
-    int n = style_count();
+    const int disp = ab_pet_from_style(code);
+    if (disp < 0) { return 0; }
+    const int s = disp + 2;
+    const int n = style_count();
     return s >= n ? 0 : s;
 }
 static int style_pet(int stop) { return stop <= 1 ? -1 : stop - 2; }
@@ -266,10 +268,10 @@ static void paint_office()
 {
     const int pet = s_idx[AGENTS];
     const uint32_t acc = sys::accent();
-    show_pet(s_card_img, pet, 6, &s_big, kBigPx);
-    lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -78);
+    show_pet(s_card_img, pet, 4, &s_big, 128);
+    lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -128);
     lv_label_set_text(s_card_name, name());
-    lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 248);
+    lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 176);
     static const int kStatName[4] = {T_FOOD, T_MOOD, T_ENERGY, T_ORDER};
     for (int i = 0; i < 4; i++) {
         const int v = stat_of(pet, i);
@@ -436,6 +438,11 @@ void show_approve()
 {
     if (!s_ap_root) { return; }
     s_ap_vis = true;
+    if (s_ap_title) { lv_label_set_text(s_ap_title, tr(T_APPROVE)); }
+    if (s_ap_hint) { lv_label_set_text(s_ap_hint, tr(T_APPROVE_H)); }
+    if (s_ap_no_l) { lv_label_set_text(s_ap_no_l, tr(T_CANCEL)); }
+    if (s_ap_ok_l) { lv_label_set_text(s_ap_ok_l, tr(T_APPROVE)); }
+    if (s_ap_ok) { lv_obj_set_style_bg_color(s_ap_ok, lv_color_hex(sys::accent()), 0); }
     lv_obj_remove_flag(s_ap_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_ap_root);
     if (s_ap_toast) { lv_obj_add_flag(s_ap_toast, LV_OBJ_FLAG_HIDDEN); }
@@ -462,7 +469,8 @@ void open()
     if (s_level == STYLES) {
         const int code = style_code(s_idx[STYLES]);
         sys::set_face_style(code);
-        if (code >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, code - 3); }
+        const int disp = ab_pet_from_style(code);
+        if (disp >= 0) { ab_lockface_set_style(AB_STYLE_SKIN, disp); }
         else { ab_lockface_set_style((ab_face_style_t)code, -1); }
         toast(tr(T_STYLE_SET));
         ab_sfx_play(AB_SFX_CONFIRM);
@@ -624,31 +632,31 @@ static void make_approve()
     lv_obj_t *img = image(s_ap_root);
     lv_image_set_src(img, &ab_glyph[AB_GLYPH_APPROVE]);
     lv_obj_align(img, LV_ALIGN_CENTER, 0, -70);
-    lv_obj_t *t = txt(s_ap_root, tr(T_APPROVE), &ab_font_hanken_30, 0xFFFFFF);
-    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 280);
-    lv_obj_t *h = txt(s_ap_root, tr(T_APPROVE_H), &ab_font_hanken_14, 0x9CA3AF);
-    lv_obj_set_width(h, 320);
-    lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 322);
+    s_ap_title = txt(s_ap_root, tr(T_APPROVE), &ab_font_hanken_30, 0xFFFFFF);
+    lv_obj_align(s_ap_title, LV_ALIGN_TOP_MID, 0, 280);
+    s_ap_hint = txt(s_ap_root, tr(T_APPROVE_H), &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_set_width(s_ap_hint, 320);
+    lv_label_set_long_mode(s_ap_hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_ap_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_ap_hint, LV_ALIGN_TOP_MID, 0, 322);
     lv_obj_t *no = lv_button_create(s_ap_root);
     lv_obj_set_size(no, 140, 48);
     lv_obj_set_style_radius(no, 24, 0);
     lv_obj_set_style_bg_color(no, lv_color_hex(0x1A2230), 0);
     lv_obj_set_style_shadow_width(no, 0, 0);
     lv_obj_align(no, LV_ALIGN_TOP_MID, -80, 380);
-    lv_obj_t *nl = txt(no, tr(T_CANCEL), &ab_font_hanken_16, 0xFFFFFF);
-    lv_obj_center(nl);
+    s_ap_no_l = txt(no, tr(T_CANCEL), &ab_font_hanken_16, 0xFFFFFF);
+    lv_obj_center(s_ap_no_l);
     lv_obj_add_event_cb(no, [](lv_event_t *) { hide_approve(); }, LV_EVENT_CLICKED, nullptr);
-    lv_obj_t *ok = lv_button_create(s_ap_root);
-    lv_obj_set_size(ok, 140, 48);
-    lv_obj_set_style_radius(ok, 24, 0);
-    lv_obj_set_style_bg_color(ok, lv_color_hex(sys::accent()), 0);
-    lv_obj_set_style_shadow_width(ok, 0, 0);
-    lv_obj_align(ok, LV_ALIGN_TOP_MID, 80, 380);
-    lv_obj_t *ol = txt(ok, tr(T_APPROVE), &ab_font_hanken_16, 0x001018);
-    lv_obj_center(ol);
-    lv_obj_add_event_cb(ok, [](lv_event_t *) {
+    s_ap_ok = lv_button_create(s_ap_root);
+    lv_obj_set_size(s_ap_ok, 140, 48);
+    lv_obj_set_style_radius(s_ap_ok, 24, 0);
+    lv_obj_set_style_bg_color(s_ap_ok, lv_color_hex(sys::accent()), 0);
+    lv_obj_set_style_shadow_width(s_ap_ok, 0, 0);
+    lv_obj_align(s_ap_ok, LV_ALIGN_TOP_MID, 80, 380);
+    s_ap_ok_l = txt(s_ap_ok, tr(T_APPROVE), &ab_font_hanken_16, 0x001018);
+    lv_obj_center(s_ap_ok_l);
+    lv_obj_add_event_cb(s_ap_ok, [](lv_event_t *) {
         ab_sfx_play(AB_SFX_CONFIRM);
         if (s_ap_toast) {
             lv_label_set_text(s_ap_toast, tr(T_APPROVED));
@@ -727,17 +735,17 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     lv_obj_align(s_card_st, LV_ALIGN_TOP_MID, 0, 360);
     s_card_h = txt(s_card, "", &ab_font_hanken_14, 0x6B7280);
     lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 400);
-    static const int kStatY[4] = {278, 298, 318, 338};
+    static const int kStatY[4] = {224, 244, 264, 284};
     for (int i = 0; i < 4; i++) {
         s_stat_lbl[i] = txt(s_card, "", &ab_font_hanken_14, 0x9CA3AF);
-        lv_obj_set_pos(s_stat_lbl[i], 48, kStatY[i] - 18);
+        lv_obj_set_pos(s_stat_lbl[i], 48, kStatY[i] - 14);
         s_stat_row[i] = box(s_card, 220, 8, 0x1A2230, 4);
-        lv_obj_set_pos(s_stat_row[i], 123, kStatY[i] - 14);
+        lv_obj_set_pos(s_stat_row[i], 123, kStatY[i]);
         s_stat_fill[i] = box(s_stat_row[i], 80, 8, 0x2EE6A6, 4);
         lv_obj_set_pos(s_stat_fill[i], 0, 0);
     }
     s_off_page = txt(s_card, "", &ab_font_hanken_16, 0x2EE6A6);
-    lv_obj_align(s_off_page, LV_ALIGN_TOP_MID, 0, 352);
+    lv_obj_align(s_off_page, LV_ALIGN_TOP_MID, 0, 312);
     for (int i = 0; i < kOffN; i++) {
         s_off_dot[i] = box(s_card, 8, 8, 0x4B5563, LV_RADIUS_CIRCLE);
         lv_obj_set_pos(s_off_dot[i], 197 + i * 18, 430);

@@ -35,6 +35,9 @@ int ab_gyro_nav_feed(ab_gyro_nav_t *s, float ax, float ay, float az, float gz_dp
     if (!s) { return 0; }
     if (!enable || dt_s <= 0.0f || dt_s > 0.25f) {
         s->acc = 0;
+        s->flat = 0;
+        s->flat_n = 0;
+        s->unflat_n = 0;
         return 0;
     }
     const float xy = sqrtf(ax * ax + ay * ay);

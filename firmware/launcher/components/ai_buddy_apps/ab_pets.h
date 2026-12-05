@@ -50,6 +50,10 @@ int ab_pet_mine(void);
 int ab_pets_count(void);
 const ab_pet_t *ab_pet(int idx);
 void ab_pets_register(const ab_pet_t *pets, int n);   /* private overlay (constructor), replaces the roster */
+int ab_pet_find_id(const char *id);          /* display index, -1 if missing */
+/* NVS face_style 3+n is a frozen 0.5.2 id list, not the v6 display index. */
+int ab_pet_style_code(int display_idx);      /* 2 mascota, 3+n named, 0 unknown */
+int ab_pet_from_style(int face_style);       /* display index for a 3+ code, else -1 */
 
 /* Renders pet `idx` at `scale` (nearest neighbour) into `dst` (ARGB8888, allocated on first use with `max_px` x `max_px`,
  * PSRAM when available, reused afterwards). Returns false when out of memory. */

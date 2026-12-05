@@ -637,6 +637,7 @@ void SettingsApp::buildAbout()
 static ab_gyro_cal_t s_gcal;
 static int s_gcal_step;          /* 0 = slow turn, 1 = still */
 static int s_gcal_n;
+static int s_gcal_ok;            /* IMU samples actually read */
 
 static void gyro_cal_stop_tm()
 {
@@ -695,26 +696,25 @@ void SettingsApp::buildGyro()
 
 static void gyro_cal_sample(lv_timer_t *)
 {
-    float gz = 0;
-    if (ab_imu_ok()) {
-        float ax, ay, az, gx, gy;
-        if (ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { ab_gyro_cal_add(&s_gcal, gz); }
-    } else {
-        ab_gyro_cal_add(&s_gcal, 0);
+    float ax, ay, az, gx, gy, gz;
+    if (ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) {
+        ab_gyro_cal_add(&s_gcal, gz);
+        s_gcal_ok++;
     }
     s_gcal_n++;
     if (s_gcal_n >= 40) {   /* ~2 s at 50 ms */
         gyro_cal_stop_tm();
+        if (s_gcal_ok < 20) {
+            if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); }
+            return;
+        }
         float bias = 0, rms = 0;
         ab_gyro_cal_end(&s_gcal, &bias, &rms);
         sys::set_gyro_cal(bias, rms);
         if (s_gcal_st && lv_obj_is_valid(s_gcal_st)) {
-            if (!ab_imu_ok()) { lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR)); }
-            else {
-                char n[40];
-                snprintf(n, sizeof n, tr(T_GYRO_NOISE), (int)lroundf(rms * 1000.0f));
-                lv_label_set_text_fmt(s_gcal_st, "%s\n%s", tr(T_GYRO_DONE), n);
-            }
+            char n[40];
+            snprintf(n, sizeof n, tr(T_GYRO_NOISE), (int)lroundf(rms * 1000.0f));
+            lv_label_set_text_fmt(s_gcal_st, "%s\n%s", tr(T_GYRO_DONE), n);
         }
     }
 }
@@ -739,10 +739,13 @@ void SettingsApp::buildGyroCal()
             s_gcal_step = 1;
             SettingsApp::requestInstance()->show(Page::GYRO_CAL);
         }, LV_EVENT_CLICKED, nullptr);
+    } else if (!ab_imu_ok()) {
+        lv_label_set_text(s_gcal_st, tr(T_GYRO_NOSENSOR));
     } else {
         gyro_cal_stop_tm();
         ab_gyro_cal_begin(&s_gcal);
         s_gcal_n = 0;
+        s_gcal_ok = 0;
         s_gcal_tm = lv_timer_create(gyro_cal_sample, 50, nullptr);
     }
 }

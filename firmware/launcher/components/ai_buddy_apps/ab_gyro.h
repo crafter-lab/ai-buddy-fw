@@ -17,7 +17,7 @@ typedef struct {
 
 void ab_gyro_nav_init(ab_gyro_nav_t *s, float bias_dps, float dead_dps);
 void ab_gyro_nav_reset(ab_gyro_nav_t *s);
-/* Returns how many steps to take this sample (usually -1, 0, +1). enable=0 freezes and clears leftover. */
+/* Returns how many steps to take this sample (usually -1, 0, +1). enable=0 clears leftover and the flat latch. */
 int ab_gyro_nav_feed(ab_gyro_nav_t *s, float ax, float ay, float az, float gz_dps, float dt_s, int enable);
 int ab_gyro_nav_flat(const ab_gyro_nav_t *s);
 
