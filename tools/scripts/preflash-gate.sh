@@ -58,6 +58,13 @@ cp -R "$launcher/main" "$tree/"
 cp -R "$launcher/components/ai_buddy_apps" "$tree/components/"
 cp "$launcher/version.txt" "$launcher/sdkconfig.defaults" "$tree/"
 rsync -a --exclude=backups "$overlay/" "$tree/components/ai_buddy_apps/"
+# 0.5.5: Montserrat 14/18/22 glyph subsets replace the staged LVGL copies (never the managed component itself).
+# The generator refuses unpinned sources and re-verifies every glyph, metric and kerning pair before the build.
+if [[ -d $launcher/lvgl-fonts ]]; then
+    python3 "$launcher/tools/subset_montserrat.py" --verify "$tree/managed_components/lvgl__lvgl/src/font" \
+        "$launcher/lvgl-fonts" > "$report/font-subset.txt"
+    cp "$launcher"/lvgl-fonts/lv_font_montserrat_*.c "$tree/managed_components/lvgl__lvgl/src/font/"
+fi
 
 stage=factory-build
 flags=(-DAB_ALLOW_PUBLIC_ART:BOOL=OFF -DAB_SHOW_AGENTS:BOOL=0 -DAB_ENABLE_ASSISTANT:BOOL=0)
