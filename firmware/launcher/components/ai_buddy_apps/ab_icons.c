@@ -205,6 +205,30 @@ static void glyph(int g)
         line(&p, 48, 68, 48, 82, 6, GW, true);
         line(&p, 32, 82, 64, 82, 6, GW, true);
         disc(&p, 76, 20, 7, 0xEF4444, LV_OPA_COVER); break;
+    case AB_GLYPH_PATIO:      /* shared yard: four pads */
+        rect(&p, 16, 16, 44, 44, 8, GW, LV_OPA_COVER); rect(&p, 52, 16, 80, 44, 8, GW, LV_OPA_50);
+        rect(&p, 16, 52, 44, 80, 8, GW, LV_OPA_50); rect(&p, 52, 52, 80, 80, 8, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_DESKTOP:    /* laptop */
+        rect(&p, 18, 22, 78, 58, 6, GW, LV_OPA_COVER); rect(&p, 24, 28, 72, 52, 4, 0x000000, LV_OPA_COVER);
+        rect(&p, 12, 58, 84, 72, 6, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_MCP:        /* three linked nodes */
+        disc(&p, 28, 56, 12, GW, LV_OPA_COVER); disc(&p, 68, 32, 12, GW, LV_OPA_COVER); disc(&p, 68, 72, 12, GW, LV_OPA_COVER);
+        line(&p, 38, 50, 58, 36, 5, GW, true); line(&p, 38, 62, 58, 68, 5, GW, true); break;
+    case AB_GLYPH_STORE:      /* shopping bag */
+        rect(&p, 22, 34, 74, 82, 10, GW, LV_OPA_COVER);
+        arc(&p, 36, 34, 12, 180, 360, 6, GW, LV_OPA_COVER); arc(&p, 60, 34, 12, 180, 360, 6, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_GAMES:      /* rounded d-pad */
+        rect(&p, 38, 16, 58, 80, 8, GW, LV_OPA_COVER); rect(&p, 16, 38, 80, 58, 8, GW, LV_OPA_COVER);
+        disc(&p, 48, 48, 10, 0x000000, LV_OPA_COVER); break;
+    case AB_GLYPH_APPROVE:    /* check in a ring */
+        arc(&p, 48, 48, 36, 0, 360, 7, GW, LV_OPA_COVER);
+        line(&p, 28, 50, 42, 64, 8, GW, true); line(&p, 42, 64, 70, 32, 8, GW, true); break;
+    case AB_GLYPH_HUB:        /* missing host: screen with a gap */
+        rect(&p, 18, 22, 78, 62, 8, GW, LV_OPA_COVER); rect(&p, 24, 28, 72, 56, 6, 0x000000, LV_OPA_COVER);
+        rect(&p, 40, 62, 56, 72, 4, GW, LV_OPA_COVER); line(&p, 28, 40, 68, 40, 5, GW, true); break;
+    case AB_GLYPH_SLOT:       /* generic empty cartridge slot, not a console mark */
+        rect(&p, 20, 28, 76, 72, 8, GW, LV_OPA_COVER); rect(&p, 28, 36, 68, 64, 6, 0x000000, LV_OPA_COVER);
+        rect(&p, 36, 22, 60, 30, 4, GW, LV_OPA_COVER); break;
     default:                  /* AB_GLYPH_AGENTS: three heads */
         disc(&p, 26, 40, 13, GW, LV_OPA_60); disc(&p, 70, 40, 13, GW, LV_OPA_60); disc(&p, 48, 34, 16, GW, LV_OPA_COVER);
         rect(&p, 26, 56, 70, 82, 13, GW, LV_OPA_COVER); break;

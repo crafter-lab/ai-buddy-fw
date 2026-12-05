@@ -54,7 +54,11 @@ public:
     bool run(void) override;
     bool back(void) override;
     bool close(void) override;
+#if AB_V6_FLOW
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, GYRO, GYRO_CAL };
+#else
     enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT };
+#endif
     void show(Page p);
 private:
     SettingsApp();
@@ -62,6 +66,9 @@ private:
     static void pollCb(lv_timer_t *t);
     void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
     void buildDisplay(); void buildLock(); void buildColor(); void buildLanguage(); void buildSound(); void buildAbout();
+#if AB_V6_FLOW
+    void buildGyro(); void buildGyroCal();
+#endif
     void refreshWifiList(); void refreshWifiStatus();
     lv_obj_t *_page = nullptr;
     lv_obj_t *_status = nullptr;     /* per-page status label (may be null) */

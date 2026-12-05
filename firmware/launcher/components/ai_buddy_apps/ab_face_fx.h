@@ -43,6 +43,8 @@ void ab_fx_invalidate_diff(lv_obj_t *obj, const lv_area_t *prev, const lv_area_t
  * invalidated union, so *drawn becomes the box; otherwise (a foreign partial exposure, e.g. a toast) the box is merged into *drawn, never
  * shrinking it, so a later invalidation still covers older pixels. */
 void ab_fx_drawn_note(lv_area_t *drawn, bool *fresh);
+/* Register the active animated face root so LV_EVENT_REFR_START can catch clock steps that skipped ab_fx_invalidate_diff(). */
+void ab_fx_track_face(lv_obj_t *obj);
 /* Animation clock: real elapsed ms since *last (lv_tick), clamped to 1..100 ms so a slow frame never makes the animation jump or slow down. */
 uint32_t ab_fx_clock_step(uint32_t *last, uint32_t nominal_ms);
 /* Face tick period: 30 ms = 2 x the LVGL refresh period (15 ms), so every face frame lands on a refresh (33 ms beat with 15 ms gave 30/45 ms judder). */

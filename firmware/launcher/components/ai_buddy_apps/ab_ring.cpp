@@ -20,6 +20,10 @@
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
+#if AB_V6_FLOW
+#include "ab_imu.h"
+#include "ab_gyro.h"
+#endif
 #include "ai_buddy_apps.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
@@ -31,6 +35,41 @@ using namespace esp_brookesia;
 
 namespace ai_buddy::ring {
 
+#if AB_V6_FLOW
+enum Act : int {
+    A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
+    A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
+    A_SOON, A_HUB, A_OFFICE
+};
+struct Stop { int name; int glyph; int act; };
+
+static const Stop kMain[] = {
+    {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
+    {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC}, {T_R_ESCUCHAR, AB_GLYPH_ESCUCHAR, A_ESCUCHAR},
+    {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS}, {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {T_R_PATIO, AB_GLYPH_PATIO, A_SOON},
+    {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS}, {T_R_DESKTOP, AB_GLYPH_DESKTOP, A_DESKTOP}, {T_R_MCP, AB_GLYPH_MCP, A_MCP},
+    {T_R_STORE, AB_GLYPH_STORE, A_SOON}, {T_R_GAMES, AB_GLYPH_GAMES, A_GAMES},
+};
+static const Stop kFocus[] = {
+    {T_R_FOCUS, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
+};
+static const Stop kDesktop[] = {
+    {T_R_SIN_HUB, AB_GLYPH_HUB, A_HUB}, {T_R_PAIR_MAC, AB_GLYPH_DESKTOP, A_HUB}, {T_R_BRIGHT_VOL, AB_GLYPH_DESKTOP, A_HUB},
+    {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_HUB}, {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_HUB}, {T_R_TERMINAL, AB_GLYPH_DESKTOP, A_HUB},
+    {T_R_READER, AB_GLYPH_DESKTOP, A_HUB}, {T_R_BEEPER, AB_GLYPH_DESKTOP, A_HUB}, {T_R_HOME, AB_GLYPH_DESKTOP, A_HUB},
+    {T_R_ENVIRON, AB_GLYPH_DESKTOP, A_HUB},
+};
+static const Stop kMcp[] = {
+    {T_R_MARITIME, AB_GLYPH_MCP, A_SOON}, {T_R_COMPOSIO, AB_GLYPH_COMPOSIO, A_SOON}, {T_R_GWS, AB_GLYPH_MCP, A_SOON},
+    {T_R_NOTION, AB_GLYPH_MCP, A_SOON}, {T_R_GRANOLA, AB_GLYPH_MCP, A_SOON}, {T_R_FATHOM, AB_GLYPH_MCP, A_SOON},
+    {T_R_FIRECRAWL, AB_GLYPH_MCP, A_SOON}, {T_R_EXA, AB_GLYPH_MCP, A_SOON}, {T_R_GITHUB, AB_GLYPH_MCP, A_SOON},
+};
+static const Stop kGames[] = {
+    {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_SOON},
+    {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SOON},
+    {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON}, {T_R_POKEPET, AB_GLYPH_GAMES, A_SOON},
+};
+#else
 enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES, A_ESCUCHAR };
 struct Stop { int name; int glyph; int act; };   /* name: StrId, or -1 + literal in raw */
 static const Stop kMain[] = {
@@ -44,6 +83,7 @@ static const char *stop_name(int n)   /* names that are not translated (product 
 {
     switch (n) { case -1: return "Focus"; case -2: return "Echo"; case -3: return "Pong"; case -4: return "Trackpad"; case -5: return "Composio"; case -6: return "Tailscale"; default: return tr(n); }
 }
+#endif
 static constexpr int kMainN = sizeof(kMain) / sizeof(kMain[0]);
 static constexpr int kMaxStops = 20;
 static constexpr int kC = 233;              /* panel centre */
@@ -67,6 +107,41 @@ static lv_point_t s_p0;
 static uint32_t s_t0;
 static float s_ang_acc, s_ang_last, s_ang_total;
 
+#if AB_V6_FLOW
+static int s_sub_idx[GAMES - FOCUS + 1], s_back, s_soon_name, s_soon_glyph;
+static lv_obj_t *s_ap_btn;
+static bool s_approval_pending;
+static uint32_t s_gyro_tick;
+static ab_gyro_nav_t s_gnav;
+
+static bool is_submenu() { return s_level >= FOCUS && s_level <= GAMES; }
+
+static bool is_selector() { return s_level == MAIN || s_level == STYLES || s_level == AGENTS || is_submenu(); }
+
+static const Stop *menu_stops(int *n)
+{
+    switch (s_level) {
+    case MAIN: *n = kMainN; return kMain;
+    case FOCUS: *n = sizeof(kFocus) / sizeof(kFocus[0]); return kFocus;
+    case DESKTOP: *n = sizeof(kDesktop) / sizeof(kDesktop[0]); return kDesktop;
+    case MCP: *n = sizeof(kMcp) / sizeof(kMcp[0]); return kMcp;
+    case GAMES: *n = sizeof(kGames) / sizeof(kGames[0]); return kGames;
+    default: *n = 0; return nullptr;
+    }
+}
+#endif
+#if AB_AGENT_OFFICE
+static constexpr int kOffN = 4;
+static int s_off_i;
+static lv_obj_t *s_stat_row[4], *s_stat_fill[4], *s_stat_lbl[4], *s_off_dot[kOffN], *s_off_page;
+
+bool office_xiaozhi()
+{
+    if (s_level != OFFICE) { return false; }
+    const ab_pet_t *p = ab_pet(s_idx_ag);
+    return p && p->id && !strcmp(p->id, voice::home_agent());
+}
+#endif
 static lv_obj_t *txt(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c)
 {
     lv_obj_t *l = lv_label_create(p);
@@ -98,13 +173,39 @@ static lv_obj_t *image(lv_obj_t *p)
 /* Caras: 3 styles, then a skin per roster agent (every pet except the last one, which is "Mascota propia") */
 static int style_count() { return 3 + (ab_pets_count() - 1); }
 static int style_code(int stop) { return stop; }            /* stored value: 0 v4, 1 Grok Bot, 2 mine, 3 + n skin of pet n == the stop index */
+#if AB_V6_FLOW
+int count()
+{
+    int n;
+    if (menu_stops(&n)) { return n; }
+    if (s_level == STYLES) { return style_count(); }
+    return s_level == AGENTS ? ab_pets_count() : 1;
+}
+#else
 int count() { return s_level == MAIN ? kMainN : (s_level == STYLES ? style_count() : ab_pets_count()); }
+#endif
+#if AB_V6_FLOW
+int index()
+{
+    if (is_submenu()) { return s_sub_idx[s_level - FOCUS]; }
+    return s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag);
+}
+#else
 int index() { return s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag); }
+#endif
 int level() { return s_level; }
 bool visible() { return s_vis; }
 const char *name()
 {
+#if AB_V6_FLOW
+    int n;
+    const Stop *m = menu_stops(&n);
+    if (m) { return tr(m[index()].name); }
+    if (s_level == SOON) { return tr(s_soon_name); }
+    if (s_level == HUB) { return tr(T_R_SIN_HUB); }
+#else
     if (s_level == MAIN) { return stop_name(kMain[s_idx_main].name); }
+#endif
     if (s_level == STYLES) {
         if (s_idx_st == 0) { return tr(T_STYLE_V4); }
         if (s_idx_st == 1) { return tr(T_STYLE_GROK); }
@@ -123,9 +224,18 @@ static void paint_dots()
     const uint32_t acc = sys::accent();
     for (int i = 0; i < kMaxStops; i++) {
         lv_obj_t *d = s_dots[i];
+#if AB_AGENT_OFFICE
+        if (s_level == OFFICE) { lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN); continue; }
+#endif
         if (i >= n || s_level == CARD) { lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN); continue; }
         const bool on = i == index();
+#if AB_V6_FLOW
+        if (n < 2) { lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN); continue; }
+        const float span = n > 14 ? 320.0f / (n - 1) : kStepDeg;
+        const float a = (-90.0f + (i - (n - 1) / 2.0f) * span) * (float)M_PI / 180.0f;
+#else
         const float a = (-90.0f + (i - (n - 1) / 2.0f) * (320.0f / (n - 1))) * (float)M_PI / 180.0f;
+#endif
         const int sz = on ? 16 : 8;
         const int x = (int)lroundf(kC + cosf(a) * kDotR) - sz / 2, y = (int)lroundf(kC + sinf(a) * kDotR) - sz / 2;
         lv_obj_set_size(d, sz, sz);
@@ -144,14 +254,115 @@ static void show_pet(lv_obj_t *img, int idx, int scale, lv_image_dsc_t *dsc, int
     }
 }
 
+#if AB_AGENT_OFFICE
+static int stat_of(int pet, int which)
+{
+    unsigned h = 2166136261u;
+    const ab_pet_t *p = ab_pet(pet);
+    const char *id = p && p->id ? p->id : "x";
+    while (*id) { h = (h ^ (unsigned char)*id++) * 16777619u; }
+    h ^= (unsigned)which * 2654435761u;
+    return 38 + (int)(h % 53);
+}
+
+static void set_office_visible(bool on)
+{
+    for (int i = 0; i < 4; i++) {
+        if (on) {
+            lv_obj_remove_flag(s_stat_row[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_stat_lbl[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_stat_row[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_stat_lbl[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    for (int i = 0; i < kOffN; i++) {
+        if (on) { lv_obj_remove_flag(s_off_dot[i], LV_OBJ_FLAG_HIDDEN); }
+        else { lv_obj_add_flag(s_off_dot[i], LV_OBJ_FLAG_HIDDEN); }
+    }
+    if (on) { lv_obj_remove_flag(s_off_page, LV_OBJ_FLAG_HIDDEN); }
+    else { lv_obj_add_flag(s_off_page, LV_OBJ_FLAG_HIDDEN); }
+}
+
+static void paint_office()
+{
+    const int pet = s_idx_ag;
+    const uint32_t acc = sys::accent();
+    show_pet(s_card_img, pet, 4, &s_big, 128);
+    lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -128);
+    lv_label_set_text(s_card_name, name());
+    lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 176);
+    static const int kStatName[4] = {T_FOOD, T_MOOD, T_ENERGY, T_ORDER};
+    for (int i = 0; i < 4; i++) {
+        const int v = stat_of(pet, i);
+        lv_obj_set_width(s_stat_fill[i], 8 + (212 * v) / 100);
+        lv_obj_set_style_bg_color(s_stat_fill[i], lv_color_hex(acc), 0);
+        lv_label_set_text(s_stat_lbl[i], tr(kStatName[i]));
+    }
+    static const int kPage[kOffN] = {T_TALK, T_ERRANDS, T_USAGE, T_APPROVE};
+    lv_label_set_text(s_off_page, tr(kPage[s_off_i]));
+    lv_obj_set_style_text_color(s_off_page, lv_color_hex(acc), 0);
+    for (int i = 0; i < kOffN; i++) {
+        lv_obj_set_style_bg_color(s_off_dot[i], lv_color_hex(i == s_off_i ? acc : 0x4B5563), 0);
+        lv_obj_set_size(s_off_dot[i], i == s_off_i ? 12 : 8, i == s_off_i ? 12 : 8);
+    }
+    lv_obj_add_flag(s_card_st, LV_OBJ_FLAG_HIDDEN);
+    if (s_off_i == 0) { lv_label_set_text(s_card_h, office_xiaozhi() ? tr(T_TALK) : tr(T_R_SOON)); }
+    else if (s_off_i == 1) { lv_label_set_text(s_card_h, tr(T_R_SOON)); }
+    else if (s_off_i == 2) { lv_label_set_text(s_card_h, tr(T_USO_SAMPLE)); }
+    else { lv_label_set_text(s_card_h, tr(T_APPROVE_H)); }
+}
+#endif
 static void paint()
 {
     if (!s_root) { return; }
+#if AB_V6_FLOW || AB_AGENT_OFFICE
+    const bool card = s_level == CARD || s_level == OFFICE || s_level == SOON || s_level == HUB;
+#else
     const bool card = s_level == CARD;
+#endif
     if (card) { lv_obj_remove_flag(s_card, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_card, LV_OBJ_FLAG_HIDDEN); }
     for (int i = 0; i < 4; i++) { lv_obj_add_flag(s_quad[i], LV_OBJ_FLAG_HIDDEN); }
     lv_obj_set_style_border_color(s_prev, lv_color_hex(0x2A2F38), 0);
     for (int i = 0; i < 2; i++) { lv_obj_add_flag(s_pv[i], LV_OBJ_FLAG_HIDDEN); }
+#if AB_V6_FLOW
+    if (s_vis && s_level == MAIN && s_approval_pending) { lv_obj_remove_flag(s_ap_btn, LV_OBJ_FLAG_HIDDEN); }
+    else { lv_obj_add_flag(s_ap_btn, LV_OBJ_FLAG_HIDDEN); }
+#endif
+#if AB_AGENT_OFFICE
+    set_office_visible(s_level == OFFICE);
+    if (s_level == OFFICE) {
+        paint_office();
+        paint_dots();
+        return;
+    }
+#endif
+#if AB_V6_FLOW
+    if (s_level == SOON || s_level == HUB) {
+        lv_obj_remove_flag(s_card_st, LV_OBJ_FLAG_HIDDEN);
+        lv_image_set_src(s_card_img, &ab_glyph[s_level == HUB ? AB_GLYPH_HUB : s_soon_glyph]);
+        lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -40);
+        lv_label_set_text(s_card_name, s_level == HUB ? tr(T_R_SIN_HUB) : tr(T_R_SOON));
+        lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 318);
+        lv_label_set_text(s_card_st, s_level == HUB ? tr(T_R_HUB_HINT) : (s_soon_name >= 0 ? tr(s_soon_name) : ""));
+        lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 400);
+        lv_label_set_text(s_card_h, tr(T_R_SOON_HINT));
+        lv_label_set_text(s_name, s_level == HUB ? tr(T_R_SIN_HUB) : tr(T_R_SOON));
+        paint_dots();
+        return;
+    }
+    if (is_submenu()) {
+        int n;
+        const Stop *menu = menu_stops(&n);
+        const Stop &item = menu[index()];
+        lv_image_set_src(s_img, &ab_glyph[item.glyph]);
+        lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text_fmt(s_hint, tr(T_R_MENU_HINT), tr(item.name), index() + 1, n);
+        lv_label_set_text(s_name, name());
+        paint_dots();
+        return;
+    }
+#endif
     if (s_level == MAIN) {
         const Stop &s = kMain[s_idx_main];
         if (s.act == A_AGENTS) {   /* preview: the first four pets, 3x */
@@ -165,7 +376,11 @@ static void paint()
             lv_image_set_src(s_img, &ab_glyph[s.glyph]);
             lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
         }
+#if AB_V6_FLOW
+        lv_label_set_text(s_hint, s.act == A_FOCUS ? tr(T_R_INCL_BREATH) : tr(T_R_HINT));
+#else
         lv_label_set_text(s_hint, tr(T_R_HINT));
+#endif
     } else if (s_level == STYLES) {
         if (s_idx_st <= 1) {   /* the two eye styles: a small live-drawn preview of their rest pose */
             lv_obj_add_flag(s_img, LV_OBJ_FLAG_HIDDEN);
@@ -194,6 +409,9 @@ static void paint()
         char b[48]; snprintf(b, sizeof(b), tr(T_R_AGENTS_HINT), s_idx_ag + 1, ab_pets_count());
         lv_label_set_text(s_hint, b);
     } else {
+#if AB_V6_FLOW
+        lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 388);
+#endif
         show_pet(s_card_img, s_idx_ag, 9, &s_big, kBigPx);
         lv_label_set_text(s_card_name, name());
         lv_label_set_text(s_card_st, tr(T_R_NOT_CONNECTED));
@@ -213,9 +431,26 @@ static void toast(const char *t)
     s_toast_tm = lv_timer_create([](lv_timer_t *t) { lv_timer_delete(t); s_toast_tm = nullptr; lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN); }, 1400, nullptr);
 }
 
+#if AB_V6_FLOW
+static void step_ex(int d, bool tick)
+{
+    if (approve_visible() || !is_selector()) { return; }
+    int &i = is_submenu() ? s_sub_idx[s_level - FOCUS] : (s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag));
+    const int n = i + d;
+    if (n < 0 || n >= count()) { ESP_UTILS_LOGI("ring: end stop"); return; }
+    i = n;
+    if (tick) { ab_sfx_play(AB_SFX_TICK); }
+    paint();
+}
+void step(int d) { step_ex(d, true); }
+#else
 void step(int d)
 {
+    if (approve_visible()) { return; }
     if (s_level == CARD) { return; }
+#if AB_AGENT_OFFICE
+    if (s_level == OFFICE) { return; }
+#endif
     int &i = s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag);
     const int n = i + d;
     if (n < 0 || n >= count()) { ESP_UTILS_LOGI("ring: end stop"); return; }   /* no wrap */
@@ -223,6 +458,7 @@ void step(int d)
     ab_sfx_play(AB_SFX_TICK);   /* 0.4.8: the approved PSP-style scroll tick on every ring step (t1198u) */
     paint();
 }
+#endif
 
 static void start_app(systems::base::App *app)
 {
@@ -231,8 +467,53 @@ static void start_app(systems::base::App *app)
     s_phone->sendAppEvent(&ev);
 }
 
+#if AB_V6_FLOW
+static void enter(int level)
+{
+    s_level = level;
+    ab_sfx_play(AB_SFX_CATEGORY);
+    paint();
+}
+static void open_soon(int name_id, int glyph)
+{
+    s_back = s_level;
+    s_soon_name = name_id;
+    s_soon_glyph = glyph;
+    s_level = SOON;
+    ab_sfx_play(AB_SFX_ERROR);
+    paint();
+}
+static void open_hub()
+{
+    s_back = s_level;
+    s_level = HUB;
+    ab_sfx_play(AB_SFX_CONFIRM);
+    paint();
+}
+#endif
+#if AB_AGENT_OFFICE
+static void office_tap()
+{
+    if (s_off_i == 0) {
+        if (office_xiaozhi()) { voice::start(voice::FROM_RING); return; }
+        ab_sfx_play(AB_SFX_ERROR);
+        toast(tr(T_R_SOON));
+        return;
+    }
+    if (s_off_i == 3) { show_approve(); return; }
+    ab_sfx_play(AB_SFX_ERROR);
+    toast(tr(T_R_SOON));
+}
+#endif
 void open()
 {
+    if (approve_visible()) { return; }
+#if AB_AGENT_OFFICE
+    if (s_level == OFFICE) { office_tap(); return; }
+#endif
+#if AB_V6_FLOW
+    if (s_level == SOON || s_level == HUB) { back(); return; }
+#endif
     if (s_level == CARD) { back(); return; }
     if (s_level == STYLES) {   /* tap = choose this face, persist it, show it under the lock at once */
         const int code = style_code(s_idx_st);
@@ -245,11 +526,23 @@ void open()
         return;
     }
     if (s_level == AGENTS) {
+#if AB_AGENT_OFFICE
+        s_off_i = 0; s_level = OFFICE; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
+#else
         const ab_pet_t *pet = ab_pet(s_idx_ag);
         if (pet && pet->id && !strcmp(pet->id, voice::home_agent())) { voice::start(voice::FROM_RING); return; }   /* xiaozhi talks */
         s_level = CARD; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
+#endif
     }
+#if AB_V6_FLOW
+    int n;
+    const Stop *menu = menu_stops(&n);
+    if (!menu) { return; }
+    const Stop &item = menu[index()];
+    switch (item.act) {
+#else
     switch (kMain[s_idx_main].act) {
+#endif
     case A_SETTINGS: ab_sfx_play(AB_SFX_CONFIRM); start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
@@ -257,25 +550,68 @@ void open()
     case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
     case A_MUSIC: ab_sfx_play(AB_SFX_CONFIRM); music::open(); break;
     case A_ESCUCHAR: ab_sfx_play(AB_SFX_CONFIRM); escuchar::open(); break;
+#if AB_V6_FLOW
+    case A_FOCUS: enter(FOCUS); break;
+    case A_DESKTOP: enter(DESKTOP); break;
+    case A_MCP: enter(MCP); break;
+    case A_GAMES: enter(GAMES); break;
+    case A_HUB: open_hub(); break;
+    default: open_soon(item.name, item.glyph); break;
+#else
     default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
+#endif
     }
 }
 
 void back()
 {
+    if (approve_visible()) { hide_approve(); return; }
     if (s_level == CARD) { s_level = AGENTS; }
+#if AB_AGENT_OFFICE
+    else if (s_level == OFFICE) { s_level = AGENTS; }
+#endif
+#if AB_V6_FLOW
+    else if (s_level == SOON || s_level == HUB) { s_level = s_back; }
+    else if (is_submenu()) { s_level = MAIN; }
+#endif
     else if (s_level == AGENTS || s_level == STYLES) { s_level = MAIN; }
     else { return; }
     ab_sfx_play(AB_SFX_BACK);
     paint();
 }
-void home() { s_level = MAIN; paint(); }
-void reset() { s_level = MAIN; s_idx_main = 0; s_idx_ag = 0; paint(); }   /* Agentes always opens on xiaozhi (the Home agent) */
+void home() { hide_approve(); s_level = MAIN; paint(); }
+void reset()
+{
+#if AB_V6_FLOW
+    for (auto &i : s_sub_idx) { i = 0; }
+#endif
+    hide_approve();
+    s_level = MAIN;
+    s_idx_main = 0;
+    s_idx_ag = 0;
+    paint();
+}
 
 void on_gesture(int dx, int dy, int dt_ms)
 {
-    if (!s_vis) { return; }
+    if (!s_vis || approve_visible()) { return; }
     const int ax = std::abs(dx), ay = std::abs(dy);
+#if AB_AGENT_OFFICE
+    if (s_level == OFFICE) {
+        if (dy >= kSwipeMin && ay > ax) { back(); }
+        else if (ax >= kSwipeMin && ax > ay) {
+            const int n = s_off_i + (dx < 0 ? 1 : -1);
+            if (n >= 0 && n < kOffN) { s_off_i = n; ab_sfx_play(AB_SFX_TICK); paint(); }
+        } else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { open(); }
+        return;
+    }
+#endif
+#if AB_V6_FLOW
+    if (s_level == SOON || s_level == HUB) {
+        if ((dy >= kSwipeMin && ay > ax) || (ax < kTapMax && ay < kTapMax && dt_ms < 700)) { back(); }
+        return;
+    }
+#endif
     if (dy >= kSwipeMin && ay > ax) { back(); }
     else if (ax >= kSwipeMin && ax > ay) { step(dx < 0 ? 1 : -1); }
     else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { open(); }
@@ -303,6 +639,11 @@ static void on_input(lv_event_t *e)
         s_p0 = p; s_t0 = lv_tick_get();
         const int rx = p.x - kC, ry = p.y - kC;
         s_bezel = s_level != CARD && (rx * rx + ry * ry) >= kBezelMin * kBezelMin;
+#if AB_V6_FLOW
+        s_bezel = s_bezel && is_selector();
+#elif AB_AGENT_OFFICE
+        s_bezel = s_bezel && s_level != OFFICE;
+#endif
         s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
     } else if (code == LV_EVENT_PRESSING && s_bezel) {
         bezel_track(p);
@@ -327,9 +668,130 @@ static void set_visible(bool v)
 }
 
 /* Home = no app in the foreground. Brookesia's own Home gesture / BOOT Home pause the app, so the ring comes back by itself. */
+#if AB_V6_FLOW
+static void gyro_poll()
+{
+    const uint32_t now = lv_tick_get();
+    float dt = s_gyro_tick ? (float)lv_tick_elaps(s_gyro_tick) / 1000.0f : 0.05f;
+    s_gyro_tick = now;
+    const float bias = sys::gyro_bias_dps(), dead = sys::gyro_dead_dps();
+    if (s_gnav.bias != bias || s_gnav.dead != dead) { ab_gyro_nav_init(&s_gnav, bias, dead); }
+    if (dt <= 0.0f || dt > 0.25f) { dt = 0.05f; }
+    const bool want = s_vis && is_selector() && !approve_visible() && !lock::locked() && sys::gyro_enabled() && sys::gyro_nav();
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    const bool ok = want && ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz);
+    const int steps = ab_gyro_nav_feed(&s_gnav, ax, ay, az, gz, dt, ok ? 1 : 0);
+    const bool tick = sys::gyro_tick();
+    if (steps > 0) { for (int i = 0; i < steps; i++) { step_ex(+1, tick); } }
+    else if (steps < 0) { for (int i = 0; i < -steps; i++) { step_ex(-1, tick); } }
+}
+#endif
 static void poll_cb(lv_timer_t *)
 {
     set_visible(s_phone && s_phone->getManager().getActiveApp() == nullptr);
+#if AB_V6_FLOW
+    gyro_poll();
+#endif
+}
+
+static lv_obj_t *s_ap_root, *s_ap_toast, *s_ap_title, *s_ap_hint, *s_ap_no_l, *s_ap_ok, *s_ap_ok_l;
+static lv_timer_t *s_ap_tm;
+
+bool approve_visible()
+{
+    return s_ap_root && !lv_obj_has_flag(s_ap_root, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void make_approve()
+{
+    s_ap_root = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_style_all(s_ap_root);
+    lv_obj_set_size(s_ap_root, 466, 466);
+    lv_obj_set_pos(s_ap_root, 0, 0);
+    lv_obj_set_style_bg_color(s_ap_root, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_ap_root, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_ap_root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_ap_root, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *img = image(s_ap_root);
+    lv_image_set_src(img, &ab_glyph[AB_GLYPH_APPROVE]);
+    lv_obj_align(img, LV_ALIGN_CENTER, 0, -70);
+    s_ap_title = txt(s_ap_root, tr(T_APPROVE), &ab_font_hanken_30, 0xFFFFFF);
+    lv_obj_align(s_ap_title, LV_ALIGN_TOP_MID, 0, 280);
+    s_ap_hint = txt(s_ap_root, tr(T_APPROVE_H), &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_set_width(s_ap_hint, 320);
+    lv_label_set_long_mode(s_ap_hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_ap_hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_ap_hint, LV_ALIGN_TOP_MID, 0, 322);
+    lv_obj_t *no = lv_button_create(s_ap_root);
+    lv_obj_set_size(no, 140, 48);
+    lv_obj_set_style_radius(no, 24, 0);
+    lv_obj_set_style_bg_color(no, lv_color_hex(0x1A2230), 0);
+    lv_obj_set_style_shadow_width(no, 0, 0);
+    lv_obj_align(no, LV_ALIGN_TOP_MID, -80, 380);
+    s_ap_no_l = txt(no, tr(T_CANCEL), &ab_font_hanken_16, 0xFFFFFF);
+    lv_obj_center(s_ap_no_l);
+    lv_obj_add_event_cb(no, [](lv_event_t *) { hide_approve(); }, LV_EVENT_CLICKED, nullptr);
+    s_ap_ok = lv_button_create(s_ap_root);
+    lv_obj_set_size(s_ap_ok, 140, 48);
+    lv_obj_set_style_radius(s_ap_ok, 24, 0);
+    lv_obj_set_style_bg_color(s_ap_ok, lv_color_hex(sys::accent()), 0);
+    lv_obj_set_style_shadow_width(s_ap_ok, 0, 0);
+    lv_obj_align(s_ap_ok, LV_ALIGN_TOP_MID, 80, 380);
+    s_ap_ok_l = txt(s_ap_ok, tr(T_APPROVE), &ab_font_hanken_16, 0x001018);
+    lv_obj_center(s_ap_ok_l);
+    lv_obj_add_event_cb(s_ap_ok, [](lv_event_t *) {
+        ab_sfx_play(AB_SFX_CONFIRM);
+        if (s_ap_toast) {
+            lv_label_set_text(s_ap_toast, tr(T_APPROVED));
+            lv_obj_remove_flag(s_ap_toast, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_ap_tm) { lv_timer_reset(s_ap_tm); }
+        else {
+            s_ap_tm = lv_timer_create([](lv_timer_t *tm) {
+                lv_timer_delete(tm); s_ap_tm = nullptr; hide_approve();
+            }, 900, nullptr);
+        }
+    }, LV_EVENT_CLICKED, nullptr);
+    s_ap_toast = txt(s_ap_root, "", &ab_font_hanken_16, 0x2EE6A6);
+    lv_obj_align(s_ap_toast, LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_add_flag(s_ap_toast, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_ap_root, LV_OBJ_FLAG_HIDDEN);
+}
+
+#if AB_V6_FLOW
+void set_approval_pending(bool pending)
+{
+    s_approval_pending = pending;
+    if (!pending && approve_visible()) { hide_approve(); }
+    if (s_ap_btn) { paint(); }
+}
+#endif
+void hide_approve()
+{
+#if AB_V6_FLOW
+    if (approve_visible()) { s_approval_pending = false; }
+    if (s_ap_btn) { lv_obj_add_flag(s_ap_btn, LV_OBJ_FLAG_HIDDEN); }
+#endif
+    if (!s_ap_root) { return; }
+    if (s_ap_tm) { lv_timer_delete(s_ap_tm); s_ap_tm = nullptr; }
+    lv_obj_add_flag(s_ap_root, LV_OBJ_FLAG_HIDDEN);
+}
+void show_approve()
+{
+    if (!s_root) { return; }
+    if (!s_ap_root) { make_approve(); }
+    hide_approve();
+#if AB_V6_FLOW
+    s_approval_pending = true;
+#endif
+    if (s_ap_title) { lv_label_set_text(s_ap_title, tr(T_APPROVE)); }
+    if (s_ap_hint) { lv_label_set_text(s_ap_hint, tr(T_APPROVE_H)); }
+    if (s_ap_no_l) { lv_label_set_text(s_ap_no_l, tr(T_CANCEL)); }
+    if (s_ap_ok_l) { lv_label_set_text(s_ap_ok_l, tr(T_APPROVE)); }
+    if (s_ap_ok) { lv_obj_set_style_bg_color(s_ap_ok, lv_color_hex(sys::accent()), 0); }
+    lv_obj_remove_flag(s_ap_root, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_ap_root);
+    if (s_ap_toast) { lv_obj_add_flag(s_ap_toast, LV_OBJ_FLAG_HIDDEN); }
 }
 
 void init(esp_brookesia::systems::phone::Phone *phone)
@@ -338,6 +800,9 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     s_phone = phone;
     /* Brookesia makes its own system screen the display's sys layer (status + navigation bars live there). The ring is created
      * on it BEFORE the lock layer: bars < ring < lock. It is never re-stacked; the lock raises itself on every show(). */
+#if AB_V6_FLOW
+    ab_gyro_nav_init(&s_gnav, sys::gyro_bias_dps(), sys::gyro_dead_dps());
+#endif
     s_root = lv_obj_create(lv_layer_sys());
     lv_obj_remove_style_all(s_root);
     lv_obj_set_size(s_root, 466, 466);
@@ -370,6 +835,18 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < kMaxStops; i++) { s_dots[i] = box(s_root, 8, 8, 0x4B5563, LV_RADIUS_CIRCLE); }
 
+#if AB_V6_FLOW
+    s_ap_btn = lv_button_create(s_root);
+    lv_obj_add_flag(s_ap_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(s_ap_btn, 44, 44);
+    lv_obj_set_style_radius(s_ap_btn, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_ap_btn, lv_color_hex(0x1A2230), 0);
+    lv_obj_set_style_shadow_width(s_ap_btn, 0, 0);
+    lv_obj_set_pos(s_ap_btn, 378, 86);
+    lv_obj_t *ap_sym = txt(s_ap_btn, LV_SYMBOL_OK, &lv_font_montserrat_22, 0x2EE6A6);
+    lv_obj_center(ap_sym);
+    lv_obj_add_event_cb(s_ap_btn, [](lv_event_t *) { show_approve(); }, LV_EVENT_CLICKED, nullptr);
+#endif
     /* agent card: the pet big, its name, what is still missing (connecting each agent is phase 3) */
     s_card = box(s_root, 466, 466, 0x000000, 0);
     s_card_img = image(s_card);
@@ -379,12 +856,40 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     s_card_st = txt(s_card, "", &ab_font_hanken_16, 0x9CA3AF);
     lv_obj_align(s_card_st, LV_ALIGN_TOP_MID, 0, 360);
     s_card_h = txt(s_card, "", &ab_font_hanken_14, 0x6B7280);
+#if AB_V6_FLOW || AB_AGENT_OFFICE
+    lv_obj_set_width(s_card_st, 320);
+    lv_label_set_long_mode(s_card_st, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_card_st, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 400);
+#else
     lv_obj_align(s_card_h, LV_ALIGN_TOP_MID, 0, 388);
+#endif
+#if AB_AGENT_OFFICE
+    static const int kStatY[4] = {224, 244, 264, 284};
+    for (int i = 0; i < 4; i++) {
+        s_stat_lbl[i] = txt(s_card, "", &ab_font_hanken_14, 0x9CA3AF);
+        lv_obj_set_pos(s_stat_lbl[i], 48, kStatY[i] - 14);
+        s_stat_row[i] = box(s_card, 220, 8, 0x1A2230, 4);
+        lv_obj_set_pos(s_stat_row[i], 123, kStatY[i]);
+        s_stat_fill[i] = box(s_stat_row[i], 80, 8, 0x2EE6A6, 4);
+        lv_obj_set_pos(s_stat_fill[i], 0, 0);
+    }
+    s_off_page = txt(s_card, "", &ab_font_hanken_16, 0x2EE6A6);
+    lv_obj_align(s_off_page, LV_ALIGN_TOP_MID, 0, 312);
+    for (int i = 0; i < kOffN; i++) {
+        s_off_dot[i] = box(s_card, 8, 8, 0x4B5563, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(s_off_dot[i], 197 + i * 18, 430);
+    }
+#endif
     lv_obj_add_flag(s_card, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_vis = false;
+#if AB_V6_FLOW
+    s_poll = lv_timer_create(poll_cb, 50, nullptr);
+#else
     s_poll = lv_timer_create(poll_cb, 100, nullptr);
+#endif
     lv_timer_t *hm = lv_timer_create([](lv_timer_t *t) {   /* one heap line for the boot log: internal DMA headroom for the panel */
         ESP_UTILS_LOGI("heap: internal free %u, largest DMA block %u, min ever %u, psram free %u",
                        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

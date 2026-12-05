@@ -19,11 +19,11 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 1. **Procedural primero:** caras, íconos, reloj y UI se dibujan con primitivas de LVGL. `scripts/check-size.sh --sources` falla si aparecen bitmaps prohibidos.
 2. **Presupuesto por partición (tabla Q, 32 MB):**
 
-| Partición | Tamaño | Presupuesto | Estado en `0.5.2` |
+| Partición | Tamaño | Presupuesto | Estado en `0.5.3` |
 |---|---|---|---|
 | bootloader (`0x0`) | 32 KiB | 28 KiB | 22.4 KiB |
 | `nvs` / `nvs_ext` | 16 KiB / 64 KiB | `nvs_ext`: 32 KiB | pocos bytes |
-| `factory` (`0x410000`, launcher) | 4,128,768 B | **2.50 MiB (2,621,440 B)** | `2,071,952 B` (79 % presupuesto, 50 % slot) |
+| `factory` (`0x410000`, launcher) | 4,128,768 B | **2.50 MiB (2,621,440 B)** | `2,044,048 B` (77 % presupuesto, 49 % slot) |
 | `ota_0` (`0x20000`) | 4,128,768 B | 3.6 MiB | firmware de agente / pruebas |
 | `assets` (`0x800000`) | 8 MiB | 4 MiB total | 2.85 MiB (modelos de voz y fuentes) |
 | `storage` (`0x1000000`) | 16 MiB | paquetes y datos locales | LittleFS montado (`#58`) |
@@ -43,7 +43,7 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 6. **Focus** *(App, con Respiración adentro)*
 7. **Caras** *(Menú — la elegida queda como Home)*
 8. **Patio** *(App — espacio compartido de todos los agentes)*
-9. **Agentes** *(Menú — 16 entradas en orden: `xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, `Meta Muse`, `Tu mascota` al final. Tocar abre oficina con Tamagotchi `Comida · Ánimo · Energía · Orden` y deslizando `Hablar · Encargos · Uso · Aprobar`; en `xiaozhi` también abre oficina y `BOOT` corto = hablar)*
+9. **Agentes** *(Menú — 16 entradas en orden: `xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, `Meta Muse`, `Tu mascota` al final. Tocar abre oficina con barras de mascota PokePET `Comida · Ánimo · Energía · Orden` y deslizando `Hablar · Encargos · Uso · Aprobar`; en `xiaozhi` también abre oficina y `BOOT` corto = hablar)*
 10. **Desktop** *(Menú — tarjeta «Sin hub» sin Mac: Emparejar Mac giro/QR, Brillo y volumen del Mac DialKit, Trackpad / Puntero, Tailscale, Terminal, Lector, Beeper, Casa Home Assistant, Entornos IA Mac/Cua)*
 11. **MCP Apps** *(Menú — Maritime y Composio como pasarelas principales conectando Google Workspace, Notion, Granola, Fathom, Firecrawl, Exa y GitHub; 0 tokens en el aparato)*
 12. **App Store** *(App — buscar e instalar apps y conectores firmados)*
@@ -78,11 +78,11 @@ Hub Tauri 2 en Mac (y luego Windows en equipo por confirmar) + controles de escr
 6. `#74` Compilación y prueba Windows del Hub Tauri 2 *(equipo de prueba por confirmar)*.
 
 ### Fase 3 — `3. Agentes` ([milestone #3](https://github.com/crafter-lab/ai-buddy-fw/milestone/3))
-Flota de agentes con oficinas, Tamagotchi, patio compartido y aprobación física universal.
+Flota de agentes con oficinas, mascota PokePET, patio compartido y aprobación física universal.
 1. `#75` Integrar y flashear rama `voice-mcp-f1` (herramientas locales `self.*` seguras) *(en curso)*.
 2. `#20` + `#21` + `#24` + `#28` + `#49` + `#50` App de Agentes, STT en host, Entornos IA e historial.
 3. `#22` + `#52` Aprobación física universal (`PermissionRequest` fail-safe) y buddy como servidor MCP (`self.*`).
-4. `#76` Oficinas de agentes con Tamagotchi (`Comida, Ánimo, Energía, Orden`), deslizar `Hablar · Encargos · Uso · Aprobar`, oficina/puerta/mascota `Meta Muse` y orden exacto de 16 entradas.
+4. `#76` Oficinas de agentes con barras de mascota PokePET (`Comida, Ánimo, Energía, Orden`), deslizar `Hablar · Encargos · Uso · Aprobar`, oficina/puerta/mascota `Meta Muse` y orden exacto de 16 entradas.
 5. `#77` App `8. Patio` (espacio compartido donde se ven todos los agentes juntos, 16 puertas incluida `Meta Muse`).
 
 ### Fase 4 — `4. App Móvil (Android -> iOS)` ([milestone #9](https://github.com/crafter-lab/ai-buddy-fw/milestone/9))
@@ -127,7 +127,7 @@ Las hojas de diseño HTML editables viven en el repositorio privado de diseño (
 
 - **Fase 1 (`1. OS Nativas`):** `design/src/flow_sheet.src.html` (`PRIMER ARRANQUE`, `APP CARAS`, `BLOQUEO`, `HOME`, `LAUNCHER · SELECTOR`, `AJUSTES`, `APROBAR`, `APPS` Focus, `RESPIRACIÓN`) y `design/src/faces_sheet.src.html`.
 - **Fase 2 (`2. Escritorio Multiplataforma`):** `design/src/flow_sheet.src.html` (`MAC (companion)`, `APPS` Trackpad/Puntero, `HOME`, `CONEXIONES`) y `desktop_hub_sheet`.
-- **Fase 3 (`3. Agentes`):** `design/src/flow_sheet.src.html` (`AGENTES`, `APP DE UN AGENTE · MODOS`, `APROBAR`, `TAMAGOTCHI`, `PATIO COMÚN`, `OFICINAS`), `design/src/offices_sheet.src.html` y `design/pets/pets.py` (incluyendo **Meta Muse** en v5).
+- **Fase 3 (`3. Agentes`):** `design/src/flow_sheet.src.html` (`AGENTES`, `APP DE UN AGENTE · MODOS`, `APROBAR`, `POKEPET`, `PATIO COMÚN`, `OFICINAS`), `design/src/offices_sheet.src.html` y `design/pets/pets.py` (incluyendo **Meta Muse** en v5).
 - **Fase 4 (`4. App Móvil`):** `design/src/flow_sheet.src.html` (`CONEXIONES`) y `mobile_android_sheet`.
 - **Fase 5 (`5. Apps Túnel`):** `design/src/flow_sheet.src.html` (`REUNIONES`, `TAILSCALE`, `USO`, `CONEXIONES`), `escuchar_sheet` y `desktop_device_sheet`.
 - **Fase 6 (`6. App Store y MCP Apps`):** `design/src/flow_sheet.src.html` (`COMPOSIO`, `APROBAR`, `CONEXIONES`), `mcp_apps_sheet` y `app_store_sheet`.

@@ -3,6 +3,7 @@
 #include "ab_audio_cap.h"
 #include "ab_escuchar_abec.h"
 #include "ab_xz.h"
+#include "ab_shot.h"
 #include "ab_xz_proto.h"
 #include <string.h>
 #include <stdio.h>
@@ -537,13 +538,16 @@ static void dbg_task(void *arg)
                 if (!strcmp(line, "xz start")) { ESP_LOGI(TAG, "serial: start"); ab_xz_start(); }
                 else if (!strcmp(line, "xz stop")) { ESP_LOGI(TAG, "serial: stop"); ab_xz_stop(); }
                 else if (!strcmp(line, "xz tap")) { ESP_LOGI(TAG, "serial: tap"); ab_xz_tap(); }
+#if CONFIG_AB_SERIAL_SHOT
+                else if (ab_shot_command(line)) { /* handled */ }
+#endif
                 else if (!strncmp(line, "fx ", 3)) { fx_cmd(line + 3); }
                 else if (!strncmp(line, "esc ", 4)) { ab_escuchar_serial_cmd(line + 4); }
                 ab_zeroize(line, sizeof line);   /* scrub any provisioned secret from RAM */
-                ab_zeroize(b, sizeof b);
                 n = 0;
             } else if (n < (int)sizeof line - 1) line[n++] = (char)b[i];
         }
+        ab_zeroize(b, sizeof b);   /* consume trailing CRLF / commands before scrubbing */
         vTaskDelay(pdMS_TO_TICKS(got ? 10 : 150));
     }
 }

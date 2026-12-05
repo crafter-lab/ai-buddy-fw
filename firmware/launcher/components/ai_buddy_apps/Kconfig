@@ -1,0 +1,3 @@
+config AB_SERIAL_SHOT
+    bool "Enable USB serial screenshot command"
+    default y

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ab_lockface.h"
 #include "ab_face_backend.h"
+#include "ab_face_fx.h"
 #include "ab_petface.h"
 #if defined(ESP_PLATFORM)
 #include "esp_log.h"
@@ -442,11 +443,12 @@ static void eyes_start(void)
     if (s_canvas || !s_face) { return; }
     if (s_kind == AB_FACE_PET) {   /* faces v4 B: the pet, drawn by code, no buffer */
         s_canvas = ab_petface_create(s_face, S, (s_fstyle == AB_STYLE_SKIN && s_skin >= 0) ? s_skin : ab_pet_mine());
-        if (s_canvas) { s_is_pet = true; ab_petface_set_accent(s_canvas, s_accent); ab_petface_set_mood(s_canvas, s_base); }
+        if (s_canvas) { ab_fx_track_face(s_canvas); s_is_pet = true; ab_petface_set_accent(s_canvas, s_accent); ab_petface_set_mood(s_canvas, s_base); }
         return;
     }
     if (s_be) {   /* backend face: its own widgets and timer, no eye canvas buffer */
         s_canvas = s_be->create(s_face, S);
+        if (s_canvas) { ab_fx_track_face(s_canvas); }
         if (s_canvas && s_be->set_style) { s_be->set_style(s_canvas, s_fstyle == AB_STYLE_GROK ? 1 : 0); }
         if (s_canvas) { s_be->set_mood(s_canvas, s_base); }
         return;
