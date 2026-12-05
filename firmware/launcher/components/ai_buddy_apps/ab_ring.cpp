@@ -315,6 +315,7 @@ static void paint()
         lv_image_set_src(s_card_img, &ab_glyph[s_level == HUB ? AB_GLYPH_HUB : s_soon_glyph]);
         lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -40);
         lv_label_set_text(s_card_name, s_level == HUB ? tr(T_R_SIN_HUB) : tr(T_R_SOON));
+        lv_obj_align(s_card_name, LV_ALIGN_TOP_MID, 0, 318);
         lv_label_set_text(s_card_st, s_level == HUB ? tr(T_R_HUB_HINT) : (s_soon_name >= 0 ? tr(s_soon_name) : ""));
         lv_label_set_text(s_card_h, tr(T_R_SOON_HINT));
         lv_label_set_text(s_name, s_level == HUB ? tr(T_R_SIN_HUB) : tr(T_R_SOON));
