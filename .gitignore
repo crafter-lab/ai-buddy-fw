@@ -83,3 +83,7 @@ firmware/launcher/bootloader_components/
 desktop-app/node_modules/
 desktop-app/src-tauri/target/
 desktop-app/src-tauri/gen/
+
+# --- Private design repo (cloned locally to see both halves together) -------
+private/
+

@@ -142,7 +142,7 @@ The first search (draft 1) found the Pana "esfera" watch face (`research/pana-co
 - **Settings > Reloj (t986u):** style **analógico | digital**, **segundos on | off** (off by default), plus face timeout, tap action (face / nothing), swipe destination (launcher), always-on on or off, brightness for always-on.
 - **Digital style (t986u, layout on 466x466):** hours and minutes stacked on the left, Montserrat SemiBold about 150 px (cap height about 108 px), column centred at x=176, hours top y=82, minutes top y=232. Right column centred at x=336: weather icon about 80x70 px at y=168 (colour allowed as an accent with a role: sun amber #FFC43D, cloud #E1E7F0), date `MM·DD` 32 px SemiBold white at y=258, temperature 32 px grey at y=306, optional seconds 22 px dark grey at y=350. Weather and temperature come **only through the bridge** (no weather API on the device); if the bridge has no data, the icon and temperature are hidden. **AOD low-power variant:** no colour icon and no temperature, digits Montserrat Regular in light grey, date in grey; everything else black. Fonts: LVGL subset of digits plus `·°:` only, to keep flash small.
 - **Portable to smartwatches:** every size is derived from the screen diameter (the 466 px numbers scale linearly), no board API inside the face module, LVGL 9 only. The same `ab_lockface.c` builds for a 410x502 watch by passing the short side as the diameter.
-- **Prototype:** `firmware/lockface/ab_lockface.{h,c}` (LVGL 9 canvas, not yet wired into the build; it implements analog clock + default/happy/tired/angry, the playful set and the digital face exist in the renders only so far) and `docs/renders/lockface/*.png` rendered by `docs/renders/lockface/render_lockface.py` with the same geometry (stills 01 to 19, `anim-*.gif` and `anim-*-strip.png`).
+- **Prototype:** `firmware/lockface/ab_lockface.{h,c}` (LVGL 9 canvas, not yet wired into the build; it implements analog clock + default/happy/tired/angry, the playful set and the digital face exist in the renders only so far) and `docs/design/lockface/*.png` rendered by `docs/design/lockface/render_lockface.py` with the same geometry (stills 01 to 19, `anim-*.gif` and `anim-*-strip.png`).
 - **License:** RoboEyes is **GPL-3.0** (`LICENSE.txt` in the upstream repo). Copying its code would make the whole firmware GPL-3.0. Our prototype is a **clean-room re-implementation of the look** (written from the README's description of shapes and moods; no RoboEyes source was read or copied). Keep it that way, or decide explicitly to license the firmware GPL-3.0.
 
 ## 4. xiaozhi coexistence with the global gesture (part B)
@@ -443,7 +443,7 @@ Parked: **Mi Band 5 via Gadgetbridge (issue #1)**; **port to an ESP32 smartwatch
 
 Everything that writes to the device stays gated by Ignacio's explicit OK per step. Orca is called only before flashing, for unclear bugs, nvs/boot/partition changes and big design decisions.
 
-**Known issue on the device today (2026-12-02):** opening "Asistente" from the 0.6 launcher boots `ota_0` (ab1 xiaozhi), and BOOT 3 s does not return to the launcher. Phase 1 removes this path (xiaozhi becomes an in-launcher app, no partition switch). Triage without writing: if "Suelta BOOT para volver al launcher" never appears after 3 s, `ota_0` is not running the ab1 patch (step B of `docs/FLASH-AND-ROLLBACK.md` is optional and separate). The proven way back is erasing `otadata` (8 KB, bootloader falls back to `factory`), only with Ignacio's explicit OK.
+**Known issue on the device today (2026-12-02):** opening "Asistente" from the 0.6 launcher boots `ota_0` (ab1 xiaozhi), and BOOT 3 s does not return to the launcher. Phase 1 removes this path (xiaozhi becomes an in-launcher app, no partition switch). Triage without writing: if "Suelta BOOT para volver al launcher" never appears after 3 s, `ota_0` is not running the ab1 patch (step B of `docs/build-flash/FLASH-AND-ROLLBACK.md` is optional and separate). The proven way back is erasing `otadata` (8 KB, bootloader falls back to `factory`), only with Ignacio's explicit OK.
 
 ---
 
@@ -483,7 +483,7 @@ Other round desktop-companion dials run on boards like ours. **UX reference only
 
 ## 14. Spike results: Brookesia 0.8 on the 1.75C (refs #4, #42)
 
-Run 2026-12-02, 20:00 to 23:00 (America/Lima). esp-brookesia `708bf2e`, ESP-IDF v6.1.1 in Docker, QEMU esp32s3 (Espressif fork). Sources: `firmware/brookesia08/`. Renders: `docs/renders/qemu-0.8/`.
+Run 2026-12-02, 20:00 to 23:00 (America/Lima). esp-brookesia `708bf2e`, ESP-IDF v6.1.1 in Docker, QEMU esp32s3 (Espressif fork). Sources: `firmware/brookesia08/`. Renders: `docs/design/qemu-0.8/`.
 
 ### 14.1 Verdict
 
@@ -537,7 +537,7 @@ A table change, because 0.8 needs about 6 MB of app slot:
 
 Any table change is a partition/boot change: Orca review before anything touches the device, and an explicit OK for every flash/erase step.
 
-**Update 2026-12-03 (Orca review of #42 and size work).** Orca recommends staying on Brookesia 0.6 on table Q for phases 1 to 3, with no R1 or R2 now; revisit only after a fully linked 0.8 real-board build (Wi-Fi, audio, `brookesia_agent_xiaozhi`) and, if it passes, reclaim space from `assets` rather than from `ota_0`. The size work on 0.6 (`docs/SIZE-REPORT.md`) shows a trimmed 0.8 still does not fit the 0x3f0000 slot: 4,762,096 B trimmed, and moving fonts and images to `assets` saves at most 0.28 MB. The 0.6 launcher with Wi-Fi is now 1.36 MB.
+**Update 2026-12-03 (Orca review of #42 and size work).** Orca recommends staying on Brookesia 0.6 on table Q for phases 1 to 3, with no R1 or R2 now; revisit only after a fully linked 0.8 real-board build (Wi-Fi, audio, `brookesia_agent_xiaozhi`) and, if it passes, reclaim space from `assets` rather than from `ota_0`. The size work on 0.6 (`docs/history/SIZE-REPORT.md`) shows a trimmed 0.8 still does not fit the 0x3f0000 slot: 4,762,096 B trimmed, and moving fonts and images to `assets` saves at most 0.28 MB. The 0.6 launcher with Wi-Fi is now 1.36 MB.
 
 ### 14.6 What the spike already proved for phase 1 (carry over to whichever base)
 

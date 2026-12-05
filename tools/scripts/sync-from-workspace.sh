@@ -10,7 +10,7 @@ for p in CMakeLists.txt main components/ai_buddy_apps tools partitions.csv sdkco
 done
 rsync -a --exclude='*.bin' --exclude='*.elf' --exclude='*.log' "$WS/docs-council/" docs/council/
 cp "$WS/dist/SHA256SUMS" "$WS/dist/IMAGE-INFO.txt" dist/
-cp "$WS/qemu-run/run.sh" "$WS/qemu-run/fbdecode.py" "$WS/qemu-run/pt-qemu.csv" qemu/
+cp "$WS/qemu-run/run.sh" "$WS/qemu-run/fbdecode.py" "$WS/qemu-run/pt-qemu.csv" tools/qemu/
 X="$WS/work/xiaozhi-175c-es-ab1"
 rm -f firmware/xiaozhi/0001-*.patch; git -C "$X" format-patch -1 -o "$PWD/firmware/xiaozhi" >/dev/null
-echo "synced from $WS (bridge/ is copied by hand from the box: see docs/BRIDGE.md)"
+echo "synced from $WS (bridge/ is copied by hand from the box: see docs/hardware/BRIDGE.md)"

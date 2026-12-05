@@ -50,7 +50,7 @@ env -u OVERLAY -u YLITE_BL "$B/work/wtbuild.sh" "$WT" speca-default
 env -u OVERLAY YLITE_BL=1 "$B/work/wtbuild.sh" "$WT" speca-ylite -DAB_ENABLE_ASSISTANT=1 -DAB_BOOT_YLITE=1
 env -u OVERLAY -u YLITE_BL "$B/work/wtbuild.sh" "$WT" speca-pwr -DAB_PWR_SENSE=1
 env -u OVERLAY -u YLITE_BL "$B/work/wtqemu.sh" "$WT" speca-default 480
-bash "$WT/scripts/check-size.sh" "$B/work/wtq-speca-default/build/esp-brookesia.bin" factory
+bash "$WT/tools/scripts/check-size.sh" "$B/work/wtq-speca-default/build/esp-brookesia.bin" factory
 ```
 
 In the IDF container, run `xtensa-esp32s3-elf-nm -C`, `xtensa-esp32s3-elf-objdump -Cd` and `xtensa-esp32s3-elf-objdump -s` on each `/w/work/wt-speca-*/build/esp-brookesia.elf`. Check the bootloader ELF/map too for the opt-in hook. Xtensa may load the address and value with `l32r`. Resolve the pool entries and show their use by the store. Little-endian values are `50 80 00 60` and `01 0A 1E AB`.
@@ -93,4 +93,4 @@ Run x9 invocations in the container. For A7 use the **same label and flash file*
 - Y-lite assumes ordinary third-party applications and recoverable flash. Full-image admission and active protection against firmware that modifies the bootloader or factory are separate work.
 - Out of scope: board access by the builder, flashing, changes to table Q or default app registration, PMU register writes, changing the power-state UI, third-party firmware tests, Store implementation, TLS/PSRAM tuning (#43), power measurement targets (#46), and gyro calibration (#47).
 
-See [the x9 results](../QEMU-X9-RESULTS.md) and [the roadmap](../ROADMAP.md).
+See [the x9 results](../history/QEMU-X9-RESULTS.md) and [the roadmap](../plan/ROADMAP.md).

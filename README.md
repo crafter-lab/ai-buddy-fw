@@ -24,21 +24,21 @@ Made by [Ignacio Velásquez (TheVeller)](https://github.com/TheVeller).
 
 [![Launcher](https://img.shields.io/badge/launcher-0.4.2-2ee6a4?style=flat-square&labelColor=111111)](CHANGELOG.md) [![Board](https://img.shields.io/badge/board-ESP32--S3%20AMOLED%201.75C-111111?style=flat-square)](https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm) [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.5-111111?style=flat-square)](https://github.com/espressif/esp-idf) [![LVGL](https://img.shields.io/badge/LVGL-9.5-111111?style=flat-square)](https://lvgl.io) [![License](https://img.shields.io/badge/license-MIT-047857?style=flat-square&labelColor=111111)](LICENSE)
 
-[Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Build](docs/BUILD.md) · [QEMU](docs/QEMU.md) · [Flash and rollback](docs/FLASH-AND-ROLLBACK.md)
+[Roadmap](docs/plan/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Build](docs/build-flash/BUILD.md) · [QEMU](docs/build-flash/QEMU.md) · [Flash and rollback](docs/build-flash/FLASH-AND-ROLLBACK.md)
 
 ### Compatible with
 
 <p>
-<img src="docs/assets/logos/xiaozhi.png" height="28" alt="xiaozhi.me">
+<img src="docs/design/assets/logos/xiaozhi.png" height="28" alt="xiaozhi.me">
 &nbsp;
-<img src="docs/assets/logos/open-meteo.png" height="28" alt="Open-Meteo">
+<img src="docs/design/assets/logos/open-meteo.png" height="28" alt="Open-Meteo">
 &nbsp;
-<img src="docs/assets/logos/ipwhois.png" height="28" alt="ipwho.is">
+<img src="docs/design/assets/logos/ipwhois.png" height="28" alt="ipwho.is">
 </p>
 
 Voice is built to talk to [xiaozhi.me](https://xiaozhi.me). The on-device UI is in, but the live round trip is still in testing on the device. Timezone comes from [ipwho.is](https://ipwho.is). Weather comes from [Open-Meteo](https://open-meteo.com).
 
-<img src="docs/screens/0.4.2/hero.png" width="900" alt="AI Buddy OS in QEMU: lock face, ring launcher, digital clock with weather, voice, and Música">
+<img src="docs/design/0.4.2/hero.png" width="900" alt="AI Buddy OS in QEMU: lock face, ring launcher, digital clock with weather, voice, and Música">
 
 <em>Every still and GIF on this page is a real framebuffer frame from the QEMU harness, cropped to the 466 × 466 round panel. Not a mockup.</em>
 
@@ -61,17 +61,17 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 | Wi-Fi that survives phone hotspots | WPA2 and WPA3 (SAE H2E), hidden networks, hotspots that sleep, maximum TX power, and clear error text. Logs show reason codes, never network names. |
 | Two languages | Español (default) and English, chosen in **Ajustes > Idioma**. All text lives in one table, `ab_strings.def`. The choice survives a reboot. |
 | Música | Play, pause, previous, and next, with built-in tunes rendered by a small synth. No files and no network. When voice is active it takes the speaker. |
-| Small by rule | Procedural art first. `scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget. |
+| Small by rule | Procedural art first. `tools/scripts/check-size.sh` fails the build on a new bitmap array or an image over the 1.75 MiB budget. |
 
 ## 🖼️ Screens
 
 <div align="center">
 
-<img src="docs/screens/0.4.2/face.gif" width="260" alt="Lock face looking around, winking, and smiling">
+<img src="docs/design/0.4.2/face.gif" width="260" alt="Lock face looking around, winking, and smiling">
 &nbsp;
-<img src="docs/screens/0.4.2/ring.gif" width="260" alt="Ring launcher turning through Ajustes, Reloj, Caras, Echo, Agentes, and Música">
+<img src="docs/design/0.4.2/ring.gif" width="260" alt="Ring launcher turning through Ajustes, Reloj, Caras, Echo, Agentes, and Música">
 &nbsp;
-<img src="docs/screens/0.4.2/voice.gif" width="260" alt="Voice states: connecting, listening, thinking, and speaking">
+<img src="docs/design/0.4.2/voice.gif" width="260" alt="Voice states: connecting, listening, thinking, and speaking">
 
 <em>Face, ring, and voice, animated from the QEMU tour of launcher 0.4.2.</em>
 
@@ -79,21 +79,21 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 
 | Lock screen | Ring launcher | Clock and weather |
 |:---:|:---:|:---:|
-| <img src="docs/screens/0.4.2/lock-face.png" width="240" alt="Lock face with two rounded eyes and a page of dots"> | <img src="docs/screens/0.4.2/ring.png" width="240" alt="Ring launcher stopped on Ajustes"> | <img src="docs/screens/0.4.2/digital-weather.png" width="240" alt="Digital clock at 07:29 with 19 degrees and a sun-behind-cloud icon"> |
+| <img src="docs/design/0.4.2/lock-face.png" width="240" alt="Lock face with two rounded eyes and a page of dots"> | <img src="docs/design/0.4.2/ring.png" width="240" alt="Ring launcher stopped on Ajustes"> | <img src="docs/design/0.4.2/digital-weather.png" width="240" alt="Digital clock at 07:29 with 19 degrees and a sun-behind-cloud icon"> |
 | The face blinks, looks around, and changes mood. Swipe sideways for the analog clock, the digital clock, and usage. | Swipe, or slide a finger along the bezel. **Agentes** opens a second ring. | Time from SNTP. Timezone and weather from your IP address, with Arequipa as the fallback. |
 
 | Voice | Música | Idioma |
 |:---:|:---:|:---:|
-| <img src="docs/screens/0.4.2/voice-listening.png" width="240" alt="Face in the listening state, eyes open, label Escuchando"> | <img src="docs/screens/0.4.2/music.png" width="240" alt="Música playing Himno de la Alegría"> | <img src="docs/screens/0.4.2/language.png" width="240" alt="Idioma settings with Español selected"> |
+| <img src="docs/design/0.4.2/voice-listening.png" width="240" alt="Face in the listening state, eyes open, label Escuchando"> | <img src="docs/design/0.4.2/music.png" width="240" alt="Música playing Himno de la Alegría"> | <img src="docs/design/0.4.2/language.png" width="240" alt="Idioma settings with Español selected"> |
 | The face listens, thinks, and speaks with the assistant's emotion. Tap to cut in. Swipe down to hang up. | A small player with built-in public-domain tunes. BOOT toggles play while the player is open. | Español or English. Every screen follows the choice. |
 
 <div align="center">
 
-<img src="docs/screens/0.4.2/sheet-lang.png" width="900" alt="Español and English: Idioma, Language, Settings, and Music">
+<img src="docs/design/0.4.2/sheet-lang.png" width="900" alt="Español and English: Idioma, Language, Settings, and Music">
 
 <em>The same screens in Español and English. The language setting is stored in nvs_ext and survives a reboot.</em>
 
-<img src="docs/screens/0.4.2/sheet-voice.png" width="900" alt="Voice sequence: Conectando, Escuchando, Pensando, and Hablando">
+<img src="docs/design/0.4.2/sheet-voice.png" width="900" alt="Voice sequence: Conectando, Escuchando, Pensando, and Hablando">
 
 <em>Voice states on the face. Connecting, listening, thinking, and speaking.</em>
 
@@ -103,12 +103,12 @@ Everything you see is drawn in code at runtime: the face, the icons, the clock, 
 
 | | Name | Role | Status |
 |---|---|---|---|
-| <img src="docs/assets/logos/surface-lock.png" width="20" alt=""> | Lock face | Idle face, clocks, usage, and always-on | In 0.4.2 |
-| <img src="docs/assets/logos/surface-ring.png" width="20" alt=""> | Ring launcher | One-finger app ring and the Agentes sub-ring | In 0.4.2 |
-| <img src="docs/assets/logos/surface-voice.png" width="20" alt=""> | Voice | Native xiaozhi.me client on the face. The UI is in; the live round trip is not confirmed on hardware yet. | In testing on device |
-| <img src="docs/assets/logos/surface-music.png" width="20" alt=""> | Música | Built-in synth player, shared speaker | In 0.4.2 |
-| <img src="docs/assets/logos/surface-bridge.png" width="20" alt=""> | Voice bridge | Host MCP server so the assistant can leave errands for desktop agents | Sources in this repo |
-| <img src="docs/assets/logos/surface-qemu.png" width="20" alt=""> | QEMU harness | Scripted UI tour and framebuffer-to-PNG checks before a flash | Sources in this repo |
+| <img src="docs/design/assets/logos/surface-lock.png" width="20" alt=""> | Lock face | Idle face, clocks, usage, and always-on | In 0.4.2 |
+| <img src="docs/design/assets/logos/surface-ring.png" width="20" alt=""> | Ring launcher | One-finger app ring and the Agentes sub-ring | In 0.4.2 |
+| <img src="docs/design/assets/logos/surface-voice.png" width="20" alt=""> | Voice | Native xiaozhi.me client on the face. The UI is in; the live round trip is not confirmed on hardware yet. | In testing on device |
+| <img src="docs/design/assets/logos/surface-music.png" width="20" alt=""> | Música | Built-in synth player, shared speaker | In 0.4.2 |
+| <img src="docs/design/assets/logos/surface-bridge.png" width="20" alt=""> | Voice bridge | Host MCP server so the assistant can leave errands for desktop agents | Sources in this repo |
+| <img src="docs/design/assets/logos/surface-qemu.png" width="20" alt=""> | QEMU harness | Scripted UI tour and framebuffer-to-PNG checks before a flash | Sources in this repo |
 
 ## 🚫 What it is not
 
@@ -147,7 +147,7 @@ AI Buddy OS is designed and built by **Ignacio Velásquez (TheVeller)**. It stan
 | [Open-Meteo](https://open-meteo.com) | Current weather, no API key | Open data |
 | [ipwho.is](https://ipwho.is) | IP geolocation and timezone | Public API |
 
-Pinned versions and what is vendored live in [docs/UPSTREAMS.md](docs/UPSTREAMS.md).
+Pinned versions and what is vendored live in [docs/hardware/UPSTREAMS.md](docs/hardware/UPSTREAMS.md).
 
 ## 📊 Status
 
@@ -161,7 +161,7 @@ Launcher **0.4.2** is built, clean in QEMU, and flashed to the `factory` slot. T
 | Mac companion app, BLE pairing | Next |
 | More apps (breathing, terminal, reader) | Later, see the roadmap |
 
-The phase plan is in [docs/ROADMAP.md](docs/ROADMAP.md). The companion will keep tokens in the Keychain, and any outside action will need a tap on the device.
+The phase plan is in [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md). The companion will keep tokens in the Keychain, and any outside action will need a tap on the device.
 
 ## 🚀 Quick start
 
@@ -170,17 +170,17 @@ You need Docker. The build uses the `espressif/idf:v5.5.5` image, so you do not 
 ```sh
 git clone https://github.com/crafter-lab/ai-buddy-fw.git
 cd ai-buddy-fw
-scripts/wtbuild.sh "$PWD" main          # firmware image + size check
-scripts/wtq3.sh "$PWD" demo 480         # same sources in QEMU, frames decoded to PNG
+tools/scripts/wtbuild.sh "$PWD" main          # firmware image + size check
+tools/scripts/wtq3.sh "$PWD" demo 480         # same sources in QEMU, frames decoded to PNG
 ```
 
-Details are in [docs/QEMU.md](docs/QEMU.md).
+Details are in [docs/build-flash/QEMU.md](docs/build-flash/QEMU.md).
 
-To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. The OS lives in the `factory` slot at `0x410000`. Back up the whole flash before you write anything.
+To flash, read [docs/build-flash/FLASH-AND-ROLLBACK.md](docs/build-flash/FLASH-AND-ROLLBACK.md) first. The OS lives in the `factory` slot at `0x410000`. Back up the whole flash before you write anything.
 
 ## 🛠️ Tech Stack
 
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.5-000000?style=for-the-badge)](https://github.com/espressif/esp-idf) [![LVGL](https://img.shields.io/badge/LVGL-9.5-111111?style=for-the-badge)](https://lvgl.io) [![ESP-Brookesia](https://img.shields.io/badge/ESP--Brookesia-0.6-111111?style=for-the-badge)](https://github.com/espressif/esp-brookesia) [![QEMU](https://img.shields.io/badge/QEMU-xtensa-111111?style=for-the-badge)](docs/QEMU.md) [![Docker](https://img.shields.io/badge/Docker-espressif%2Fidf-111111?style=for-the-badge)](https://hub.docker.com/r/espressif/idf)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.5-000000?style=for-the-badge)](https://github.com/espressif/esp-idf) [![LVGL](https://img.shields.io/badge/LVGL-9.5-111111?style=for-the-badge)](https://lvgl.io) [![ESP-Brookesia](https://img.shields.io/badge/ESP--Brookesia-0.6-111111?style=for-the-badge)](https://github.com/espressif/esp-brookesia) [![QEMU](https://img.shields.io/badge/QEMU-xtensa-111111?style=for-the-badge)](docs/build-flash/QEMU.md) [![Docker](https://img.shields.io/badge/Docker-espressif%2Fidf-111111?style=for-the-badge)](https://hub.docker.com/r/espressif/idf)
 
 | Layer | Choice |
 |---|---|
@@ -191,22 +191,23 @@ To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. T
 | Voice | xiaozhi websocket v1, Opus 16 kHz |
 | Weather | ipwho.is and Open-Meteo |
 | Build | Docker image `espressif/idf:v5.5.5` |
-| Harness | `qemu-system-xtensa`, scripts in `scripts/` and `qemu/` |
+| Harness | `qemu-system-xtensa`, scripts in `tools/scripts/` and `tools/qemu/` |
 
 ### Requirements
 
 - Docker, for both the firmware build and the QEMU image
 - A Waveshare ESP32-S3-Touch-AMOLED-1.75C if you want to flash a real device
-- Read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) before any write to flash
+- Read [docs/build-flash/FLASH-AND-ROLLBACK.md](docs/build-flash/FLASH-AND-ROLLBACK.md) before any write to flash
 
 ## 📚 Documentation
 
-- [docs/ROADMAP.md](docs/ROADMAP.md) approved phase plan
-- [docs/BUILD.md](docs/BUILD.md) build with Docker `espressif/idf:v5.5.5`
-- [docs/QEMU.md](docs/QEMU.md) QEMU harness
-- [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) flash and rollback procedures
-- [docs/UPSTREAMS.md](docs/UPSTREAMS.md) pinned upstreams and what is vendored
-- [docs/BRIDGE.md](docs/BRIDGE.md) voice bridge
+- [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md) approved phase plan
+- [docs/plan/PLAN.md](docs/plan/PLAN.md) full plan, step by step
+- [docs/build-flash/BUILD.md](docs/build-flash/BUILD.md) build with Docker `espressif/idf:v5.5.5`
+- [docs/build-flash/QEMU.md](docs/build-flash/QEMU.md) QEMU harness
+- [docs/build-flash/FLASH-AND-ROLLBACK.md](docs/build-flash/FLASH-AND-ROLLBACK.md) flash and rollback procedures
+- [docs/hardware/UPSTREAMS.md](docs/hardware/UPSTREAMS.md) pinned upstreams and what is vendored
+- [docs/hardware/BRIDGE.md](docs/hardware/BRIDGE.md) voice bridge
 - [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 🗂️ Repository map
@@ -214,11 +215,14 @@ To flash, read [docs/FLASH-AND-ROLLBACK.md](docs/FLASH-AND-ROLLBACK.md) first. T
 ```
 firmware/launcher/     the OS: main/, components/ai_buddy_apps/, tools/, tests/
 firmware/partitions/   partition table Q (32 MB)
-qemu/                  QEMU run script, framebuffer decoder, harness patch
+desktop-app/           the Mac hub: Tauri 2, Rust, menu bar, BLE
 bridge/                MCP bridge that lets the assistant leave errands for desktop agents
+mobile/                Android/iOS app (planned, Fase 4)
+tools/qemu/            QEMU run script, framebuffer decoder, harness patches
+tools/scripts/         build, QEMU, and size-check scripts
+tools/host-preview/    host-side face preview
 dist/                  SHA256SUMS and IMAGE-INFO.txt for each image (binaries go to Releases)
-docs/                  roadmap, build, QEMU, flash and rollback, upstreams, screens
-scripts/               build, QEMU, and size-check scripts
+docs/                  vision, plan, decisions, design, hardware, build-flash, history
 ```
 
 ## ⛔ What this repo never holds
@@ -232,9 +236,9 @@ It also holds no code, art, or binaries from third-party devices that were used 
 
 ## 🤝 Contributing
 
-Issues and pull requests are welcome, especially for docs, QEMU coverage, and size budget. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ROADMAP.md](docs/ROADMAP.md) first.
+Issues and pull requests are welcome, especially for docs, QEMU coverage, and size budget. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md) first.
 
-Two rules matter more than the rest: draw UI in code instead of shipping bitmaps, and do not write to the device without a clear go-ahead. Run `scripts/check-size.sh` and the QEMU harness before you open a PR.
+Two rules matter more than the rest: draw UI in code instead of shipping bitmaps, and do not write to the device without a clear go-ahead. Run `tools/scripts/check-size.sh` and the QEMU harness before you open a PR.
 
 ## 📄 License
 

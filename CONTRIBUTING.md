@@ -1,6 +1,6 @@
 # Contribuir
 
-Gracias por mirar. Este repo es firmware para una placa concreta (Waveshare ESP32-S3-Touch-AMOLED-1.75C, 32 MB). Lee antes `docs/ROADMAP.md` (fases y "Reglas del proyecto") y `docs/BUILD.md`.
+Gracias por mirar. Este repo es firmware para una placa concreta (Waveshare ESP32-S3-Touch-AMOLED-1.75C, 32 MB). Lee antes `docs/plan/ROADMAP.md` (fases y "Reglas del proyecto") y `docs/build-flash/BUILD.md`.
 
 ## Regla de oro: procedural primero, tamaño siempre
 
@@ -28,8 +28,8 @@ La tabla de particiones no se cambia sin una decisión explícita (issue #42).
 ## Comprobaciones antes de abrir un PR
 
 ```sh
-scripts/check-size.sh --sources                          # ningún bitmap C nuevo
-scripts/check-size.sh firmware/launcher/build/esp-brookesia.bin factory   # tamaño vs presupuesto
+tools/scripts/check-size.sh --sources                          # ningún bitmap C nuevo
+tools/scripts/check-size.sh firmware/launcher/build/esp-brookesia.bin factory   # tamaño vs presupuesto
 ```
 
 Incluye en el PR el tamaño de la imagen **antes y después** (`idf.py size`, `size-components` o `size-files` dicen de dónde viene).
@@ -38,6 +38,6 @@ Incluye en el PR el tamaño de la imagen **antes y después** (`idf.py size`, `s
 
 - Toda imagen se prueba en QEMU antes de proponer un flash (`qemu/`). Nada escribe en el aparato sin OK explícito de Ignacio, un paso a la vez.
 - Nada de secretos, SSID, registros serie, volcados de flash ni binarios de terceros en el repo (es público, licencia MIT). Corre `gitleaks` antes de cada push.
-- Otros productos son solo referencia de uso: no se copia código, arte ni binarios de terceros sin licencia compatible (ver `docs/ROADMAP.md`).
+- Otros productos son solo referencia de uso: no se copia código, arte ni binarios de terceros sin licencia compatible (ver `docs/plan/ROADMAP.md`).
 - Commits que mencionan la issue (`refs #N`); sin push forzado.
 - Licencias de terceros: cada fuente o componente nuevo se anota en `firmware/launcher/components/ai_buddy_apps/THIRD_PARTY.md`.

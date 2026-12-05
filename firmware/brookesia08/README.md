@@ -32,4 +32,4 @@ docker run --rm -v "$PWD":/w -w /w espressif/idf:v6.1.1 bash /w/qrun-gdb.sh 600 
 python3 qemu/fbdecode.py qemu-out/qemu-run.log out --swap
 ```
 
-Results and verdict: `docs/OS-BASE-SPEC.md` section 14. Renders: `docs/renders/qemu-0.8/`.
+Results and verdict: `docs/hardware/OS-BASE-SPEC.md` section 14. Renders: `docs/design/qemu-0.8/`.

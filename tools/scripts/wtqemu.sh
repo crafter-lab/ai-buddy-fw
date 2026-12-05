@@ -9,7 +9,7 @@ rsync -a --delete $R/components/ai_buddy_apps/ $W/components/ai_buddy_apps/; rsy
 cp $R/version.txt $W/ 2>/dev/null || true
 cp $R/sdkconfig.defaults $W/sdkconfig.defaults; [ -f $R/sdkconfig.defaults.opt ] && cat $R/sdkconfig.defaults.opt >> $W/sdkconfig.defaults || true
 [ -n "$OVERLAY" ] && rsync -a $OVERLAY/ $W/ || true
-(cd $W && patch -p1 --no-backup-if-mismatch < $WT/qemu/launcher-lock21-qemu-harness.patch) || { echo "HARNESS PATCH FAILED: adapt qemu/launcher-lock21-qemu-harness.patch to your changes (see work/wtq-$L)"; exit 3; }
+(cd $W && patch -p1 --no-backup-if-mismatch < $WT/tools/qemu/launcher-lock21-qemu-harness.patch) || { echo "HARNESS PATCH FAILED: adapt tools/qemu/launcher-lock21-qemu-harness.patch to your changes (see work/wtq-$L)"; exit 3; }
 rm -rf $W/bootloader_components; [ -n "$YLITE_BL" ] && cp -R $R/ylite/bootloader_components $W/bootloader_components || true
 rm -f $W/sdkconfig; mkdir -p $HOME/build/ai-buddy-fw/qemu-run
 FL="$*"

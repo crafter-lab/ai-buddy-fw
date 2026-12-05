@@ -18,4 +18,4 @@ FL="$*"
 docker run --rm -v $HOME/build/ai-buddy-fw:/w -w /w/work/wt-$L espressif/idf:v5.5.5 bash -lc "source /opt/esp/idf/export.sh >/dev/null 2>&1 && idf.py set-target esp32s3 >/dev/null 2>&1 && idf.py $FL build 2>&1 | tail -25" > $B/size/wt-$L-build.log 2>&1 || true
 tail -6 $B/size/wt-$L-build.log
 IMG=$W/build/esp-brookesia.bin; [ -f $IMG ] || { echo "BUILD FAILED, see $B/size/wt-$L-build.log"; exit 1; }
-ls -l $IMG; shasum -a 256 $IMG; bash $WT/scripts/check-size.sh $IMG factory; bash $WT/scripts/check-size.sh --sources
+ls -l $IMG; shasum -a 256 $IMG; bash $WT/tools/scripts/check-size.sh $IMG factory; bash $WT/tools/scripts/check-size.sh --sources

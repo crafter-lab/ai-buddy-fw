@@ -36,11 +36,11 @@ git am /path/to/ai-buddy-fw/firmware/xiaozhi/0001-*.patch
 cp /path/to/ai-buddy-fw/firmware/xiaozhi/partitions-v2-ai-buddy-32m.csv partitions/v2/ai-buddy-32m.csv
 docker run --rm -v "$PWD":/w -w /w espressif/idf:v6.1.1 bash -lc '
   source /opt/esp/idf/export.sh &&
-  python scripts/release.py esp32-s3-touch-amoled-1.75 -c config-aibuddy.json'
+  python tools/scripts/release.py esp32-s3-touch-amoled-1.75 -c config-aibuddy.json'
 ```
 
 `config-aibuddy.json` (added by the patch) selects the 1.75C board, 32 MB flash and partition table Q.
-The exact `release.py` invocation was reconstructed from the repo layout; confirm against `scripts/release.py --help`.
+The exact `release.py` invocation was reconstructed from the repo layout; confirm against `tools/scripts/release.py --help`.
 
 **Do not use `idf.py flash` or any `merged-binary.bin`**: on table Q, IDF would put `xiaozhi.bin` in `factory` (0x410000).
 Flash offsets are always given by hand (docs/FLASH-AND-ROLLBACK.md).

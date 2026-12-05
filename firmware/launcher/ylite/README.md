@@ -1,6 +1,6 @@
 # Y-lite bootloader hook (opt-in)
 
-`ylite/bootloader_components/ab_exit` is the #8 "universal PWR exit" hook (`docs/QEMU-X9-RESULTS.md`).
+`ylite/bootloader_components/ab_exit` is the #8 "universal PWR exit" hook (`docs/history/QEMU-X9-RESULTS.md`).
 ESP-IDF links every component found in `<project>/bootloader_components/` into the 2nd stage bootloader, so the hook is kept **outside** that folder:
 a plain `idf.py build` of the launcher produces the plain bootloader. To build the Y-lite bootloader on purpose:
 

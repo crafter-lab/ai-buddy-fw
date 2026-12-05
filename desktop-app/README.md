@@ -1,6 +1,6 @@
 # AI Buddy Hub (`desktop-app/`, Tauri 2)
 
-Aplicación multiplataforma (**macOS → Windows → Android → iOS**) basada en **Tauri 2** (núcleo Rust + UI web ligera). Centraliza la conexión con el aparato AI Buddy y agrupa todas las apps túnel como módulos enchufables (`docs/hub-architecture.md`).
+Aplicación multiplataforma (**macOS → Windows → Android → iOS**) basada en **Tauri 2** (núcleo Rust + UI web ligera). Centraliza la conexión con el aparato AI Buddy y agrupa todas las apps túnel como módulos enchufables (`docs/design/hub-architecture.md`).
 
 ## Qué incluye en 0.5.2
 - **Supervisión de sidecar:** arranca y vigila `~/build/escuchar-bridge/bridge.py` (reinicia en 2 s si muere) + Login Item (`tauri-plugin-autostart`).

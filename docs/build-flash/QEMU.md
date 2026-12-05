@@ -5,7 +5,7 @@ before asking for a flash OK. This is how the 0.3.0-base stack overflow was repr
 
 ## Files
 - `qemu/run.sh <build_dir_rel_to_/w> <seconds> <out_name> [app.bin]`: builds a 16 MB flash image (bootloader + `pt-qemu.bin` + app at 0x410000 = factory) and runs QEMU headless with octal PSRAM (`PSRAM=8M` default). Output goes to `/w/qemu-run/<out_name>`.
-- `qemu/x8/`: #8 boot-selection tests (`docs/QEMU-X8-RESULTS.md`).
+- `tools/qemu/x8/`: #8 boot-selection tests (`docs/history/QEMU-X8-RESULTS.md`).
 - `qemu/pt-qemu.csv`: partition table used by QEMU (16 MB flash).
 - `qemu/fbdecode.py`: decodes framebuffer dumps the harness prints to the log into PNGs.
 - `qemu/launcher-lock2-qemu-harness.patch` (current, applies on `firmware/launcher` with `patch -p1`; older ones: `launcher-lock1-...`, `launcher-qemu-harness.patch`): adds a virtual 466x466 RGB565 LVGL display, scripted touch scenario (`main/ab_qemu.*`), skipping PMU/Wi-Fi.
