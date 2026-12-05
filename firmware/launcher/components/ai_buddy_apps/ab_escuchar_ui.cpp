@@ -34,6 +34,13 @@ static uint32_t s_t0, s_last_start_seq, s_last_drift_tick;
 static int s_drift_idx;
 static bool s_drag, s_prev_rec;
 
+#if CONFIG_AB_SERIAL_SHOT
+extern "C" bool ab_shot_pin_visible()
+{
+    return s_pin_box && !lv_obj_has_flag(s_pin_box, LV_OBJ_FLAG_HIDDEN);
+}
+#endif
+
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 
 static void place_top_dot(int idx)
