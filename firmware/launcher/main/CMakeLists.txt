@@ -5,8 +5,8 @@ endif()
 idf_component_register(
     SRCS ${MAIN_SRCS}
     INCLUDE_DIRS ".")
-# 0.5.5: the project default log level is WARN; our own telemetry and serial tooling stay at INFO
-target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=3 ESP_UTILS_CONF_LOG_LEVEL=1)
+# 0.5.5: the project default log level is WARN; our own telemetry, serial tooling and check-failure logs stay on
+target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=3 ESP_UTILS_CONF_LOG_LEVEL=1 ESP_UTILS_CONF_CHECK_HANDLE_METHOD=1)
 if(AB_QEMU)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_QEMU=1)
     if(AB_FACE_GALLERY)   # faces v4: only the face gallery (16 eyes + 12 pet), for the 1:1 sheet comparison
