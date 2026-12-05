@@ -27,8 +27,8 @@ idf_component_register(
                   esp_driver_gpio esp_driver_i2c esp_timer esp_http_client mbedtls hal bt esp_rom joltwallet__littlefs
     WHOLE_ARCHIVE
 )
-option(AB_V6_FLOW "Enable the v6 launcher menus and gyroscope navigation" OFF)
-option(AB_AGENT_OFFICE "Open agent offices from the agent selector" OFF)
+option(AB_V6_FLOW "Enable the v6 launcher menus and gyroscope navigation" ON)
+option(AB_AGENT_OFFICE "Open agent offices from the agent selector" ON)
 foreach(feature AB_V6_FLOW AB_AGENT_OFFICE)
     if(${feature})
         target_compile_definitions(${COMPONENT_LIB} PUBLIC ${feature}=1)
