@@ -87,3 +87,5 @@ desktop-app/src-tauri/gen/
 # --- Private design repo (cloned locally to see both halves together) -------
 private/
 
+# --- Private planning sheets (Watt/puck.js art, never push) ---
+design-private/
