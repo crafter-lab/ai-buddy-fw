@@ -20,6 +20,7 @@ typedef struct {
     uint32_t synced_chunks;
     uint32_t http_errors;
     bool bridge_set;
+    int8_t bridge_health;   /* -1=unset, 0=unreachable/down, 1=bridge /v1/health OK */
     char bridge_url[64];
 } ab_esc_store_stats_t;
 

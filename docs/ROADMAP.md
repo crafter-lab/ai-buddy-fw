@@ -52,12 +52,32 @@ Las ideas no tienen copyright: las reimplementamos en limpio, con nuestro códig
 
 En QEMU, Watt arrancó desde `ota_0` bajo nuestra tabla Q (FreeRTOS en idle, sin pánico ni reinicio). Eso no cambia la licencia: no es un paquete publicable del Store salvo permiso expreso del autor, y jamás se sube su binario a este repo.
 
-## Estado actual (2026-12-04)
+## Estado actual (2026-12-05)
 
-- En `factory` está el launcher **0.4.9** (`ai-buddy-launcher-0.4.9`, 1,80 MB de 4,13 MB; tag local `checkpoint-20261204-resources`). Base entregada: anillo, Agentes, Música, idioma, Wi-Fi, reloj y clima, xiaozhi estable (se llama con BOOT, nunca se abre solo), caras v4, **selector de estilo de cara** (v4 por defecto, Grok Bot, mascota propia y una piel por agente; clave `face_style` en nvs_ext), piel de Meta Muse (Jolly) 48×48 con aura, sonidos del anillo v2, telemetría `AbPerf v2` (`draw`/`flush`/RAM/DMA) y optimización de recursos (mínimo interno 101 KB en reposo / 94,6 KB en voz activa, DMA 90 KB, `grok_think` 32 fps, `v4_talk` 18 fps, `0 E i2s_common`).
+- **0.4.9 (`checkpoint-20261204-resources`, 1,80 MB):** optimización de recursos (DMA interno 2×24 filas, halo A8 SDF, `AbPerf v2`, mínimo interno 101 KB en reposo / 94,6 KB en voz activa, `0 E i2s_common`).
+- **0.5.0 (`checkpoint-20261204-escuchar`, 2,07 MB):** BLE NimBLE (Omi audio + NUS + LE SC passkey), `ab_audio_cap`, `ABEC` v1, LittleFS `storage` (16 MiB, tope 14 MiB), subida HTTP LAN HMAC, banner «Estoy grabando» y punto rojo con deriva en `lv_layer_sys()`.
+- **0.5.1 (`checkpoint-20261204-escuchar-051`, 2,07 MB):** hotfix Opus (`out_len >= 180` en búfer 256 B) y recorte RAM opción A (`draw_buf` 20 filas, Wi-Fi 6/4, BA 4/4) → mínimo interno real `49,260 B` (> 45 KB meta) con BLE activo + Opus Codec 21 + LittleFS + HTTP LAN; drenado offline validado con sesiones reales (`9b93` 23 s y `1a40` 7 min 13 s, 87/87 chunks).
+- **0.5.2 (`checkpoint-20261205-escuchar-052`, 2,07 MB, activa en `factory 0x410000`):** pantalla Escuchar muestra estado del puente (`/v1/health` OK/caído) y cola pendiente en LittleFS manteniendo «Estoy grabando» y punto rojo; supresión del transitorio inicial de 200 ms del ES7210 y ganancia PGA +34,5 dB; telemetría `esc status` con `br=` y `batt=`.
+- **Decisión de hoy (2026-12-05): App de escritorio multiplataforma (`desktop-app/`, Tauri 2)** en Rust + UI web (`docs/hub-architecture.md`) como **Hub único** (macOS → Windows → Android → iOS) donde todas las apps túnel viven como módulos enchufables; hoy supervisa el sidecar `bridge.py` + BLE (`tauri-plugin-blec`), ASR local `faster-whisper medium int8` con AGC, resumen local Ollama (`qwen3.5:4b`) + respaldo extractivo, y escritor Notion estrictamente en `dry-run`.
+- **Rama `voice-mcp-f1`:** sigue **sin flashear** en el equipo (pendiente de integrar tras cerrar base de Etapa 2 + Hub).
+- **Aparte — Bootloader safe-exit (`Y-lite`):** revisado y listo en `firmware/launcher/ylite/`, **espera OK explícito de Ignacio para escribir `0x0`**.
 - El Asistente (xiaozhi) sigue como firmware aparte en `ota_0`, como referencia viva.
-- Herramientas: `tools/host-preview/` genera las caras y pieles como PNG en segundos (sin QEMU, píxel por píxel igual a QEMU); QEMU queda solo para la comprobación final antes de flashear.
-- Se parte de aquí: el orden de trabajo vigente está en "Orden vigente" más abajo.
+- Herramientas: `tools/host-preview/` genera las caras y pieles como PNG en segundos; QEMU queda para la comprobación final antes de flashear.
+
+## Clasificación por tipo de app y orden de trabajo (2026-12-05)
+
+Esta tabla resume el mapa completo por tipo de app en orden de trabajo, con su estado real (sin marcas de terceros).
+
+| # | Tipo de app | Qué incluye | Estado real |
+|---|---|---|---|
+| **1** | **Del OS (nativas)** | Anillo launcher, Ajustes (Wi-Fi, brillo, volumen, idioma, reloj, acento, giroscopio NVS), barra redonda, SNTP, caras v4 + selector de estilo, sonidos de anillo v2, xiaozhi por BOOT | **Hecho en 0.4.x–0.5.2** (base estable). **Pendiente núcleo Etapa 2:** lectura real del giroscopio QMI8658 (ruido `gz` + gestos), plan de energía real (atenuar 15 s, OFF/light sleep, pausa USB, verificar IRQ AXP2101), ciclo de botón lateral (temporizador/dados), menú PWR largo, Ajustes > Almacenamiento, `voice-mcp-f1` (sin flashear) |
+| **2** | **App de escritorio multiplataforma (Hub)** | Tauri 2 (Rust + UI web): **Mac primero → Windows después**. Núcleo Hub único con interfaz de módulos (`docs/hub-architecture.md`), supervisión de sidecar `bridge.py`, Login Item, BLE multiplataforma (`tauri-plugin-blec`), instalador/actualizador futuro respetando tabla Q | **En curso (0.5.2):** base Tauri 2 compilada en macOS (`desktop-app/`), sidecar supervisado + `/v1/health` + módulo `escuchar` activo + Notion `dry-run`. **Pendiente:** probar BLE con passkey en vivo, compilar Windows, migrar puente a Rust, túnel WSS |
+| **3** | **App móvil** | Misma base Tauri 2 (**Android primero → iOS después**): emparejamiento BLE, uso sobre hotspot en la calle, relevo de audio a auriculares Bluetooth (A2DP) | **Pendiente** (después de cerrar escritorio Mac + Windows) |
+| **4** | **Apps túnel (módulos del Hub)** | Todas corren como módulos del Hub sobre un único endpoint: **Escuchar** (Omi BLE + HTTP LAN HMAC + Whisper/Ollama + borrador Notion), **Terminal** (PTY en host + grilla ANSI), **Lector** (texto + máx 1 imagen 466 px), **Beeper** (chats texto, envío con toque), **IoT / Home Assistant** (control local, acciones sensibles con toque), **Panel de uso** | **Escuchar: en curso (0.5.2 activo en equipo + Hub; falta aprobación del primer resumen para Notion y prueba BLE en vivo).** **Terminal, Lector, Beeper, IoT/HA, Panel de uso: registrados en el Hub como `planned`** (requieren túnel WSS + renderizador de documentos UI) |
+| **5** | **App Store de MCPs** | Catálogo de conectores MCP compartidos en el Hub (Composio, Maritime, otros MCP); **el buddy expuesto como servidor MCP (`self.*`)** para los agentes; autorización por toque físico (**la voz nunca conecta ni aprueba**) | **Pendiente** (diseño en backlog; `voice-mcp-f1` sin flashear; sin tokens en el aparato) |
+| **6** | **Juegos** | Mascota tipo PokePET con skins de agentes, Echo (Tilt-a-tron), apps de fidget (laberinto gyro, spinner, burbujas), mascota/Tamagotchi por voz, juego redondo offline mínimo | **Pendiente** (después de Hub + giroscopio + apps base). **Aparcados:** Dragon Radar, Pokéwalker. **Solo overlay privado (GPL):** retro-go |
+
+> **Bootloader safe-exit (aparte):** la salida universal a nivel bootloader (`Y-lite`) sigue **a la espera del OK explícito de Ignacio para escribir `0x0`**. Nunca se escribe `0x0` sin su confirmación directa.
 
 ## Orden de fases
 

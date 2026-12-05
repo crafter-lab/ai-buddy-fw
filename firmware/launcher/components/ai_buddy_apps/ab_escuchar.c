@@ -517,6 +517,7 @@ void ab_escuchar_info(ab_esc_info_t *out)
     out->storage_used = st.fs_used;
     out->storage_cap = AB_ESC_STORAGE_CAP_BYTES;
     out->bridge_set = st.bridge_set;
+    out->bridge_health = st.bridge_health;
 }
 
 void ab_escuchar_serial_cmd(const char *arg)
@@ -568,13 +569,16 @@ void ab_escuchar_serial_cmd(const char *arg)
         size_t int_min  = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         size_t dma_max  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
         size_t ps_free  = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        bool bv = false, bc = false;
+        int bp = current_battery_pct(&bv, &bc);
         ESP_LOGI(TAG,
                  "status: state=%d id=%s ms=%u frames=%u chunks=%u enc_us=%u/%u ble=%d(conn=%d,auth=%d,fb=%d) "
-                 "fs=%u/%u pend=%u sync=%u err=%u int=%u min=%u dma=%u psram=%u",
+                 "br=%d batt=%d(chg=%d) fs=%u/%u pend=%u sync=%u err=%u int=%u min=%u dma=%u psram=%u",
                  (int)info.state, info.session_id[0] ? info.session_id : "-",
                  (unsigned)info.elapsed_ms, (unsigned)info.frames_total, (unsigned)info.chunks_written,
                  (unsigned)info.enc_us_avg, (unsigned)info.enc_us_max,
                  (int)info.ble_active, (int)info.ble_connected, (int)info.ble_encrypted, (int)info.ble_ram_fallback,
+                 (int)st.bridge_health, bp, bc ? 1 : 0,
                  (unsigned)st.fs_used, (unsigned)st.fs_total, (unsigned)st.pending_chunks,
                  (unsigned)st.synced_chunks, (unsigned)st.http_errors,
                  (unsigned)int_free, (unsigned)int_min, (unsigned)dma_max, (unsigned)ps_free);

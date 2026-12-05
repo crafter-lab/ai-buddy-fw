@@ -63,6 +63,7 @@ static TaskHandle_t s_task;
 static volatile bool s_hw_open;
 static volatile bool s_hw_want;
 static volatile int s_level;
+static volatile int s_mute_frames;
 
 static void *ps_calloc(size_t n, size_t sz)
 {
@@ -136,6 +137,11 @@ static void cap_task(void *arg)
             continue;
         }
         if (!s_hw_want) continue;
+        /* 0.5.2: suppress initial 200 ms ES7210 power-up DC transient */
+        if (s_mute_frames > 0) {
+            s_mute_frames--;
+            memset(pcm, 0, AB_CAP_FRAME_BYTES);
+        }
         int pk = 0;
         for (int i = 0; i < AB_CAP_FRAME_SAMPS; i++) {
             int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
@@ -194,10 +200,12 @@ bool ab_audio_cap_acquire(ab_cap_user_t user)
             xSemaphoreGive(s_mx);
             return false;
         }
-        esp_codec_dev_set_in_gain(s_mic, 30.0f);
+        /* 0.5.2: +34.5 dB ES7210 PGA gain (within 37.5 dB spec) + 200 ms startup transient mute */
+        esp_codec_dev_set_in_gain(s_mic, 34.5f);
+        s_mute_frames = 10;
         s_hw_want = true;
         s_hw_open = true;
-        ESP_LOGI(TAG, "ES7210 mic opened (16 kHz mono, 20 ms)");
+        ESP_LOGI(TAG, "ES7210 mic opened (16 kHz mono, 20 ms, gain=34.5 dB)");
     }
 
     /* Reset & drain sem while inactive so no newly pushed token can be eaten */

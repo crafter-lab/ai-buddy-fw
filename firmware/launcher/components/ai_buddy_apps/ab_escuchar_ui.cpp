@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include "esp_lib_utils.h"
 #include "ab_escuchar.h"
+#include "ab_escuchar_store.h"
 #include "ab_escuchar_ui.hpp"
 #include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
@@ -25,7 +26,7 @@ static constexpr uint32_t kDriftMs = 30000;
 static constexpr int kDotBaseX = 226;   /* centered 14 px dot at x=226..240, top inner edge y=20..34 */
 static constexpr int kDotBaseY = 20;
 
-static lv_obj_t *s_root, *s_hd, *s_state_lbl, *s_time_lbl, *s_btn, *s_btn_lbl, *s_meta_lbl, *s_pin_box, *s_pin_lbl, *s_hint_lbl;
+static lv_obj_t *s_root, *s_hd, *s_state_lbl, *s_time_lbl, *s_btn, *s_btn_lbl, *s_meta_lbl, *s_queue_lbl, *s_pin_box, *s_pin_lbl, *s_hint_lbl;
 static lv_obj_t *s_top_dot, *s_banner, *s_banner_lbl;
 static lv_timer_t *s_poll, *s_banner_tm;
 static lv_point_t s_p0;
@@ -99,10 +100,24 @@ static void refresh_screen(const ab_esc_info_t &in)
     lv_label_set_text_fmt(s_time_lbl, "%02u:%02u:%02u",
                           (unsigned)(sec / 3600u), (unsigned)((sec / 60u) % 60u), (unsigned)(sec % 60u));
 
-    const char *tr_lbl = in.ble_connected ? (in.ble_encrypted ? "BLE OK" : "BLE...")
-                       : (in.ble_active ? "BLE" : (in.bridge_set ? "LAN" : "Offline"));
-    lv_label_set_text_fmt(s_meta_lbl, "%s \xC2\xB7 %u pend \xC2\xB7 %u ok",
-                          tr_lbl, (unsigned)in.pending_chunks, (unsigned)in.synced_chunks);
+    /* 0.5.2: line 1 = bridge reachability (/v1/health) + BLE state; line 2 = offline queue pending/synced */
+    const char *br_lbl = in.bridge_health == 1 ? "Puente OK"
+                       : (in.bridge_health == 0 ? "Puente ca\xC3\xAD""do" : "Sin puente");
+    uint32_t br_col = in.bridge_health == 1 ? 0x4ADE80u
+                    : (in.bridge_health == 0 ? 0xF87171u : 0x9CA3AFu);
+    if (in.ble_connected) {
+        lv_label_set_text_fmt(s_meta_lbl, "%s \xC2\xB7 %s", br_lbl, in.ble_encrypted ? "BLE OK" : "BLE...");
+    } else if (in.ble_active) {
+        lv_label_set_text_fmt(s_meta_lbl, "%s \xC2\xB7 BLE", br_lbl);
+    } else {
+        lv_label_set_text(s_meta_lbl, br_lbl);
+    }
+    lv_obj_set_style_text_color(s_meta_lbl, lv_color_hex(br_col), 0);
+
+    lv_label_set_text_fmt(s_queue_lbl, "Cola: %u pend \xC2\xB7 %u ok",
+                          (unsigned)in.pending_chunks, (unsigned)in.synced_chunks);
+    lv_obj_set_style_text_color(s_queue_lbl,
+                                lv_color_hex(in.pending_chunks > 0 ? 0xFBBF24u : 0x9CA3AFu), 0);
 
     lv_label_set_text(s_hint_lbl, tr(rec ? T_ESC_HINT_ON : T_ESC_HINT_OFF));
 }
@@ -245,13 +260,19 @@ void init()
     s_meta_lbl = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_meta_lbl, &ab_font_hanken_16, 0);
     lv_obj_set_style_text_color(s_meta_lbl, lv_color_hex(0x9CA3AF), 0);
-    lv_obj_align(s_meta_lbl, LV_ALIGN_TOP_MID, 0, 326);
+    lv_obj_align(s_meta_lbl, LV_ALIGN_TOP_MID, 0, 314);
     lv_label_set_text(s_meta_lbl, "");
+
+    s_queue_lbl = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_queue_lbl, &ab_font_hanken_16, 0);
+    lv_obj_set_style_text_color(s_queue_lbl, lv_color_hex(0x9CA3AF), 0);
+    lv_obj_align(s_queue_lbl, LV_ALIGN_TOP_MID, 0, 342);
+    lv_label_set_text(s_queue_lbl, "");
 
     s_hint_lbl = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_hint_lbl, &ab_font_hanken_14, 0);
     lv_obj_set_style_text_color(s_hint_lbl, lv_color_hex(0x6B7280), 0);
-    lv_obj_align(s_hint_lbl, LV_ALIGN_BOTTOM_MID, 0, -56);
+    lv_obj_align(s_hint_lbl, LV_ALIGN_BOTTOM_MID, 0, -48);
     lv_label_set_text(s_hint_lbl, tr(T_ESC_HINT_OFF));
 
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
@@ -315,6 +336,7 @@ void open()
     if (!s_root) { return; }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
+    ab_escuchar_store_kick_sync();
     ab_esc_info_t in;
     ab_escuchar_info(&in);
     refresh_screen(in);

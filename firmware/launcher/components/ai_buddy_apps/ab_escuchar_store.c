@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 #ifdef AB_QEMU
-static ab_esc_store_stats_t s_qst;
+static ab_esc_store_stats_t s_qst = { .bridge_health = -1 };
 bool ab_escuchar_store_init(void) { s_qst.mounted = true; s_qst.fs_total = AB_ESC_STORAGE_CAP_BYTES; return true; }
 bool ab_escuchar_store_set_bridge(const char *url, const char *key_hex64)
 {
@@ -18,10 +18,11 @@ bool ab_escuchar_store_set_bridge(const char *url, const char *key_hex64)
     if (!url || !key_hex64 || !ab_escuchar_url_allowed(url) || !ab_hex_decode_32(key_hex64, raw)) return false;
     ab_zeroize(raw, sizeof raw);
     s_qst.bridge_set = true;
+    s_qst.bridge_health = 1;
     snprintf(s_qst.bridge_url, sizeof s_qst.bridge_url, "%s", url);
     return true;
 }
-bool ab_escuchar_store_clear_bridge(void) { s_qst.bridge_set = false; s_qst.bridge_url[0] = 0; return true; }
+bool ab_escuchar_store_clear_bridge(void) { s_qst.bridge_set = false; s_qst.bridge_health = -1; s_qst.bridge_url[0] = 0; return true; }
 bool ab_escuchar_store_has_bridge(char *url_out, size_t url_sz)
 {
     if (!s_qst.bridge_set) return false;
@@ -46,6 +47,7 @@ void ab_escuchar_store_stats(ab_esc_store_stats_t *out) { if (out) *out = s_qst;
 #include "esp_log.h"
 #include "esp_littlefs.h"
 #include "esp_http_client.h"
+#include "esp_timer.h"
 #include "cJSON.h"
 
 static const char *TAG = "AbEscStore";
@@ -63,6 +65,8 @@ static volatile uint32_t s_http_errors;
 static volatile uint32_t s_pending_chunks;
 static volatile uint32_t s_fs_total;
 static volatile uint32_t s_fs_used;
+static volatile int8_t s_bridge_health = -1;   /* -1=unset, 0=down/no-wifi, 1=OK */
+static volatile int64_t s_last_health_ok_us;
 static char s_url[64];
 static uint8_t s_key_raw[32];   /* 32 raw bytes matching hmac_auth.py KEY_BYTES; never logged */
 static bool s_key_valid;
@@ -467,6 +471,39 @@ static int http_lan_req(const char *base_url, const uint8_t key_raw[32],
     return status;
 }
 
+/* Unauthenticated LAN-only GET /v1/health probe (still gated by ab_escuchar_url_allowed, no redirects). */
+static bool probe_bridge_health(const char *base_url)
+{
+    if (!ab_escuchar_url_allowed(base_url)) return false;
+    char full_url[128];
+    snprintf(full_url, sizeof full_url, "%s/v1/health", base_url);
+    esp_http_client_config_t cfg = {
+        .url = full_url,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 2500,
+        .disable_auto_redirect = true,
+        .buffer_size = 512,
+        .buffer_size_tx = 256,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) return false;
+    bool ok = false;
+    if (esp_http_client_open(h, 0) == ESP_OK) {
+        if (esp_http_client_fetch_headers(h) >= 0) {
+            int st = esp_http_client_get_status_code(h);
+            char resp[128] = {0};
+            int r = esp_http_client_read(h, resp, (int)sizeof(resp) - 1);
+            if (r > 0) resp[r] = 0;
+            if (st == 200 && (strstr(resp, "\"ok\": true") || strstr(resp, "\"ok\":true"))) {
+                ok = true;
+            }
+        }
+    }
+    esp_http_client_close(h);
+    esp_http_client_cleanup(h);
+    return ok;
+}
+
 /* Returns true if any progress (chunk uploaded or session completed/cleaned) was made. */
 static bool sync_one_session(const char *session_id, const char *base_url, const uint8_t key_raw[32], uint8_t *chunk_buf)
 {
@@ -505,10 +542,13 @@ static bool sync_one_session(const char *session_id, const char *base_url, const
     int st = http_lan_req(base_url, key_raw, "POST", "/v1/escuchar/sessions", "application/json",
                           (const uint8_t *)sbody, strlen(sbody), 6000, resp, sizeof resp);
     if (st != 200 && st != 201 && st != 409) {
+        if (st < 0) s_bridge_health = 0;
         s_http_errors++;
         cJSON_Delete(meta);
         return false;
     }
+    s_bridge_health = 1;
+    s_last_health_ok_us = esp_timer_get_time();
 
     char cpath[128];
     snprintf(cpath, sizeof cpath, "/v1/escuchar/sessions/%s/cursor", session_id);
@@ -551,14 +591,17 @@ static bool sync_one_session(const char *session_id, const char *base_url, const
         char upath[128];
         snprintf(upath, sizeof upath, "/v1/escuchar/sessions/%s/chunks/%u", session_id, (unsigned)q.seq);
         st = http_lan_req(base_url, key_raw, "PUT", upath, "application/octet-stream",
-                          chunk_buf, cr.len, 8000, resp, sizeof resp);
+                          chunk_buf, cr.len, 15000, resp, sizeof resp);
         if (st == 200 || st == 201) {
+            s_bridge_health = 1;
+            s_last_health_ok_us = esp_timer_get_time();
             rm_req_t rm = { .path = fp, .freed_bytes = (uint32_t)cr.len, .is_dir = false, .refresh = false };
             ab_sys_flash_call_c(do_remove, &rm);
             s_synced_chunks++;
             next_seq = q.seq + 1;
             progress = true;
         } else {
+            if (st < 0) s_bridge_health = 0;
             ESP_LOGW(TAG, "PUT chunk %u failed (http %d)", (unsigned)q.seq, st);
             s_http_errors++;
             cJSON_Delete(meta);
@@ -604,10 +647,18 @@ static void sync_task(void *arg)
     }
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
-        if (!s_mounted || !ab_sys_wifi_connected()) continue;
+        if (!s_mounted) continue;
         char url[64];
         uint8_t key_raw[32];
-        if (!load_bridge_cfg(url, sizeof url, key_raw)) continue;
+        if (!load_bridge_cfg(url, sizeof url, key_raw)) {
+            s_bridge_health = -1;
+            continue;
+        }
+        if (!ab_sys_wifi_connected()) {
+            s_bridge_health = 0;
+            ab_zeroize(key_raw, sizeof key_raw);
+            continue;
+        }
 
         /* Loop immediately while making progress; iterate ALL sessions to prevent HoL starvation */
         bool any_progress;
@@ -621,6 +672,14 @@ static void sync_task(void *arg)
                 }
             }
         } while (any_progress && ab_sys_wifi_connected());
+
+        /* Refresh /v1/health probe if we have not seen a healthy HTTP response in the last 10 s */
+        int64_t now_us = esp_timer_get_time();
+        if (ab_sys_wifi_connected() && (s_bridge_health <= 0 || (now_us - s_last_health_ok_us) >= 10000000LL)) {
+            bool hok = probe_bridge_health(url);
+            s_bridge_health = hok ? 1 : 0;
+            if (hok) s_last_health_ok_us = esp_timer_get_time();
+        }
 
         list_sess_t after = {0};
         ab_sys_flash_call_c(do_list_sessions, &after);
@@ -808,5 +867,6 @@ void ab_escuchar_store_stats(ab_esc_store_stats_t *out)
     out->synced_chunks = s_synced_chunks;
     out->http_errors = s_http_errors;
     out->bridge_set = ab_escuchar_store_has_bridge(out->bridge_url, sizeof out->bridge_url);
+    out->bridge_health = out->bridge_set ? s_bridge_health : -1;
 }
 #endif

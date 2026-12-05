@@ -80,3 +80,5 @@ firmware/launcher/bootloader_components/
 
 # flashed checkpoints are restorable: exact app/bootloader images in dist/ are committed (docs/CHECKPOINTS.md); NOT backups/NVS
 !dist/*.bin
+desktop-app/node_modules/
+desktop-app/src-tauri/target/

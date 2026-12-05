@@ -41,6 +41,7 @@ typedef struct {
     uint32_t storage_used;
     uint32_t storage_cap;
     bool bridge_set;
+    int8_t bridge_health;   /* -1=unset, 0=unreachable/down, 1=bridge OK */
 } ab_esc_info_t;
 
 void ab_escuchar_init(void);
