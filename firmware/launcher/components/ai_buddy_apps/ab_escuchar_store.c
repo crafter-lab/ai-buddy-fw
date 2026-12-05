@@ -38,6 +38,22 @@ bool ab_escuchar_store_end_session(const char *session_id, const char *reason, i
 { (void)session_id; (void)reason; (void)battery; (void)frames_total; (void)chunks_total; return true; }
 void ab_escuchar_store_kick_sync(void) {}
 void ab_escuchar_store_stats(ab_esc_store_stats_t *out) { if (out) *out = s_qst; }
+/* 0.5.6 QEMU: fixed sample usage so the Almacenamiento screens can be drawn without LittleFS. */
+static ab_esc_usage_t s_qus = { .mounted = true, .gen = 1, .fs_total = 16u * 1024u * 1024u, .fs_used = 96u * 1024u };
+void ab_escuchar_store_qemu_usage(uint32_t total, uint32_t used, uint32_t rec, uint32_t queue, uint32_t queue_sessions)
+{
+    s_qus.fs_total = total; s_qus.fs_used = used; s_qus.rec_bytes = rec; s_qus.queue_bytes = queue;
+    s_qus.queue_sessions = queue_sessions; s_qus.gen++;
+}
+void ab_escuchar_store_request_usage(void) {}
+void ab_escuchar_store_usage(ab_esc_usage_t *out)
+{
+    if (!out) return;
+    *out = s_qus;
+    out->pending_chunks = s_qst.pending_chunks;
+    uint32_t known = s_qus.rec_bytes + s_qus.queue_bytes;
+    out->other_bytes = s_qus.fs_used > known ? s_qus.fs_used - known : 0;
+}
 #else
 
 #include "freertos/FreeRTOS.h"
@@ -68,6 +84,8 @@ static volatile uint32_t s_fs_used;
 static volatile int8_t s_bridge_health = -1;   /* -1=unset, 0=down/no-wifi, 1=OK */
 static volatile int64_t s_last_health_ok_us;
 static char s_url[64];
+static volatile bool s_usage_req;
+static ab_esc_usage_t s_usage;   /* guarded by s_cfg_mx */
 static uint8_t s_key_raw[32];   /* 32 raw bytes matching hmac_auth.py KEY_BYTES; never logged */
 static bool s_key_valid;
 
@@ -397,6 +415,68 @@ static void do_find_next_chunk(void *arg)
     if (pruned) refresh_usage_locked();
 }
 
+/* ---- 0.5.6 read-only usage breakdown (Ajustes > Almacenamiento) ---- */
+typedef struct { const char *session_id; uint32_t bytes; bool done; } sess_usage_t;
+static void do_session_usage(void *arg)
+{
+    sess_usage_t *u = (sess_usage_t *)arg;
+    u->bytes = 0;
+    u->done = false;
+    if (!s_mounted || !u->session_id) return;
+    char sd[96];
+    snprintf(sd, sizeof sd, "%s/%.36s", kRoot, u->session_id);
+    DIR *sub = opendir(sd);
+    if (!sub) return;
+    struct dirent *fe;
+    while ((fe = readdir(sub)) != NULL) {
+        if (fe->d_name[0] == '.') continue;
+        char fp[128];
+        struct stat st;
+        snprintf(fp, sizeof fp, "%s/%.24s", sd, fe->d_name);
+        if (stat(fp, &st) == 0 && S_ISREG(st.st_mode)) u->bytes += (uint32_t)st.st_size;
+    }
+    closedir(sub);
+    char mp[128], buf[256];
+    snprintf(mp, sizeof mp, "%s/meta.json", sd);
+    FILE *f = fopen(mp, "rb");
+    if (f) {
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        buf[n] = 0;
+        u->done = strstr(buf, "\"done\":true") != NULL;
+    }
+}
+
+static void do_refresh_usage(void *arg) { (void)arg; refresh_usage_locked(); }
+
+/* Runs on the esc_net task: one ab_flash call per session so Escuchar chunk writes can interleave. */
+static void usage_scan(void)
+{
+    ab_esc_usage_t u = { .mounted = s_mounted };
+    list_sess_t *ls = (list_sess_t *)ps_malloc(sizeof *ls);
+    if (ls) {
+        memset(ls, 0, sizeof *ls);
+        ab_sys_flash_call_c(do_list_sessions, ls);
+        for (int i = 0; i < ls->count; i++) {
+            sess_usage_t su = { .session_id = ls->ids[i] };
+            ab_sys_flash_call_c(do_session_usage, &su);
+            if (su.done) { u.queue_bytes += su.bytes; u.queue_sessions++; }
+            else { u.rec_bytes += su.bytes; }
+        }
+        u.pending_chunks = ls->total_pending;
+        free(ls);
+    }
+    ab_sys_flash_call_c(do_refresh_usage, NULL);
+    u.fs_total = s_fs_total;
+    u.fs_used = s_fs_used;
+    uint32_t known = u.rec_bytes + u.queue_bytes;
+    u.other_bytes = u.fs_used > known ? u.fs_used - known : 0;
+    xSemaphoreTake(s_cfg_mx, portMAX_DELAY);
+    u.gen = s_usage.gen + 1;
+    s_usage = u;
+    xSemaphoreGive(s_cfg_mx);
+}
+
 /* ---- HTTP LAN client (PSRAM-stack esc_net task, never calls flash directly) ---- */
 static bool load_bridge_cfg(char *url_out, size_t url_sz, uint8_t key_out[32])
 {
@@ -648,6 +728,7 @@ static void sync_task(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10000));
         if (!s_mounted) continue;
+        if (s_usage_req) { s_usage_req = false; usage_scan(); }
         char url[64];
         uint8_t key_raw[32];
         if (!load_bridge_cfg(url, sizeof url, key_raw)) {
@@ -868,5 +949,22 @@ void ab_escuchar_store_stats(ab_esc_store_stats_t *out)
     out->http_errors = s_http_errors;
     out->bridge_set = ab_escuchar_store_has_bridge(out->bridge_url, sizeof out->bridge_url);
     out->bridge_health = out->bridge_set ? s_bridge_health : -1;
+}
+
+void ab_escuchar_store_request_usage(void)
+{
+    s_usage_req = true;
+    ab_escuchar_store_kick_sync();
+}
+
+void ab_escuchar_store_usage(ab_esc_usage_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof *out);
+    if (!s_cfg_mx) return;
+    xSemaphoreTake(s_cfg_mx, portMAX_DELAY);
+    *out = s_usage;
+    xSemaphoreGive(s_cfg_mx);
+    out->mounted = s_mounted;
 }
 #endif

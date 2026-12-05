@@ -46,6 +46,29 @@ void ab_escuchar_store_kick_sync(void);
 /* Snapshot current storage & uploader stats. */
 void ab_escuchar_store_stats(ab_esc_store_stats_t *out);
 
+/* 0.5.6 Ajustes > Almacenamiento: read-only LittleFS usage breakdown.
+ * rec_* = session still being recorded (meta done:false), queue_* = finished sessions waiting for the LAN upload,
+ * other_bytes = everything else LittleFS reports as used (metadata, block rounding, foreign files).
+ * The scan only reads (opendir/stat/fopen "rb"); it runs on the uploader task with one ab_flash call per session
+ * so recording writes interleave. gen increments after every finished scan. */
+typedef struct {
+    bool mounted;
+    uint32_t gen;
+    uint32_t fs_total;
+    uint32_t fs_used;
+    uint32_t rec_bytes;
+    uint32_t queue_bytes;
+    uint32_t other_bytes;
+    uint32_t queue_sessions;
+    uint32_t pending_chunks;
+} ab_esc_usage_t;
+
+void ab_escuchar_store_request_usage(void);         /* non-blocking: asks the uploader task for a fresh scan */
+void ab_escuchar_store_usage(ab_esc_usage_t *out);  /* last finished scan (gen 0 = none yet) */
+#ifdef AB_QEMU
+void ab_escuchar_store_qemu_usage(uint32_t total, uint32_t used, uint32_t rec, uint32_t queue, uint32_t queue_sessions);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
