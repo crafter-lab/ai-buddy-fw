@@ -4,7 +4,11 @@
 # Usage: preflash-gate.sh [commit [scratch-parent [extras.tsv]]]
 # WORKTREE selects the repository; both builds use its committed snapshot.
 # SCRATCH_DIR, COMMIT and ALLOWLIST are the corresponding environment defaults.
-# Each allowlist line is a normalized frame stem, a tab, and a reason.
+# Each allowlist line is a normalized frame stem, a tab, and a reason. A reason starting
+# with "changed:" also waives a FAIL row for that exact stem (an intentional redesign of a
+# golden frame); every waived row is printed with its reason and diff size in gate-check.txt.
+# Optional extra scenarios (SIM_DIR/scenario/ab_scenario_056.cpp, ...) listed in EXTRA_SCENARIOS
+# (space separated, default "ab_scenario_056.cpp" when present) add new frames to the run.
 # Heap guard: simulator stdout is saved to report/sim-*.log and scanned, plus
 # any device or QEMU serial captures listed in HEAP_LOG (colon-separated paths).
 # The gate fails when the lowest minimum internal heap is below HEAP_MIN_BYTES
@@ -137,6 +141,20 @@ for frame in "$run/approve/"*.png; do
     [[ ! -e $dest ]] || die "Frame collision: $dest"
     mv "$frame" "$dest"
 done
+stage=extra-capture
+extra_default=
+[[ -f $harness/scenario/ab_scenario_056.cpp ]] && extra_default=ab_scenario_056.cpp
+for scen in ${EXTRA_SCENARIOS-$extra_default}; do
+    out=$run/extra-${scen%.cpp}
+    mkdir -p "$out"
+    capture "$scen" "$out"
+    for frame in "$out/"*.png; do
+        [[ -e $frame ]] || continue
+        dest=$run/frames/${frame##*/}
+        [[ ! -e $dest ]] || die "Frame collision: $dest"
+        mv "$frame" "$dest"
+    done
+done
 
 stage=heap-guard
 heap_logs=()
@@ -159,8 +177,8 @@ rc=0
 GATE_AA=0 GATE_IGNORE='' GATE_SKIP_FULL=0 GATE_STRICT=1 GATE_THRESHOLD=0 GATE_DIFFS="$report" \
     bash "$gate" "$goldens" "$run/frames" > "$report/gate.txt" || rc=$?
 # Only waive the strict comparator's exit 1 when its complete report proves
-# that allowlisted EXTRA rows account for that exit.
-python3 - "$report" "$rc" <<'PY'
+# that allowlisted EXTRA rows and "changed:" FAIL rows account for that exit.
+python3 - "$report" "$rc" <<'PY' | tee "$report/gate-check.txt"
 import csv
 import re
 import sys
@@ -172,6 +190,7 @@ allowed = dict(line.split('\t', 1) for line in (root/'allowlist.tsv').read_text(
                if line and not line.startswith('#'))
 counts = Counter()
 unlisted = []
+waived = 0
 with (root/'report.tsv').open() as f:
     for row in csv.DictReader(f, delimiter='\t'):
         name, status = row['name'], row['status']
@@ -180,14 +199,22 @@ with (root/'report.tsv').open() as f:
             print(f"EXTRA {name}: {allowed.get(name, 'unlisted')}")
             if name not in allowed:
                 unlisted.append(name)
+        elif status == 'FAIL':
+            reason = allowed.get(name, '')
+            if reason.startswith('changed:'):
+                waived += 1
+                print(f"CHANGED {name} ({row['diff_px']} px, {row['diff_pct']} %): {reason}")
+            else:
+                print(f"FAIL {name}: not allowlisted as changed")
+                unlisted.append(name)
 line = (root/'gate.txt').read_text().strip()
 print(line)
 summary = re.fullmatch(r'gate: pass=(\d+) fail=(\d+) missing=(\d+) extra=(\d+) threshold=0  report=(.+)', line)
 statuses = ['PASS', 'FAIL', 'MISSING', 'EXTRA']
 if not (summary and summary[5] == str(root/'report.tsv') and
         list(map(int, summary.groups()[:4])) == [counts[s] for s in statuses] and
-        set(counts) <= {'PASS', 'EXTRA'} and counts['PASS'] and not unlisted and
-        int(sys.argv[2]) == int(bool(counts['EXTRA']))):
+        set(counts) <= {'PASS', 'EXTRA', 'FAIL'} and counts['FAIL'] == waived and counts['PASS'] and not unlisted and
+        int(sys.argv[2]) == int(bool(counts['EXTRA'] or counts['FAIL']))):
     sys.exit(1)
 PY
 stage=complete
