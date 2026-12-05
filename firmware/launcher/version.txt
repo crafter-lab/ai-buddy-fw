@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.5.3
+ai-buddy-launcher-0.5.4
