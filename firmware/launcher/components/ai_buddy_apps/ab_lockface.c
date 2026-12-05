@@ -7,6 +7,7 @@
 #include <string.h>
 #include "ab_lockface.h"
 #include "ab_face_backend.h"
+#include "ab_petface.h"
 #if defined(ESP_PLATFORM)
 #include "esp_log.h"
 #define AB_WARN(...) ESP_LOGW("ab_lockface", __VA_ARGS__)
@@ -356,15 +357,19 @@ static void one_eye(lv_layer_t *layer, int i, float x, float y0, float w, float 
     }
 }
 
+static ab_face_kind_t s_kind = AB_FACE_EYES;
+static bool s_is_pet;                   /* s_canvas is a pet face (ab_petface) */
+static ab_face_style_t s_fstyle = AB_STYLE_V4;
+static int s_skin = -1;                 /* pet index of AB_STYLE_SKIN */
 static const ab_face_backend_t *s_be;   /* optional replacement for the built-in eye canvas (private art, see ab_face_backend.h) */
 void ab_lockface_set_backend(const ab_face_backend_t *be) { s_be = be; }
 static uint32_t s_accent = 0x2EE6A6;
-void ab_lockface_set_accent(uint32_t rgb) { s_accent = rgb; }
+void ab_lockface_set_accent(uint32_t rgb) { s_accent = rgb; if (s_is_pet && s_canvas) { ab_petface_set_accent(s_canvas, rgb); } }
 uint32_t ab_lockface_accent(void) { return s_accent; }
 
 static void draw_eyes(void)
 {
-    if (!s_canvas || s_be) { return; }
+    if (!s_canvas || s_be || s_is_pet) { return; }
     lv_canvas_fill_bg(s_canvas, lv_color_black(), LV_OPA_COVER);
     lv_layer_t layer;
     lv_canvas_init_layer(s_canvas, &layer);
@@ -427,7 +432,7 @@ static void eyes_stop(bool delete_canvas)
 {
     if (s_timer) { lv_timer_delete(s_timer); s_timer = NULL; }
     if (delete_canvas && s_canvas && lv_obj_is_valid(s_canvas)) { lv_obj_delete(s_canvas); }
-    s_canvas = NULL;
+    s_canvas = NULL; s_is_pet = false;
     if (s_buf) { AB_FREE(s_buf); s_buf = NULL; }
     s_cur = NULL;
 }
@@ -435,8 +440,14 @@ static void eyes_stop(bool delete_canvas)
 static void eyes_start(void)
 {
     if (s_canvas || !s_face) { return; }
+    if (s_kind == AB_FACE_PET) {   /* faces v4 B: the pet, drawn by code, no buffer */
+        s_canvas = ab_petface_create(s_face, S, (s_fstyle == AB_STYLE_SKIN && s_skin >= 0) ? s_skin : ab_pet_mine());
+        if (s_canvas) { s_is_pet = true; ab_petface_set_accent(s_canvas, s_accent); ab_petface_set_mood(s_canvas, s_base); }
+        return;
+    }
     if (s_be) {   /* backend face: its own widgets and timer, no eye canvas buffer */
         s_canvas = s_be->create(s_face, S);
+        if (s_canvas && s_be->set_style) { s_be->set_style(s_canvas, s_fstyle == AB_STYLE_GROK ? 1 : 0); }
         if (s_canvas) { s_be->set_mood(s_canvas, s_base); }
         return;
     }
@@ -571,17 +582,65 @@ void ab_lockface_set_weather(ab_weather_t kind, int temp_c)
     apply_digital();
 }
 
+/* built-in canvas: the v4 moods map to the nearest one it can draw */
+static ab_mood_t builtin_mood(ab_mood_t m)
+{
+    switch (m) {
+    case AB_MOOD_LISTENING: case AB_MOOD_BLINK: case AB_MOOD_THINKING: case AB_MOOD_SPEAKING:
+    case AB_MOOD_CONFUSED: case AB_MOOD_FOCUSED: return AB_MOOD_NEUTRAL;
+    case AB_MOOD_SAD: return AB_MOOD_TIRED;
+    case AB_MOOD_WINK: case AB_MOOD_CELEBRATE: return AB_MOOD_CLOSED_HAPPY;
+    default: return (m >= 0 && m < AB_MOOD_COUNT) ? m : AB_MOOD_SOFT;
+    }
+}
+
 void ab_lockface_set_mood(ab_mood_t m)
 {
-    if (!s_be && m == AB_MOOD_LISTENING) { m = AB_MOOD_NEUTRAL; }
+    if (m < 0 || m >= AB_MOOD_COUNT) { m = AB_MOOD_SOFT; }
     s_base = m;
+    if (s_is_pet) { ab_petface_set_mood(s_canvas, m); return; }
     if (s_be) { if (s_canvas) { s_be->set_mood(s_canvas, m); } return; }
+    s_base = builtin_mood(m);
     if (!s_cur) { s_pose = rest_pose(); draw_eyes(); }
+}
+
+void ab_lockface_set_style(ab_face_style_t st, int skin)
+{
+    if ((int)st < 0 || (int)st > (int)AB_STYLE_SKIN) { st = AB_STYLE_V4; }
+    if (st == AB_STYLE_SKIN && skin < 0) { st = AB_STYLE_V4; }
+    if (st != AB_STYLE_SKIN) { skin = -1; }
+    if (st == s_fstyle && skin == s_skin) { return; }
+    s_fstyle = st; s_skin = skin;
+    s_kind = (st == AB_STYLE_MINE || st == AB_STYLE_SKIN) ? AB_FACE_PET : AB_FACE_EYES;
+    if (s_root && ab_lockface_get_view() == AB_LOCK_FACE) { eyes_stop(true); eyes_start(); }
+}
+ab_face_style_t ab_lockface_style(void) { return s_fstyle; }
+
+void ab_lockface_set_kind(ab_face_kind_t k)
+{
+    if (k != AB_FACE_PET) { k = AB_FACE_EYES; }
+    if (k == s_kind) { return; }
+    ab_lockface_set_style(k == AB_FACE_PET ? AB_STYLE_MINE : AB_STYLE_V4, -1);
+}
+
+ab_face_kind_t ab_lockface_kind(void) { return s_kind; }
+
+static int s_level, s_hold = -1;
+void ab_lockface_set_level(int pct) { s_level = s_hold >= 0 ? s_hold : (pct < 0 ? 0 : (pct > 100 ? 100 : pct)); }
+void ab_lockface_hold_level(int pct) { s_hold = pct; if (pct >= 0) { s_level = pct; } }
+int ab_lockface_level(void) { return s_level; }
+void ab_lockface_debug_at(uint32_t t_ms, uint32_t mood_ms, int level)
+{
+    s_level = s_hold = level < 0 ? 0 : level;   /* level < 0: no mic, and -level = ms since a blink started */
+    if (!s_canvas) { return; }
+    if (s_is_pet) { ab_petface_debug_at(s_canvas, t_ms, mood_ms, level < 0 ? -level : -1); return; }
+    if (s_be && s_be->debug_at) { s_be->debug_at(s_canvas, t_ms, mood_ms, level); }
 }
 
 void ab_lockface_play(ab_anim_t a)
 {
     if (!s_canvas) { return; }   /* only while the face view is shown */
+    if (s_is_pet) { ab_petface_play(s_canvas, a, s_base); return; }
     if (s_be) { s_be->play(s_canvas, a, s_base); return; }
     if (a <= AB_ANIM_IDLE || a >= AB_ANIM_COUNT) { s_cur = NULL; s_hold_ms = 0; }
     else { start_seq(&k_seq[a]); }
@@ -591,6 +650,7 @@ void ab_lockface_play(ab_anim_t a)
 void ab_lockface_set_look(int dx, int dy)
 {
     s_ulx = dx; s_uly = dy;
+    if (s_is_pet) { return; }   /* the pet does not follow the gaze */
     if (s_be) { if (s_canvas) { s_be->look(s_canvas, dx, dy); } return; }
     draw_eyes();
 }

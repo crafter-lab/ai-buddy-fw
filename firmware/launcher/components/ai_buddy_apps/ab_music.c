@@ -83,6 +83,7 @@ bool ab_music_render(int i, uint32_t pos, int16_t *out, int n)
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "ab_xz.h"
+#include "ab_sfx.h"
 #ifndef AB_QEMU
 #include "esp_codec_dev.h"
 #endif
@@ -93,6 +94,7 @@ static TaskHandle_t s_task;
 
 int ab_music_current(void) { return s_cur; }
 bool ab_music_playing(void) { return s_play; }
+bool ab_music_speaker_busy(void) { return s_open; }   /* codec still open (closing after a stop) */
 int ab_music_pos_ms(void) { return (int)(s_pos / (RATE / 1000)); }
 int ab_music_error(void) { return s_err; }
 
@@ -154,8 +156,8 @@ static void ensure(void)
 }
 static void kick(void) { if (s_task) { xTaskNotifyGive(s_task); } }
 
-void ab_music_play(int i) { ensure(); s_cur = (i % K_N + K_N) % K_N; s_reset = true; s_err = 0; s_play = true; kick(); ESP_LOGI("AbMusic", "play %d", s_cur); }
-void ab_music_toggle(void) { ensure(); s_err = 0; s_play = !s_play; kick(); }
+void ab_music_play(int i) { ab_sfx_stop(); ensure(); s_cur = (i % K_N + K_N) % K_N; s_reset = true; s_err = 0; s_play = true; kick(); ESP_LOGI("AbMusic", "play %d", s_cur); }
+void ab_music_toggle(void) { ab_sfx_stop(); ensure(); s_err = 0; s_play = !s_play; kick(); }
 void ab_music_next(int dir) { ab_music_play(s_cur + (dir < 0 ? -1 : 1)); }
 void ab_music_stop(void)
 {

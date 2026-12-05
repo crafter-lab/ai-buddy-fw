@@ -58,13 +58,20 @@ static const char *err_text(int err)
     }
 }
 
+/* faces v4: a plain answer shows "Hablando" (mouth); a strong emotion from the server wins */
+static ab_mood_t talk_mood()
+{
+    const ab_mood_t m = (ab_mood_t)s_mood;
+    return (m == AB_MOOD_HAPPY || m == AB_MOOD_NEUTRAL || m == AB_MOOD_SOFT) ? AB_MOOD_SPEAKING : m;
+}
+
 static void show_state(int st)
 {
     switch (st) {
     case AB_XZ_CONNECTING: lv_label_set_text(s_state_lbl, tr(T_V_CONNECTING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_NEUTRAL); break;
     case AB_XZ_LISTENING: lv_label_set_text(s_state_lbl, tr(T_V_LISTENING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_LISTENING); break;
-    case AB_XZ_THINKING: lv_label_set_text(s_state_lbl, tr(T_V_THINKING)); ab_lockface_set_mood(AB_MOOD_NEUTRAL); ab_lockface_set_look(14, -16); break;
-    case AB_XZ_SPEAKING: lv_label_set_text(s_state_lbl, tr(T_V_SPEAKING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood((ab_mood_t)s_mood); break;
+    case AB_XZ_THINKING: lv_label_set_text(s_state_lbl, tr(T_V_THINKING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(AB_MOOD_THINKING); break;
+    case AB_XZ_SPEAKING: lv_label_set_text(s_state_lbl, tr(T_V_SPEAKING)); ab_lockface_set_look(0, 0); ab_lockface_set_mood(talk_mood()); break;
     default: break;
     }
     ESP_UTILS_LOGI("voice: state %d", st);
@@ -72,6 +79,7 @@ static void show_state(int st)
 
 static void poll_cb(lv_timer_t *)
 {
+    ab_lockface_set_level(ab_xz_level());   /* the Escuchando ring follows the mic */
     ab_xz_event_t ev;
     while (ab_xz_poll(&ev)) {
         if (!s_active) { continue; }
@@ -82,12 +90,17 @@ static void poll_cb(lv_timer_t *)
             break;
         case AB_XZ_EV_USER_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0x9CA3AF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
         case AB_XZ_EV_BOT_TEXT: lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFFFFFF), 0); lv_label_set_text(s_text_lbl, ev.text); break;
-        case AB_XZ_EV_EMOTION: s_mood = ev.err; if (ab_xz_state() == AB_XZ_SPEAKING) { ab_lockface_set_mood((ab_mood_t)s_mood); } break;
+        case AB_XZ_EV_EMOTION: s_mood = ev.err; if (ab_xz_state() == AB_XZ_SPEAKING) { ab_lockface_set_mood(talk_mood()); } break;
+        case AB_XZ_EV_RETRY: {
+            static char rb[48]; snprintf(rb, sizeof rb, tr(T_V_RETRY), ev.err);
+            lv_label_set_text(s_state_lbl, rb);
+            break;
+        }
         case AB_XZ_EV_ERROR:
             lv_label_set_text(s_state_lbl, "");
             lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0xFCA5A5), 0);
             lv_label_set_text(s_text_lbl, err_text(ev.err));
-            ab_lockface_set_mood(AB_MOOD_TIRED);
+            ab_lockface_set_mood(AB_MOOD_SAD);   /* faces v4: Triste = error o sin red */
             close_later(ev.err == AB_XZ_ERR_ACTIVATE ? 15000 : 4000);
             break;
         }

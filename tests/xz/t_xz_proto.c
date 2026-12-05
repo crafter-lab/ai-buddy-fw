@@ -19,7 +19,7 @@ int main(void)
     P("{\"type\":\"hello\",\"transport\":\"udp\"}", &m); CHECK(m.type == XZ_MSG_BAD, "non-websocket hello refused");
     P("{\"type\":\"stt\",\"text\":\"¿Qué hora es en Lima?\",\"session_id\":\"s-9\"}", &m); CHECK(m.type == XZ_MSG_STT && !strcmp(m.text, "¿Qué hora es en Lima?"), "stt text (UTF-8)");
     P("{\"type\":\"llm\",\"text\":\"😀\",\"emotion\":\"laughing\"}", &m); CHECK(m.type == XZ_MSG_LLM && xz_emotion_mood(m.emotion) == AB_MOOD_JOY, "llm emotion laughing -> JOY");
-    CHECK(xz_emotion_mood("loving") == AB_MOOD_HEART && xz_emotion_mood("sad") == AB_MOOD_TIRED && xz_emotion_mood("weird") == AB_MOOD_HAPPY, "emotion map + default");
+    CHECK(xz_emotion_mood("loving") == AB_MOOD_HEART && xz_emotion_mood("sad") == AB_MOOD_SAD && xz_emotion_mood("confused") == AB_MOOD_CONFUSED && xz_emotion_mood("weird") == AB_MOOD_HAPPY, "emotion map + default");
     P("{\"type\":\"tts\",\"state\":\"start\"}", &m); CHECK(m.type == XZ_MSG_TTS_START, "tts start");
     P("{\"type\":\"tts\",\"state\":\"sentence_start\",\"text\":\"Son las 9 de la noche.\"}", &m); CHECK(m.type == XZ_MSG_TTS_SENTENCE && !strcmp(m.text, "Son las 9 de la noche."), "tts sentence");
     P("{\"type\":\"tts\",\"state\":\"stop\"}", &m); CHECK(m.type == XZ_MSG_TTS_STOP, "tts stop");

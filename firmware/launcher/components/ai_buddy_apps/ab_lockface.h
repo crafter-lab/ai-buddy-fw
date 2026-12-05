@@ -19,7 +19,24 @@ typedef enum {
     AB_MOOD_TIRED,        /* secondary */
     AB_MOOD_ANGRY,        /* secondary */
     AB_MOOD_LISTENING,    /* lock3: listening (built-in canvas draws it as NEUTRAL) */
+    /* faces v4 (sheet "caras y expresiones"): a face backend draws them all; the built-in canvas maps them to the
+     * nearest mood above. ANGRY doubles as "decidido" (Focus), CLOSED_HAPPY as "feliz". */
+    AB_MOOD_BLINK,        /* parpadeo: closed dashes */
+    AB_MOOD_THINKING,     /* pensando: waiting for an answer */
+    AB_MOOD_SPEAKING,     /* hablando: TTS */
+    AB_MOOD_SAD,          /* triste: error or no network */
+    AB_MOOD_WINK,         /* guino: welcome */
+    AB_MOOD_CONFUSED,     /* confundido: not understood */
+    AB_MOOD_FOCUSED,      /* concentrado: an agent is working */
+    AB_MOOD_CELEBRATE,    /* celebrando: paired, achievement */
+    AB_MOOD_COUNT,
 } ab_mood_t;
+
+/* What the Cara view shows (Ajustes > Pantalla de bloqueo > Mascota): A = eyes, B = "Tu mascota" pixel pet. */
+typedef enum { AB_FACE_EYES = 0, AB_FACE_PET = 1 } ab_face_kind_t;
+/* Face style (Caras ring stop): V4 = our own eyes (default); GROK = eyes inspired by the Grok Bot app (3/4 rest, calm ovals, three dots);
+ * MINE = "Mascota propia"; SKIN = the pixel pet of an agent from the Agentes roster (`skin` = index in ab_pets). */
+typedef enum { AB_STYLE_V4 = 0, AB_STYLE_GROK = 1, AB_STYLE_MINE = 2, AB_STYLE_SKIN = 3 } ab_face_style_t;
 
 typedef enum {
     AB_ANIM_IDLE = 0,     /* blink + wander loop (default) */
@@ -51,6 +68,16 @@ void ab_lockface_set_weather(ab_weather_t kind, int temp_c);   /* from the bridg
 void ab_lockface_set_mood(ab_mood_t mood);           /* base mood used by the idle loop */
 void ab_lockface_play(ab_anim_t anim);               /* one-shot, then back to IDLE */
 void ab_lockface_set_look(int dx, int dy);
+void ab_lockface_set_kind(ab_face_kind_t kind);      /* re-creates the face if it is shown (V4 <-> MINE; a Grok/skin style is kept when the kind already matches) */
+void ab_lockface_set_style(ab_face_style_t style, int skin);   /* re-creates the face if it is shown; skin only for AB_STYLE_SKIN */
+ab_face_style_t ab_lockface_style(void);
+ab_face_kind_t ab_lockface_kind(void);
+/* Mic level 0..100 (fast attack, slow release) that scrubs the Escuchando ring; 0 = silence. Called by the voice screen. */
+void ab_lockface_set_level(int pct);
+int ab_lockface_level(void);
+void ab_lockface_hold_level(int pct);   /* QEMU/test: pin the level (the mic poll cannot move it); -1 releases */
+/* Test hook (QEMU): freeze the face animation at t_ms (idle clock), mood_ms (time since the last expression change), level. */
+void ab_lockface_debug_at(uint32_t t_ms, uint32_t mood_ms, int level);
 
 /* UI accent (Ajustes > Color, 0xRRGGBB). Only face extras may use it; eyes stay white. */
 void ab_lockface_set_accent(uint32_t rgb);

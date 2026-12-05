@@ -67,6 +67,10 @@ bool clock_seconds();                         /* seconds hand / digits on the cl
 bool set_clock_seconds(bool on);
 bool lock_aod();                              /* always-on look: dim, no colour, no seconds (default off) */
 bool set_lock_aod(bool on);
+int  face_style();                            /* 0 v4 (own, default), 1 Grok Bot style, 2 Mascota propia, 3 + n skin of agent n (key face_style) */
+bool set_face_style(int style);
+bool face_pet();                              /* style == 2 (kept for the Ajustes switch) */
+bool set_face_pet(bool on);
 
 /* ---- Ajustes > Giroscopio (nvs_ext key "gyro", default on). Stored only: no launcher feature reads the IMU yet. ---- */
 bool gyro_enabled();

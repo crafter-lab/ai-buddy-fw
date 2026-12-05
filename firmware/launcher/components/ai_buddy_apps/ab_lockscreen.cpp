@@ -11,6 +11,7 @@
 #include "ab_music_ui.hpp"
 #include "ab_voice.hpp"
 #include "ab_lockface.h"
+#include "ab_pets.h"
 #include "ab_pwr_sense.h"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
@@ -117,6 +118,12 @@ static void apply_screen(int idx)
     if (!s_root) { return; }
     s_cur = ((idx % kScreens) + kScreens) % kScreens;
     ab_lockface_set_accent(sys::accent());
+    {
+        const int fs = sys::face_style();   /* skins beyond the roster (or the pet slot itself) fall back to v4 */
+        if (fs >= 3 && fs - 3 < ab_pets_count() - 1) { ab_lockface_set_style(AB_STYLE_SKIN, fs - 3); }
+        else if (fs == 1 || fs == 2) { ab_lockface_set_style((ab_face_style_t)fs, -1); }
+        else { ab_lockface_set_style(AB_STYLE_V4, -1); }
+    }
     const bool aod = sys::lock_aod();
     const bool sec = sys::clock_seconds();
     if (s_cur == sys::LOCK_USAGE) {

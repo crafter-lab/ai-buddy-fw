@@ -14,7 +14,7 @@ typedef enum {
     AB_XZ_OK = 0, AB_XZ_ERR_NO_ACTIVATION,   /* no uuid in nvs: xiaozhi never ran on this board */
     AB_XZ_ERR_NO_WIFI, AB_XZ_ERR_CONNECT, AB_XZ_ERR_HELLO, AB_XZ_ERR_AUDIO, AB_XZ_ERR_ACTIVATE, AB_XZ_ERR_CLOSED, AB_XZ_ERR_MEMORY
 } ab_xz_err_t;
-typedef enum { AB_XZ_EV_STATE = 0, AB_XZ_EV_USER_TEXT, AB_XZ_EV_BOT_TEXT, AB_XZ_EV_EMOTION, AB_XZ_EV_ERROR } ab_xz_ev_kind_t;
+typedef enum { AB_XZ_EV_STATE = 0, AB_XZ_EV_USER_TEXT, AB_XZ_EV_BOT_TEXT, AB_XZ_EV_EMOTION, AB_XZ_EV_ERROR, AB_XZ_EV_RETRY } ab_xz_ev_kind_t;   /* RETRY: err = attempt (1..2) */
 typedef struct { ab_xz_ev_kind_t kind; int state; int err; char text[160]; } ab_xz_event_t;
 
 void ab_xz_boot_load(void);       /* app_main, internal stack: read nvs (uuid, websocket url/token) once */
@@ -22,7 +22,9 @@ bool ab_xz_has_activation(void);
 void ab_xz_start(void);           /* open a conversation (no-op if one is open) */
 void ab_xz_tap(void);             /* listening: end my turn now; speaking: interrupt and listen again */
 void ab_xz_stop(void);            /* close the conversation */
+void ab_xz_debug_hook(void);      /* device: "xz start|stop|tap" over the USB console (bench tests) */
 ab_xz_state_t ab_xz_state(void);
+int ab_xz_level(void);   /* mic level 0..100, fast attack / slow release; 0 when the mic is off (drives the Escuchando ring) */
 bool ab_xz_poll(ab_xz_event_t *ev);
 const char *ab_xz_activation_code(void);
 void ab_xz_set_volume(int pct);

@@ -519,18 +519,23 @@ void SettingsApp::buildLock()
     switch_row(_page, tr(T_ALWAYS_ON), 284, sys::lock_aod(), [](lv_event_t *e) {
         lock_saved(sys::set_lock_aod(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
     });
+    switch_row(_page, tr(T_FACE_PET), 342, sys::face_pet(), [](lv_event_t *e) {   /* faces v4: A ojos / B Tu mascota */
+        lock_saved(sys::set_face_pet(lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED)));
+    });
 
     lv_obj_t *n = label(_page, tr(T_LOCK_HINT), &ab_font_hanken_14, kDim);
-    lv_obj_set_width(n, 260);
+    lv_obj_set_width(n, 250);
     lv_label_set_long_mode(n, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 346);
+    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 402);
 
     s_lk_err = label(_page, tr(T_LOCK_SAVE_ERR), &ab_font_hanken_14, 0xFF6B6B);
     lv_obj_set_width(s_lk_err, 260);
     lv_label_set_long_mode(s_lk_err, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(s_lk_err, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_lk_err, LV_ALIGN_TOP_MID, 0, 388);
+    lv_obj_align(s_lk_err, LV_ALIGN_TOP_MID, 0, 402);   /* over the hint, only on a failed save */
+    lv_obj_set_style_bg_color(s_lk_err, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_lk_err, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_lk_err, LV_OBJ_FLAG_HIDDEN);
 }
 

@@ -1,3 +1,4 @@
+#include "ab_sfx.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include "ab_music_ui.hpp"
 #include "ab_icons.h"
 #include "ab_pets.h"
+#include "ab_lockface.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
@@ -28,12 +30,12 @@ using namespace esp_brookesia;
 
 namespace ai_buddy::ring {
 
-enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC };
+enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES };
 struct Stop { int name; int glyph; int act; };   /* name: StrId, or -1 + literal in raw */
 static const Stop kMain[] = {
     {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
     {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC},
-    {T_R_FACES, AB_GLYPH_FACE, A_SOON}, {-1, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
+    {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {-1, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
     {-2, AB_GLYPH_ECHO, A_SOON}, {-3, AB_GLYPH_PONG, A_SOON}, {-4, AB_GLYPH_TRACKPAD, A_SOON},
     {-5, AB_GLYPH_COMPOSIO, A_SOON}, {-6, AB_GLYPH_NETWORK, A_SOON}, {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS},
 };
@@ -42,7 +44,7 @@ static const char *stop_name(int n)   /* names that are not translated (product 
     switch (n) { case -1: return "Focus"; case -2: return "Echo"; case -3: return "Pong"; case -4: return "Trackpad"; case -5: return "Composio"; case -6: return "Tailscale"; default: return tr(n); }
 }
 static constexpr int kMainN = sizeof(kMain) / sizeof(kMain[0]);
-static constexpr int kMaxStops = 16;
+static constexpr int kMaxStops = 20;
 static constexpr int kC = 233;              /* panel centre */
 static constexpr int kDotR = 204;           /* dot ring radius */
 static constexpr int kPrevY = 215;          /* preview centre y */
@@ -54,6 +56,8 @@ static esp_brookesia::systems::phone::Phone *s_phone;
 static lv_obj_t *s_card_st, *s_card_h;
 static lv_obj_t *s_root, *s_prev, *s_img, *s_name, *s_hint, *s_toast, *s_quad[4], *s_card, *s_card_img, *s_card_name;
 static lv_obj_t *s_dots[kMaxStops];
+static lv_obj_t *s_pv[2];                  /* style preview: two eyes drawn with plain objects (v4 / Grok Bot) */
+static int s_idx_st;
 static lv_image_dsc_t s_big, s_quad_dsc[4];
 static lv_timer_t *s_poll, *s_toast_tm;
 static int s_level = MAIN, s_idx_main, s_idx_ag;
@@ -90,13 +94,23 @@ static lv_obj_t *image(lv_obj_t *p)
     return i;
 }
 
-int count() { return s_level == MAIN ? kMainN : ab_pets_count(); }
-int index() { return s_level == MAIN ? s_idx_main : s_idx_ag; }
+/* Caras: 3 styles, then a skin per roster agent (every pet except the last one, which is "Mascota propia") */
+static int style_count() { return 3 + (ab_pets_count() - 1); }
+static int style_code(int stop) { return stop; }            /* stored value: 0 v4, 1 Grok Bot, 2 mine, 3 + n skin of pet n == the stop index */
+int count() { return s_level == MAIN ? kMainN : (s_level == STYLES ? style_count() : ab_pets_count()); }
+int index() { return s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag); }
 int level() { return s_level; }
 bool visible() { return s_vis; }
 const char *name()
 {
     if (s_level == MAIN) { return stop_name(kMain[s_idx_main].name); }
+    if (s_level == STYLES) {
+        if (s_idx_st == 0) { return tr(T_STYLE_V4); }
+        if (s_idx_st == 1) { return tr(T_STYLE_GROK); }
+        if (s_idx_st == 2) { return tr(T_STYLE_MINE); }
+        const ab_pet_t *sp = ab_pet(s_idx_st - 3);
+        return sp ? sp->name : "";
+    }
     const ab_pet_t *p = ab_pet(s_idx_ag);
     if (p && p->id && !strcmp(p->id, "mascota")) { return tr(T_R_YOUR_PET); }
     return p ? p->name : "";
@@ -136,6 +150,7 @@ static void paint()
     if (card) { lv_obj_remove_flag(s_card, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_card, LV_OBJ_FLAG_HIDDEN); }
     for (int i = 0; i < 4; i++) { lv_obj_add_flag(s_quad[i], LV_OBJ_FLAG_HIDDEN); }
     lv_obj_set_style_border_color(s_prev, lv_color_hex(0x2A2F38), 0);
+    for (int i = 0; i < 2; i++) { lv_obj_add_flag(s_pv[i], LV_OBJ_FLAG_HIDDEN); }
     if (s_level == MAIN) {
         const Stop &s = kMain[s_idx_main];
         if (s.act == A_AGENTS) {   /* preview: the first four pets, 3x */
@@ -150,6 +165,28 @@ static void paint()
             lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
         }
         lv_label_set_text(s_hint, tr(T_R_HINT));
+    } else if (s_level == STYLES) {
+        if (s_idx_st <= 1) {   /* the two eye styles: a small live-drawn preview of their rest pose */
+            lv_obj_add_flag(s_img, LV_OBJ_FLAG_HIDDEN);
+            for (int i = 0; i < 2; i++) {
+                lv_obj_t *e = s_pv[i];
+                const bool g = s_idx_st == 1;
+                const int w = g ? (i == 0 ? 24 : 22) : 25, h = g ? (i == 0 ? 49 : 45) : 58;
+                const int cx = g ? (i == 0 ? kC - 20 : kC + 38) : (i == 0 ? kC - 33 : kC + 33), cy = g ? kPrevY - (i == 0 ? 2 : 8) : kPrevY;
+                lv_obj_set_size(e, w, h);
+                lv_obj_set_style_radius(e, w / 2, 0);
+                lv_obj_set_pos(e, cx - w / 2, cy - h / 2);
+                lv_obj_set_style_transform_pivot_x(e, w / 2, 0);
+                lv_obj_set_style_transform_pivot_y(e, h / 2, 0);
+                lv_obj_set_style_transform_rotation(e, g ? -180 : 0, 0);   /* Grok Bot rest pose: both eyes lean 18 deg, in parallel */
+                lv_obj_remove_flag(e, LV_OBJ_FLAG_HIDDEN);
+            }
+        } else {
+            show_pet(s_img, s_idx_st == 2 ? ab_pet_mine() : s_idx_st - 3, 6, &s_big, kBigPx);
+            lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
+        }
+        char b[56]; snprintf(b, sizeof(b), tr(s_idx_st == sys::face_style() ? T_STYLE_CUR : T_STYLE_HINT), s_idx_st + 1, style_count());
+        lv_label_set_text(s_hint, b);
     } else if (s_level == AGENTS) {
         show_pet(s_img, s_idx_ag, 6, &s_big, kBigPx);
         lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
@@ -178,10 +215,11 @@ static void toast(const char *t)
 void step(int d)
 {
     if (s_level == CARD) { return; }
-    int &i = s_level == MAIN ? s_idx_main : s_idx_ag;
+    int &i = s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag);
     const int n = i + d;
     if (n < 0 || n >= count()) { ESP_UTILS_LOGI("ring: end stop"); return; }   /* no wrap */
     i = n;
+    ab_sfx_play(AB_SFX_TICK);   /* 0.4.8: the approved PSP-style scroll tick on every ring step (t1198u) */
     paint();
 }
 
@@ -195,26 +233,38 @@ static void start_app(systems::base::App *app)
 void open()
 {
     if (s_level == CARD) { back(); return; }
+    if (s_level == STYLES) {   /* tap = choose this face, persist it, show it under the lock at once */
+        const int code = style_code(s_idx_st);
+        sys::set_face_style(code);
+        if (code >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, code - 3); }
+        else { ab_lockface_set_style((ab_face_style_t)code, -1); }
+        toast(tr(T_STYLE_SET));
+        ab_sfx_play(AB_SFX_CONFIRM);
+        paint();
+        return;
+    }
     if (s_level == AGENTS) {
         const ab_pet_t *pet = ab_pet(s_idx_ag);
         if (pet && pet->id && !strcmp(pet->id, voice::home_agent())) { voice::start(voice::FROM_RING); return; }   /* xiaozhi talks */
-        s_level = CARD; paint(); return;
+        s_level = CARD; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
     }
     switch (kMain[s_idx_main].act) {
-    case A_SETTINGS: start_app(SettingsApp::requestInstance()); break;
+    case A_SETTINGS: ab_sfx_play(AB_SFX_CONFIRM); start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
-    case A_AGENTS: s_level = AGENTS; paint(); break;
-    case A_MUSIC: music::open(); break;
-    default: toast(tr(T_R_SOON)); break;
+    case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_MUSIC: ab_sfx_play(AB_SFX_CONFIRM); music::open(); break;
+    default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
     }
 }
 
 void back()
 {
     if (s_level == CARD) { s_level = AGENTS; }
-    else if (s_level == AGENTS) { s_level = MAIN; }
+    else if (s_level == AGENTS || s_level == STYLES) { s_level = MAIN; }
     else { return; }
+    ab_sfx_play(AB_SFX_BACK);
     paint();
 }
 void home() { s_level = MAIN; paint(); }
@@ -304,6 +354,7 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     lv_obj_set_pos(s_prev, kC - 96, kPrevY - 96);
     s_img = image(s_root);
     lv_obj_align(s_img, LV_ALIGN_CENTER, 0, kPrevY - kC);
+    for (int i = 0; i < 2; i++) { s_pv[i] = box(s_root, 24, 56, 0xFFFFFF, 12); lv_obj_add_flag(s_pv[i], LV_OBJ_FLAG_HIDDEN); }
     for (int i = 0; i < 4; i++) {
         s_quad[i] = image(s_root);
         lv_obj_align(s_quad[i], LV_ALIGN_CENTER, (i % 2) ? 40 : -40, kPrevY - kC + ((i / 2) ? 40 : -40));

@@ -24,6 +24,7 @@ void ab_music_toggle(void);        /* pause / resume */
 void ab_music_next(int dir);       /* +1 / -1, keeps playing state */
 void ab_music_stop(void);          /* stop and release the speaker (waits up to 300 ms) */
 bool ab_music_playing(void);
+bool ab_music_speaker_busy(void);
 int ab_music_current(void);
 int ab_music_pos_ms(void);
 int ab_music_error(void);          /* 0 ok, 1 speaker busy (voice), 2 audio open failed */

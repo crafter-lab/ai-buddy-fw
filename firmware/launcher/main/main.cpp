@@ -22,6 +22,8 @@
 #endif
 #include "ab_icons.h"
 #include "ab_stylesheet/stylesheet.hpp"
+#include <string.h>
+#include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -65,7 +67,9 @@ constexpr uint32_t LVGL_TASK_STACK_SIZE = 40 * 1024;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("ai-buddy launcher 0.4.2 (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)");
+    const char *ver = esp_app_get_description()->version;   /* "ai-buddy-launcher-X.Y.Z": print the real version, not a literal */
+    const char *num = strrchr(ver, '-');
+    ESP_UTILS_LOGI("ai-buddy launcher %s (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)", num ? num + 1 : ver);
 
 #ifdef AB_QEMU
     /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */

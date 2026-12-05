@@ -7,6 +7,9 @@ idf_component_register(
     INCLUDE_DIRS ".")
 if(AB_QEMU)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_QEMU=1)
+    if(AB_FACE_GALLERY)   # faces v4: only the face gallery (16 eyes + 12 pet), for the 1:1 sheet comparison
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_FACE_GALLERY=${AB_FACE_GALLERY})   # 2 = styles and selector only (skips the 16+12 gallery)
+    endif()
 endif()
 
 target_compile_options(${COMPONENT_LIB} PUBLIC -Wno-missing-field-initializers)

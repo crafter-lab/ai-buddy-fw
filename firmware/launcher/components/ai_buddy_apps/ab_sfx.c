@@ -1,0 +1,125 @@
+/* ai-buddy 0.4.8: system sounds player (see ab_sfx.h). Project code. */
+#include "ab_sfx.h"
+#if defined(AB_QEMU) || defined(AB_HOST_PREVIEW) || !defined(ESP_PLATFORM)
+void ab_sfx_play(ab_sfx_t s) { (void)s; }
+void ab_sfx_stop(void) {}
+bool ab_sfx_busy(void) { return false; }
+#else
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_codec_dev.h"
+#include "ab_xz.h"
+#include "ab_music.h"
+
+#define SFX_RATE 16000
+#define SFX_CHUNK 160            /* 10 ms: the voice check runs between chunks */
+#define SFX_HOLD_MS 1500
+#define SFX_LEVEL 620            /* /1024: about -4 dB under the voice, UI sounds sit under the content */
+static const char *TAG = "AbSfx";
+static TaskHandle_t s_task;
+static SemaphoreHandle_t s_owner;           /* held by the sfx task from codec open to close: ab_sfx_stop() returns only once the speaker is free */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool s_creating;
+static volatile int s_pending = -1;
+static volatile bool s_stop, s_open, s_abandon;   /* s_abandon: ab_sfx_stop gave up waiting; the worker must not touch the codec again */
+static volatile TickType_t s_mute_until;   /* ab_sfx_stop(): no new sound for 5 s, so nothing reopens the codec while xiaozhi is still starting */
+
+static int16_t ulaw_to_pcm(uint8_t u)
+{
+    u = ~u;
+    const int sign = u & 0x80, exp = (u >> 4) & 7, mant = u & 0x0F;
+    int s = (((mant << 3) + 0x84) << exp) - 0x84;
+    return (int16_t)(sign ? -s : s);
+}
+static bool voice_or_music(void) { return ab_xz_state() != AB_XZ_OFF || ab_music_playing() || ab_music_speaker_busy(); }
+static void out_close(void)
+{
+    if (!s_open) { return; }
+    if (!s_abandon) { esp_codec_dev_close((esp_codec_dev_handle_t)ab_xz_speaker()); }   /* never close a codec voice/music already took over */
+    s_open = false; s_abandon = false;
+    xSemaphoreGive(s_owner);
+}
+static bool out_open(void)
+{
+    if (s_open) { return true; }
+    esp_codec_dev_handle_t spk = (esp_codec_dev_handle_t)ab_xz_speaker();
+    if (!spk || xSemaphoreTake(s_owner, 0) != pdTRUE) { return false; }
+    if (s_stop || voice_or_music() || (int32_t)(s_mute_until - xTaskGetTickCount()) > 0) { xSemaphoreGive(s_owner); return false; }   /* re-check under ownership: a stop() that ran meanwhile wins */
+    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = SFX_RATE};
+    if (esp_codec_dev_open(spk, &fs) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "speaker open failed");
+        esp_codec_dev_close(spk);   /* the codec may have set its opened flags before failing: leave it closed for xiaozhi and music */
+        xSemaphoreGive(s_owner);
+        return false;
+    }
+    esp_codec_dev_set_out_vol(spk, ab_xz_volume());
+    s_open = true;
+    return true;
+}
+
+static void task(void *arg)
+{
+    (void)arg;
+    static int16_t buf[SFX_CHUNK];
+    TickType_t idle_since = xTaskGetTickCount();
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+        if (s_stop || voice_or_music()) { s_pending = -1; out_close(); s_stop = false; continue; }
+        if (s_pending < 0) {
+            if (s_open && (xTaskGetTickCount() - idle_since) >= pdMS_TO_TICKS(SFX_HOLD_MS)) { out_close(); }
+            continue;
+        }
+    restart:;
+        const int id = __atomic_exchange_n(&s_pending, -1, __ATOMIC_ACQ_REL);   /* a request written meanwhile is never erased */
+        if (id < 0 || id >= AB_SFX_COUNT || !out_open()) { continue; }
+        const int gain = SFX_LEVEL * (970 + (int)(esp_random() % 61)) / 1000;   /* +-3 % per step, so a fast scroll never sounds like a machine gun of identical clicks */
+        const ab_sfx_clip_t *c = &ab_sfx_clips[id];
+        for (uint32_t i = 0; i < c->n; i += SFX_CHUNK) {
+            if (s_stop || ab_xz_state() != AB_XZ_OFF) { break; }      /* voice wins at once */
+            if (__atomic_load_n(&s_pending, __ATOMIC_ACQUIRE) >= 0) { goto restart; }
+            const uint32_t n = (c->n - i) < SFX_CHUNK ? (c->n - i) : SFX_CHUNK;
+            for (uint32_t k = 0; k < n; k++) { buf[k] = (int16_t)((int32_t)ulaw_to_pcm(c->ulaw[i + k]) * gain / 1024); }
+            esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, (int)(n * 2));
+        }
+        if (s_stop || ab_xz_state() != AB_XZ_OFF) { out_close(); s_stop = false; }
+        idle_since = xTaskGetTickCount();
+    }
+}
+
+void ab_sfx_play(ab_sfx_t s)
+{
+    if ((int)s < 0 || s >= AB_SFX_COUNT || voice_or_music()) { return; }
+    if ((int32_t)(s_mute_until - xTaskGetTickCount()) > 0) { return; }
+    if (!s_task) {   /* first call creates the worker; a concurrent first caller just skips its sound */
+        taskENTER_CRITICAL(&s_mux);
+        const bool mine = !s_creating; s_creating = true;
+        taskEXIT_CRITICAL(&s_mux);
+        if (!mine) { return; }
+        (void)ab_xz_speaker();   /* create the shared handle once */
+        if (!s_owner) { s_owner = xSemaphoreCreateBinary(); if (s_owner) { xSemaphoreGive(s_owner); } }
+        TaskHandle_t t = NULL;
+        if (!s_owner || xTaskCreatePinnedToCoreWithCaps(task, "ab_sfx", 3072, NULL, 4, &t, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+            taskENTER_CRITICAL(&s_mux); s_creating = false; taskEXIT_CRITICAL(&s_mux);   /* allow a later retry (the semaphore is kept and reused) */
+            return;
+        }
+        s_task = t;
+    }
+    s_pending = (int)s;
+    xTaskNotifyGive(s_task);
+}
+void ab_sfx_stop(void)
+{
+    s_mute_until = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
+    if (!s_task) { return; }
+    s_stop = true; s_pending = -1; xTaskNotifyGive(s_task);
+    /* wait until the speaker is released (normally < 15 ms: one 10 ms chunk + close). Taking the owner proves it is closed. */
+    /* normally < 15 ms. Up to 1.1 s only if I2S stalls (its write timeout is 1 s): correctness over a frozen frame in that rare case. */
+    if (xSemaphoreTake(s_owner, pdMS_TO_TICKS(1100)) == pdTRUE) { xSemaphoreGive(s_owner); }
+    else { s_abandon = true; ESP_LOGW(TAG, "speaker still busy after 1.1 s: handing it over without closing"); }
+}
+bool ab_sfx_busy(void) { return s_open; }
+#endif
