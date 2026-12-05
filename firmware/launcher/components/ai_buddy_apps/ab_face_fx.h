@@ -50,15 +50,18 @@ uint32_t ab_fx_clock_step(uint32_t *last, uint32_t nominal_ms);
 /* A/B switch for the bench (USB "fx legacy 1"): faces go back to the 0.4.7 path (whole-object invalidate, fixed 33 ms steps). */
 extern volatile bool ab_fx_legacy;
 /* Frame monitor (USB "fx perf 1"): faces call ab_fx_perf_mark() from their draw callback; at every display refresh that drew a face
- * the interval since the previous face frame is recorded. Every 3 s: frames, fps, average / worst interval, hitches (> 1.5 frames). */
+ * the interval since the previous face frame plus separate draw/flush ms and heap/DMA/PSRAM stats are recorded every 3 s. */
 void ab_fx_perf_mark(void);
 void ab_fx_perf_enable(bool on);
 bool ab_fx_perf_on(void);
+void ab_fx_perf_mem_log(const char *tag);   /* instant heap/DMA/PSRAM snapshot ("fx mem") */
 /* A soft aura around any silhouette (pets): distance-field glow with the measured v4 halo curve, cached once per pet in PSRAM. */
 typedef struct ab_fx_aura ab_fx_aura_t;
 /* mask(x, y) != 0 inside the silhouette, for x < w, y < h, scaled by `px` screen px per mask cell. NULL when out of memory. */
 ab_fx_aura_t *ab_fx_aura_new(int w, int h, float px, float k, bool (*mask)(void *ctx, int x, int y), void *ctx);
 void ab_fx_aura_draw(lv_layer_t *l, const ab_fx_aura_t *a, float ox, float oy);   /* ox, oy = screen px of mask cell (0, 0) */
+void ab_fx_aura_dims(const ab_fx_aura_t *a, int *w, int *h, int32_t *x0, int32_t *y0);
+void ab_fx_aura_fill_rgb565(const ab_fx_aura_t *a, uint16_t *dst);   /* renders aura over black into a w*h RGB565 buffer */
 void ab_fx_aura_free(ab_fx_aura_t *a);
 float ab_fx_ease_out(float t);     /* cubic, t clamped to 0..1 */
 float ab_fx_ease_in(float t);      /* quad */

@@ -1,4 +1,5 @@
 #include "ab_sfx.h"
+#include "ab_music.h"
 #include "ab_xz.h"
 #include "ab_xz_proto.h"
 #include <string.h>
@@ -7,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -195,9 +197,10 @@ static bool audio_open(void)
     if (!s_spk) s_spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!s_mic) s_mic = bsp_audio_codec_microphone_init();
     if (!s_spk || !s_mic) return false;
-    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = RATE};
-    if (esp_codec_dev_open(s_spk, &fs) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "speaker open failed"); return false; }
-    if (esp_codec_dev_open(s_mic, &fs) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "mic open failed"); esp_codec_dev_close(s_spk); return false; }
+    int spk_ret = ab_xz_codec_open(s_spk, RATE);
+    if (spk_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "speaker open failed (%d)", spk_ret); return false; }
+    int mic_ret = ab_xz_codec_open(s_mic, RATE);
+    if (mic_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "mic open failed (%d)", mic_ret); esp_codec_dev_close(s_spk); return false; }
     esp_codec_dev_set_out_vol(s_spk, s_volume);
     esp_codec_dev_set_in_gain(s_mic, 30.0f);
     if (!s_enc) {
@@ -213,6 +216,28 @@ static bool audio_open(void)
     if (!s_enc || !s_dec) { ESP_LOGW(TAG, "opus open failed (enc %d, dec %d)", s_enc != NULL, s_dec != NULL); esp_codec_dev_close(s_mic); esp_codec_dev_close(s_spk); return false; }
     s_audio_open = true;
     return true;
+}
+static SemaphoreHandle_t s_codec_mx;
+static portMUX_TYPE s_codec_init_mux = portMUX_INITIALIZER_UNLOCKED;
+int ab_xz_codec_open(void *dev, int sample_rate)
+{
+    if (!dev) return ESP_CODEC_DEV_INVALID_ARG;
+    if (!s_codec_mx) {
+        SemaphoreHandle_t m = xSemaphoreCreateMutex();
+        taskENTER_CRITICAL(&s_codec_init_mux);
+        if (!s_codec_mx) { s_codec_mx = m; m = NULL; }
+        taskEXIT_CRITICAL(&s_codec_init_mux);
+        if (m) vSemaphoreDelete(m);
+    }
+    if (s_codec_mx) xSemaphoreTake(s_codec_mx, portMAX_DELAY);
+    esp_codec_dev_sample_info_t fs = {.bits_per_sample = 16, .channel = 1, .sample_rate = (uint32_t)sample_rate};
+    /* esp_codec_dev_open() unconditionally calls i2s_channel_disable() before set_fmt even after a clean close,
+     * emitting a harmless "not enabled yet" line. Suppress only under mutex across open; always restore to ESP_LOG_ERROR. */
+    esp_log_level_set("i2s_common", ESP_LOG_NONE);
+    int ret = esp_codec_dev_open((esp_codec_dev_handle_t)dev, &fs);
+    esp_log_level_set("i2s_common", ESP_LOG_ERROR);
+    if (s_codec_mx) xSemaphoreGive(s_codec_mx);
+    return ret;
 }
 void *ab_xz_speaker(void) { if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); return s_spk; }
 int ab_xz_volume(void) { return s_volume; }
@@ -407,7 +432,7 @@ static void ctl_task(void *arg)
             break;
         case C_STOP: if (s_state != AB_XZ_OFF) end_session(AB_XZ_OK); break;
         case C_STT: if (s_state == AB_XZ_LISTENING) { s_mic_on = false; set_state(AB_XZ_THINKING); } break;
-        case C_TTS_START: if (s_state != AB_XZ_OFF) { s_mic_on = false; s_tts_stopping = false; set_state(AB_XZ_SPEAKING); } break;
+        case C_TTS_START: if (s_state != AB_XZ_OFF) { s_mic_on = false; s_tts_stopping = false; set_state(AB_XZ_SPEAKING); if (ab_fx_perf_on()) ab_fx_perf_mem_log("xz_tts"); } break;
         case C_TTS_STOP: if (s_state == AB_XZ_SPEAKING) s_tts_stopping = true; break;
         case C_DRAINED: if (s_state == AB_XZ_SPEAKING) listen_again(); break;
         case C_CLOSED: if (s_state != AB_XZ_OFF && s_state != AB_XZ_CONNECTING) { ESP_LOGW(TAG, "connection lost in state %d", s_state); end_session(AB_XZ_ERR_CLOSED); } break;
@@ -438,6 +463,7 @@ static bool ensure_tasks(void)
 static void fx_cmd(const char *a)
 {
     int v = 0;
+    if (!strcmp(a, "mem")) { ab_fx_perf_mem_log("serial"); return; }
     if (!strncmp(a, "sfx ", 4)) { ab_sfx_play((ab_sfx_t)atoi(a + 4)); ESP_LOGI(TAG, "serial: sfx %d", atoi(a + 4)); return; }
     if (bsp_display_lock(500) != ESP_OK) { ESP_LOGW(TAG, "serial: fx busy"); return; }
     if (sscanf(a, "perf %d", &v) == 1) { ab_fx_perf_enable(v != 0); }
@@ -475,7 +501,8 @@ void ab_xz_debug_hook(void)
 
 void ab_xz_start(void)
 {
-    ab_sfx_stop();   /* 0.4.8: one speaker, the conversation cuts any system sound at once */
+    ab_music_stop();   /* 0.4.9: ensure USB "xz start" also yields the speaker from Música */
+    ab_sfx_stop();     /* 0.4.8: one speaker, the conversation cuts any system sound at once */
     ensure_queue();
     if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }
     cmd(C_START);
