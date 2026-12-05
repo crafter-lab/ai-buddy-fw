@@ -27,6 +27,14 @@ idf_component_register(
                   esp_driver_gpio esp_driver_i2c esp_timer esp_http_client mbedtls hal bt esp_rom joltwallet__littlefs
     WHOLE_ARCHIVE
 )
+option(AB_ALLOW_PUBLIC_ART "Allow public CI builds without private launcher artwork" OFF)
+if(NOT AB_ALLOW_PUBLIC_ART)
+    foreach(asset ab_face_watt.c ab_pets_private.c watt_face.c watt_face.h)
+        if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/${asset}")
+            message(FATAL_ERROR "Missing private launcher overlay: ${asset}. Stage overlay-052-src in ai_buddy_apps or use -DAB_ALLOW_PUBLIC_ART=ON for public CI.")
+        endif()
+    endforeach()
+endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_SHOW_AGENTS=${AB_SHOW_AGENTS} AB_ENABLE_ASSISTANT=${AB_ENABLE_ASSISTANT})
 if(AB_QEMU)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_QEMU=1)

@@ -56,32 +56,22 @@ static void ring_phase()
     ring_log("home"); ab_qemu_dump("30-ring-ajustes");
     swipe_right(); ring_log("end stop start");                      /* no wrap: stays on Ajustes */
     swipe_left();  ring_log("swipe"); ab_qemu_dump("31-ring-reloj");
-    bezel(-80, 0); ring_log("bezel +80deg"); ab_qemu_dump("32-ring-aro");   /* from Reloj, +80 deg = 3 stops -> Escuchar */
+    bezel(-80, 0); ring_log("bezel +80deg"); ab_qemu_dump("32-ring-aro");   /* 80 deg = 3 stops -> Focus */
     bezel(0, -26); ring_log("bezel -26deg");                         /* back one stop */
-    while (ai_buddy::ring::index() < 5) { swipe_left(); }   /* Focus (includes Respiración) */
-    ring_log("focus"); ab_qemu_dump("33-ring-focus");
-    ab_qemu_tap(233, 215); wait(700); ring_log("open focus"); ab_qemu_dump("33a-focus-submenu");
-    swipe_left(); ab_qemu_tap(233, 215); wait(700); ring_log("breath soon"); ab_qemu_dump("33b-proximamente");
-    swipe_down(); wait(500); swipe_down(); wait(500); ring_log("back from focus");
-    while (ai_buddy::ring::index() < 12) { swipe_left(); }   /* Juegos */
-    ring_log("juegos"); ab_qemu_dump("33c-ring-juegos");
-    ab_qemu_tap(233, 215); wait(700); ring_log("open juegos");
-    swipe_left(); ab_qemu_tap(233, 215); wait(700); ring_log("pong soon"); ab_qemu_dump("33d-pong-proximamente");
-    swipe_down(); wait(400); swipe_down(); wait(500);
-    while (ai_buddy::ring::index() > 8) { swipe_right(); }
-    while (ai_buddy::ring::index() < 8) { swipe_left(); }   /* Agentes is stop 8 of 13 */
+    while (ai_buddy::ring::index() < 8) { swipe_left(); }   /* Escuchar is stop 4 since 0.5.0 -> Echo is 8 */
+    ring_log("echo"); ab_qemu_dump("33-ring-echo");
+    ab_qemu_tap(233, 215); wait(500); ring_log("tap echo"); ab_qemu_dump("33b-echo-proximamente");
+    while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
     ring_log("agentes"); ab_qemu_dump("34-ring-agentes");
-    swipe_left(); ring_log("after agentes still desktop?");
-    while (ai_buddy::ring::index() > 8) { swipe_right(); }
+    swipe_left(); ring_log("end stop main");
     ab_qemu_tap(233, 215); wait(900); ring_log("open agentes"); ab_qemu_dump("35-agentes-00");
     for (int i = 1; i < ai_buddy::ring::count(); i++) {
         swipe_left(); char n[32]; snprintf(n, sizeof(n), "35-agentes-%02d", i); ab_qemu_dump(n);
     }
     ring_log("last agent");
     swipe_left(); ring_log("end stop agents");
-    ab_qemu_tap(233, 215); wait(900); ring_log("office"); ab_qemu_dump("36-agente-oficina");
-    swipe_left(); wait(500); ring_log("office encargos"); ab_qemu_dump("36b-oficina-encargos");
-    swipe_down(); ring_log("back to agentes");
+    ab_qemu_tap(233, 215); wait(900); ring_log("card"); ab_qemu_dump("36-agente-tarjeta");
+    ab_qemu_tap(233, 233); wait(600); ring_log("card closed");
     swipe_down(); ring_log("back to main"); ab_qemu_dump("37-ring-vuelta");
     ring_reset(); swipe_left(); ab_qemu_tap(233, 215); wait(1500);
     log_state("ring reloj"); ab_qemu_dump("38-ring-reloj-abre-carrusel");
@@ -109,9 +99,8 @@ static void xz_text(ab_xz_ev_kind_t k, const char *t) { ab_xz_sim_text(k, t); wa
 static void voice_phase()
 {
     ring_reset();
-    while (ai_buddy::ring::index() < 8) { swipe_left(); }   /* Agentes, not the last main stop */
+    while (ai_buddy::ring::index() < ai_buddy::ring::count() - 1) { swipe_left(); }
     ab_qemu_tap(233, 215); wait(900); ring_log("agentes for voice");             /* sub-ring, xiaozhi first */
-    ab_qemu_tap(233, 215); wait(900); ring_log("xiaozhi office");                /* tap opens office, not voice */
     ab_qemu_tap(233, 215); wait(900); voice_log("open xiaozhi"); ab_qemu_dump("40-voz-conectando");
     xz_state(AB_XZ_LISTENING); voice_log("listening"); ab_qemu_dump("41-voz-escuchando");
     xz_text(AB_XZ_EV_USER_TEXT, "\xC2\xBFQu\xC3\xA9 tiempo hace en Lima?");
@@ -297,11 +286,7 @@ static void phase1()
     if (ab_qemu_find_label("Ajustes", &x, &y)) { ab_qemu_tap(x, y - 70); } else { ESP_LOGE("QEMU", "AB_ICON Ajustes not found"); }
     wait(2500); ab_qemu_dump("16-ajustes-menu");
     if (ab_qemu_find_label("Giroscopio", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Giroscopio not found"); }
-    wait(900); ab_qemu_dump("16b-ajustes-giroscopio");
-    if (ab_qemu_find_label("Activado", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Activado not found"); }
     wait(800); ESP_LOGW("QEMU", "AB_GYRO %d", ai_buddy::sys::gyro_enabled()); ab_qemu_dump("16b-ajustes-giroscopio-off");
-    if (ab_qemu_find_label(LV_SYMBOL_LEFT, &x, &y)) { ab_qemu_tap(x, y); } else { ab_qemu_swipe(4, 233, 250, 233, 300); }
-    wait(800);
     ab_qemu_scroll_to_label("Color"); wait(300); ab_qemu_dump("16b2-ajustes-menu-abajo");
     if (ab_qemu_find_label("Color", &x, &y)) { ab_qemu_tap(x, y); } else { ESP_LOGE("QEMU", "AB_ROW Color not found"); }
     wait(2000); ab_qemu_dump("16c-ajustes-color-lima");
@@ -372,7 +357,7 @@ static void phase2()
     log_state("after settings"); ESP_LOGW("QEMU", "AB_GYRO_REBOOT %d AB_ACCENT_REBOOT %d", ai_buddy::sys::gyro_enabled(), ai_buddy::sys::accent_index());
     ab_qemu_dump("20-bloqueo-digital-aod-con-hora");
     ab_qemu_lock(-1); ai_buddy::lock::unlock(); ab_qemu_unlock(); wait(800);
-    ab_qemu_lock(-1); ai_buddy::ring::reset(); for (int i = 0; i < 8; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock();
+    ab_qemu_lock(-1); ai_buddy::ring::reset(); for (int i = 0; i < 11; i++) { ai_buddy::ring::step(1); } ab_qemu_unlock();
     wait(1200); ring_log("lavanda"); ab_qemu_dump("20b-ring-agentes-lavanda");   /* accent tints the dots, never the pets */
     ab_qemu_lock(-1); ai_buddy::ring::reset(); ab_qemu_unlock();
     pwr(); wait(800);   /* back under the lock, as phase 2 expects */
