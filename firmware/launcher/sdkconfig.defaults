@@ -61,6 +61,7 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
 
 # ---- size diet (project rule: size budget per partition, docs/ROADMAP.md "Reglas del proyecto") ----
 # LVGL: only what the launcher draws. Montserrat 14 is LV_FONT_DEFAULT; 18 and 22 carry LV_SYMBOL_* in Ajustes.
+# 0.5.5: the three are glyph subsets (lvgl-fonts/, tools/subset_montserrat.py), staged over the LVGL copies by the gate.
 # Everything else is Hanken Grotesk subsets (fonts/) or the digits subset. The upstream default stylesheet fonts are gone
 # (main/ab_stylesheet + patches/0002).
 CONFIG_LV_FONT_MONTSERRAT_14=y
