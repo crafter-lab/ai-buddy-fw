@@ -2,6 +2,14 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.5.6 - 2026-12-05 (Escuchar close-out, Ajustes Almacenamiento and gyro calibration)
+
+- **Escuchar:** after the 4.5 s consent banner a compact "Estoy grabando" pill stays on top of every screen while the Escuchar screen is closed (drifts with the red dot). While recording, the hint line says when xiaozhi is listening or speaking (one mic, two readers). On stop, a local summary card shows duration, chunks ok/pending and size; with chunks still queued it shows "Sesión en cola" and "Reintentar ahora". Notion stays dry-run: `esc notion` prints the preview payload; nothing is written to Notion.
+- **Ajustes > Almacenamiento (#67):** read-only LittleFS usage (used, total, free) and a Desglose page (Grabaciones = session being recorded, Cola = finished sessions waiting for the LAN upload, Otros = metadata and file system). No cleanup actions.
+- **Ajustes > Giroscopio > Calibrar (#19):** guided two-step flow: one slow flat lap with a 24° tick ring, then 2 s still to measure the gz bias (restarts if it moves); result saved by the firmware in `nvs_ext` (`gyro_bias`, `gyro_nse`).
+- **Pre-flash gate:** captures `ab_scenario_056.cpp` frames; allowlist reasons starting with `changed:` waive intentional redesigns of golden frames, listed in `report/gate-check.txt`.
+- App version `ai-buddy-launcher-0.5.6`. Not flashed.
+
 ## 0.5.5 - 2026-12-05 (package A: flash size and heap guard)
 
 - **Logs:** default log level is WARN; esp-lib-utils check logs are silent; launcher telemetry stays at INFO; check-failure errors in launcher code are kept.
