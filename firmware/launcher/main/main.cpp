@@ -15,6 +15,7 @@
 #endif
 #define ESP_UTILS_LOG_TAG "Main"
 #include "esp_lib_utils.h"
+#include "esp_log.h"
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
@@ -85,6 +86,9 @@ static void ab_co5300_rounder_cb(lv_event_t *e)
 
 extern "C" void app_main(void)
 {
+    /* 0.5.5: CONFIG_LOG_DEFAULT_LEVEL is WARN. Only main and ai_buddy_apps are compiled with INFO (LOG_LOCAL_LEVEL),
+       so raising the runtime level keeps their telemetry and changes nothing for code built at WARN. */
+    esp_log_level_set("*", ESP_LOG_INFO);
     const char *ver = esp_app_get_description()->version;   /* "ai-buddy-launcher-X.Y.Z": print the real version, not a literal */
     const char *num = strrchr(ver, '-');
     ESP_UTILS_LOGI("ai-buddy launcher %s (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)", num ? num + 1 : ver);
