@@ -43,7 +43,7 @@ La placa es la Waveshare ESP32-S3-Touch-AMOLED-1.75C (AMOLED redonda 466×466, t
 6. **Focus** *(App, con Respiración adentro)*
 7. **Caras** *(Menú — la elegida queda como Home)*
 8. **Patio** *(App — espacio compartido de todos los agentes)*
-9. **Agentes** *(Menú — 16 entradas en orden: `xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, `Musa`, `Tu mascota` al final. Tocar abre oficina con Tamagotchi `Comida · Ánimo · Energía · Orden` y deslizando `Hablar · Encargos · Uso · Aprobar`; en `xiaozhi` también abre oficina y `BOOT` corto = hablar)*
+9. **Agentes** *(Menú — 16 entradas en orden: `xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, `Meta Muse`, `Tu mascota` al final. Tocar abre oficina con Tamagotchi `Comida · Ánimo · Energía · Orden` y deslizando `Hablar · Encargos · Uso · Aprobar`; en `xiaozhi` también abre oficina y `BOOT` corto = hablar)*
 10. **Desktop** *(Menú — tarjeta «Sin hub» sin Mac: Emparejar Mac giro/QR, Brillo y volumen del Mac DialKit, Trackpad / Puntero, Tailscale, Terminal, Lector, Beeper, Casa Home Assistant, Entornos IA Mac/Cua)*
 11. **MCP Apps** *(Menú — Maritime y Composio como pasarelas principales conectando Google Workspace, Notion, Granola, Fathom, Firecrawl, Exa y GitHub; 0 tokens en el aparato)*
 12. **App Store** *(App — buscar e instalar apps y conectores firmados)*
@@ -82,8 +82,8 @@ Flota de agentes con oficinas, Tamagotchi, patio compartido y aprobación físic
 1. `#75` Integrar y flashear rama `voice-mcp-f1` (herramientas locales `self.*` seguras) *(en curso)*.
 2. `#20` + `#21` + `#24` + `#28` + `#49` + `#50` App de Agentes, STT en host, Entornos IA e historial.
 3. `#22` + `#52` Aprobación física universal (`PermissionRequest` fail-safe) y buddy como servidor MCP (`self.*`).
-4. `#76` Oficinas de agentes con Tamagotchi (`Comida, Ánimo, Energía, Orden`), deslizar `Hablar · Encargos · Uso · Aprobar`, oficina `Musa` y orden exacto de 16 entradas.
-5. `#77` App `8. Patio` (espacio compartido donde se ven todos los agentes juntos).
+4. `#76` Oficinas de agentes con Tamagotchi (`Comida, Ánimo, Energía, Orden`), deslizar `Hablar · Encargos · Uso · Aprobar`, oficina/puerta/mascota `Meta Muse` y orden exacto de 16 entradas.
+5. `#77` App `8. Patio` (espacio compartido donde se ven todos los agentes juntos, 16 puertas incluida `Meta Muse`).
 
 ### Fase 4 — `4. App Móvil (Android -> iOS)` ([milestone #9](https://github.com/crafter-lab/ai-buddy-fw/milestone/9))
 Uso en calle por Bluetooth y hotspot + núcleo compartido en Rust.
@@ -120,6 +120,18 @@ Apps ricas servidas por el Hub sobre WSS.
 ### Aparcado (`Parked`, [milestone #7](https://github.com/crafter-lab/ai-buddy-fw/milestone/7))
 - `#1` Mi Band 5 como accesorio BLE vía Gadgetbridge.
 - `#41` Puerto de la cara de bloqueo a un smartwatch ESP32.
+
+## Referencias visuales (repo privado de diseño — solo texto en público)
+
+Las hojas de diseño HTML editables viven en el repositorio privado de diseño (`design/src/*.src.html`, `design/pets/`, `design/faces/`, `design/scenes/`; nunca se suben imágenes de esas hojas al repo público MIT sin aprobación expresa):
+
+- **Fase 1 (`1. OS Nativas`):** `design/src/flow_sheet.src.html` (`PRIMER ARRANQUE`, `APP CARAS`, `BLOQUEO`, `HOME`, `LAUNCHER · SELECTOR`, `AJUSTES`, `APROBAR`, `APPS` Focus, `RESPIRACIÓN`) y `design/src/faces_sheet.src.html`.
+- **Fase 2 (`2. Escritorio Multiplataforma`):** `design/src/flow_sheet.src.html` (`MAC (companion)`, `APPS` Trackpad/Puntero, `HOME`, `CONEXIONES`) y `desktop_hub_sheet`.
+- **Fase 3 (`3. Agentes`):** `design/src/flow_sheet.src.html` (`AGENTES`, `APP DE UN AGENTE · MODOS`, `APROBAR`, `TAMAGOTCHI`, `PATIO COMÚN`, `OFICINAS`), `design/src/offices_sheet.src.html` y `design/pets/pets.py` (incluyendo **Meta Muse** en v5).
+- **Fase 4 (`4. App Móvil`):** `design/src/flow_sheet.src.html` (`CONEXIONES`) y `mobile_android_sheet`.
+- **Fase 5 (`5. Apps Túnel`):** `design/src/flow_sheet.src.html` (`REUNIONES`, `TAILSCALE`, `USO`, `CONEXIONES`), `escuchar_sheet` y `desktop_device_sheet`.
+- **Fase 6 (`6. App Store y MCP Apps`):** `design/src/flow_sheet.src.html` (`COMPOSIO`, `APROBAR`, `CONEXIONES`), `mcp_apps_sheet` y `app_store_sheet`.
+- **Fase 7 (`7. Juegos`):** `design/src/flow_sheet.src.html` (`APPS` Echo/Pong, `PATIO COMÚN`) y `games_sheet`.
 
 ## Referencias de terceros y licencia
 
