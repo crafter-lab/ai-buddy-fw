@@ -1,0 +1,598 @@
+mod hub;
+
+use hub::{HubRegistry, ModuleStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, State};
+
+#[cfg(desktop)]
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+struct HubState {
+    bridge_root: PathBuf,
+    logs_dir: PathBuf,
+    sessions_dir: PathBuf,
+    registry: HubRegistry,
+    bridge_child: Arc<Mutex<Option<Child>>>,
+    ble_child: Arc<Mutex<Option<Child>>>,
+    ble_status: Arc<Mutex<String>>,
+    stopping: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Serialize)]
+struct SessionView {
+    session_id: String,
+    title: String,
+    started_at: String,
+    duration_sec: f64,
+    status: String,
+    fw: String,
+    puntos_clave: Vec<String>,
+    decisiones: Vec<String>,
+    tareas_count: usize,
+    metodo: String,
+    has_notion_payload: bool,
+    dir: String,
+}
+
+#[derive(Debug, Serialize)]
+struct HubSnapshot {
+    bridge_ok: bool,
+    bridge_version: String,
+    endpoints: Vec<String>,
+    last_seen_device: String,
+    ble_running: bool,
+    ble_status: String,
+    autostart_enabled: bool,
+    notion_approved: bool,
+    modules: Vec<ModuleStatus>,
+    sessions: Vec<SessionView>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HealthResp {
+    ok: bool,
+    version: Option<String>,
+}
+
+fn default_bridge_root() -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join("build").join("escuchar-bridge")
+}
+
+fn python_bin(root: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let cand = root.join("venv").join("Scripts").join("python.exe");
+    #[cfg(not(target_os = "windows"))]
+    let cand = root.join("venv").join("bin").join("python");
+    if cand.exists() {
+        cand
+    } else {
+        PathBuf::from("python3")
+    }
+}
+
+fn append_app_log(logs_dir: &Path, msg: &str) {
+    let _ = fs::create_dir_all(logs_dir);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs_dir.join("desktop-app.log"))
+    {
+        let _ = writeln!(f, "[{ts}] {msg}");
+    }
+}
+
+fn spawn_bridge_supervisor(
+    root: PathBuf,
+    logs_dir: PathBuf,
+    slot: Arc<Mutex<Option<Child>>>,
+    stopping: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let _ = fs::create_dir_all(&logs_dir);
+        let py = python_bin(&root);
+        let script = root.join("bridge.py");
+        while !stopping.load(Ordering::SeqCst) {
+            if !script.exists() {
+                append_app_log(&logs_dir, "bridge.py no encontrado; reintentando en 5 s");
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+            let out_f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs_dir.join("hub-bridge.out.log"));
+            let err_f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs_dir.join("hub-bridge.err.log"));
+
+            let mut cmd = Command::new(&py);
+            cmd.arg("-u")
+                .arg(&script)
+                .current_dir(&root)
+                .env("PYTHONUNBUFFERED", "1")
+                .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+            if let Ok(f) = out_f {
+                cmd.stdout(Stdio::from(f));
+            }
+            if let Ok(f) = err_f {
+                cmd.stderr(Stdio::from(f));
+            }
+
+            match cmd.spawn() {
+                Ok(child) => {
+                    let pid = child.id();
+                    append_app_log(&logs_dir, &format!("sidecar bridge.py iniciado pid={pid}"));
+                    if let Ok(mut guard) = slot.lock() {
+                        *guard = Some(child);
+                    }
+                    loop {
+                        if stopping.load(Ordering::SeqCst) {
+                            if let Ok(mut guard) = slot.lock() {
+                                if let Some(ref mut c) = *guard {
+                                    let _ = c.kill();
+                                    let _ = c.wait();
+                                }
+                                *guard = None;
+                            }
+                            return;
+                        }
+                        let exited = {
+                            if let Ok(mut guard) = slot.lock() {
+                                if let Some(ref mut c) = *guard {
+                                    match c.try_wait() {
+                                        Ok(Some(st)) => {
+                                            append_app_log(
+                                                &logs_dir,
+                                                &format!("sidecar bridge.py salió ({st}); reiniciando en 2 s"),
+                                            );
+                                            *guard = None;
+                                            true
+                                        }
+                                        Ok(None) => false,
+                                        Err(_) => {
+                                            *guard = None;
+                                            true
+                                        }
+                                    }
+                                } else {
+                                    true
+                                }
+                            } else {
+                                false
+                            }
+                        };
+                        if exited {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(700));
+                    }
+                }
+                Err(e) => {
+                    append_app_log(&logs_dir, &format!("error lanzando bridge.py: {e}"));
+                }
+            }
+            if !stopping.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    });
+}
+
+fn check_health() -> (bool, String) {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(2))
+        .build();
+    match agent.get("http://127.0.0.1:7420/v1/health").call() {
+        Ok(resp) if resp.status() == 200 => match resp.into_json::<HealthResp>() {
+            Ok(h) => (h.ok, h.version.unwrap_or_else(|| "-".into())),
+            Err(_) => (false, "-".into()),
+        },
+        _ => (false, "-".into()),
+    }
+}
+
+fn read_endpoints(logs_dir: &Path) -> Vec<String> {
+    if let Ok(raw) = fs::read_to_string(logs_dir.join("listen.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(arr) = v.get("bind").and_then(|x| x.as_array()) {
+                let out: Vec<String> = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+    }
+    vec!["127.0.0.1:7420".into()]
+}
+
+fn read_last_seen_device(logs_dir: &Path) -> String {
+    if let Ok(raw) = fs::read_to_string(logs_dir.join("bridge.log")) {
+        for line in raw.lines().rev() {
+            if line.contains("ok ip=") && !line.contains("ip=127.0.0.1") {
+                if let Some(tok) = line.split_whitespace().find(|t| t.starts_with("ip=")) {
+                    let ip = tok.trim_start_matches("ip=");
+                    return format!("LAN {ip}");
+                }
+            }
+        }
+    }
+    "Sin actividad LAN reciente".into()
+}
+
+fn read_sessions(sessions_dir: &Path) -> Vec<SessionView> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(sessions_dir) else {
+        return out;
+    };
+    for ent in entries.flatten() {
+        let dir = ent.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(mraw) = fs::read_to_string(dir.join("meta.json")) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_str::<Value>(&mraw) else {
+            continue;
+        };
+        let sid = meta
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        if sid.is_empty() {
+            continue;
+        }
+        let sum: Option<Value> = fs::read_to_string(dir.join("resumen.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let title = sum
+            .as_ref()
+            .and_then(|s| s.get("title").and_then(|v| v.as_str()))
+            .or_else(|| meta.get("title").and_then(|v| v.as_str()))
+            .unwrap_or(&sid)
+            .to_string();
+        let puntos_clave = sum
+            .as_ref()
+            .and_then(|s| s.get("puntos_clave").and_then(|v| v.as_array()))
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .take(4)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let decisiones = sum
+            .as_ref()
+            .and_then(|s| s.get("decisiones").and_then(|v| v.as_array()))
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .take(3)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tareas_count = sum
+            .as_ref()
+            .and_then(|s| s.get("tareas").and_then(|v| v.as_array()))
+            .map(|a| a.len())
+            .unwrap_or(0);
+        let metodo = sum
+            .as_ref()
+            .and_then(|s| s.get("metodo").and_then(|v| v.as_str()))
+            .unwrap_or("-")
+            .to_string();
+
+        out.push(SessionView {
+            session_id: sid,
+            title,
+            started_at: meta
+                .get("started_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .into(),
+            duration_sec: meta
+                .get("duration_sec")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0),
+            status: meta
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ingesting")
+                .into(),
+            fw: meta.get("fw").and_then(|v| v.as_str()).unwrap_or("").into(),
+            puntos_clave,
+            decisiones,
+            tareas_count,
+            metodo,
+            has_notion_payload: dir.join("notion-payload.json").exists(),
+            dir: dir.to_string_lossy().to_string(),
+        });
+    }
+    out.sort_by(|a, b| b.session_id.cmp(&a.session_id));
+    out.truncate(6);
+    out
+}
+
+#[tauri::command]
+fn hub_snapshot(app: AppHandle, state: State<'_, HubState>) -> HubSnapshot {
+    let (bridge_ok, bridge_version) = check_health();
+    let endpoints = read_endpoints(&state.logs_dir);
+    let last_seen_device = read_last_seen_device(&state.logs_dir);
+    let sessions = read_sessions(&state.sessions_dir);
+    let ble_running = state
+        .ble_child
+        .lock()
+        .ok()
+        .map(|mut g| {
+            if let Some(ref mut c) = *g {
+                match c.try_wait() {
+                    Ok(None) => true,
+                    _ => {
+                        *g = None;
+                        false
+                    }
+                }
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    let ble_status = state
+        .ble_status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+
+    #[cfg(desktop)]
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    #[cfg(not(desktop))]
+    let autostart_enabled = false;
+
+    HubSnapshot {
+        bridge_ok,
+        bridge_version,
+        endpoints,
+        last_seen_device,
+        ble_running,
+        ble_status,
+        autostart_enabled,
+        notion_approved: false, // Siempre deshabilitado (dry-run) hasta el sí explícito de Ignacio
+        modules: state.registry.statuses(),
+        sessions,
+    }
+}
+
+#[tauri::command]
+fn restart_bridge(state: State<'_, HubState>) -> Result<String, String> {
+    if let Ok(mut g) = state.bridge_child.lock() {
+        if let Some(ref mut c) = *g {
+            let _ = c.kill();
+        }
+    }
+    Ok("Reiniciando puente…".into())
+}
+
+#[tauri::command]
+fn start_ble_client(state: State<'_, HubState>) -> Result<String, String> {
+    if let Ok(mut g) = state.ble_child.lock() {
+        if let Some(ref mut c) = *g {
+            if matches!(c.try_wait(), Ok(None)) {
+                return Ok("Cliente BLE ya está corriendo".into());
+            }
+            *g = None;
+        }
+        let py = python_bin(&state.bridge_root);
+        let script = state.bridge_root.join("ble_client.py");
+        if !script.exists() {
+            return Err("ble_client.py no encontrado en ~/build/escuchar-bridge".into());
+        }
+        let log_f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state.logs_dir.join("hub-ble.log"))
+            .map_err(|e| e.to_string())?;
+        let log_e = log_f.try_clone().map_err(|e| e.to_string())?;
+        let child = Command::new(&py)
+            .args([
+                "-u",
+                &script.to_string_lossy(),
+                "--bridge-url",
+                "http://127.0.0.1:7420",
+                "--timeout",
+                "15",
+            ])
+            .current_dir(&state.bridge_root)
+            .env("PYTHONUNBUFFERED", "1")
+            .stdout(Stdio::from(log_f))
+            .stderr(Stdio::from(log_e))
+            .spawn()
+            .map_err(|e| format!("no se pudo iniciar ble_client.py: {e}"))?;
+        append_app_log(&state.logs_dir, &format!("ble_client.py iniciado pid={}", child.id()));
+        *g = Some(child);
+    }
+    if let Ok(mut st) = state.ble_status.lock() {
+        *st = "Escaneando AI Buddy por BLE… escribe el PIN de 6 dígitos en el diálogo del sistema.".into();
+    }
+    Ok("BLE iniciado".into())
+}
+
+#[tauri::command]
+fn stop_ble_client(state: State<'_, HubState>) -> Result<String, String> {
+    if let Ok(mut g) = state.ble_child.lock() {
+        if let Some(ref mut c) = *g {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        *g = None;
+    }
+    if let Ok(mut st) = state.ble_status.lock() {
+        *st = "BLE detenido".into();
+    }
+    Ok("BLE detenido".into())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enable: bool) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        let mgr = app.autolaunch();
+        if enable {
+            mgr.enable().map_err(|e| e.to_string())?;
+        } else {
+            mgr.disable().map_err(|e| e.to_string())?;
+        }
+        return mgr.is_enabled().map_err(|e| e.to_string());
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, enable);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn notion_dry_run_preview(state: State<'_, HubState>, session_id: String) -> Result<Value, String> {
+    if !session_id.starts_with("esc-") || session_id.contains('/') || session_id.contains("..") {
+        return Err("session_id inválido".into());
+    }
+    let p = state.sessions_dir.join(&session_id).join("notion-payload.json");
+    let raw = fs::read_to_string(&p).map_err(|_| "Aún no existe notion-payload.json (dry-run)".to_string())?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_logs_dir(state: State<'_, HubState>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&state.logs_dir).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer").arg(&state.logs_dir).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let bridge_root = default_bridge_root();
+    let logs_dir = bridge_root.join("logs");
+    let sessions_dir = bridge_root.join("data").join("sessions");
+    let bridge_child = Arc::new(Mutex::new(None));
+    let ble_child = Arc::new(Mutex::new(None));
+    let stopping = Arc::new(AtomicBool::new(false));
+
+    spawn_bridge_supervisor(
+        bridge_root.clone(),
+        logs_dir.clone(),
+        Arc::clone(&bridge_child),
+        Arc::clone(&stopping),
+    );
+
+    let state = HubState {
+        bridge_root,
+        logs_dir,
+        sessions_dir,
+        registry: HubRegistry::default_hub(),
+        bridge_child: Arc::clone(&bridge_child),
+        ble_child: Arc::clone(&ble_child),
+        ble_status: Arc::new(Mutex::new("Listo para emparejar".into())),
+        stopping: Arc::clone(&stopping),
+    };
+
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_blec::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            hub_snapshot,
+            restart_bridge,
+            start_ble_client,
+            stop_ble_client,
+            set_autostart,
+            notion_dry_run_preview,
+            open_logs_dir
+        ]);
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ));
+    }
+
+    let app = builder
+        .setup(|app| {
+            #[cfg(desktop)]
+            {
+                // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).
+                let _ = app.autolaunch().enable();
+
+                let show_i = MenuItem::with_id(app, "show", "Abrir AI Buddy Hub", true, None::<&str>)?;
+                let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+                let _tray = TrayIconBuilder::new()
+                    .icon(app.default_window_icon().cloned().unwrap())
+                    .menu(&menu)
+                    .tooltip("AI Buddy Hub")
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                        }
+                        "quit" => {
+                            let st = app.state::<HubState>();
+                            st.stopping.store(true, Ordering::SeqCst);
+                            if let Ok(mut g) = st.ble_child.lock() {
+                                if let Some(ref mut c) = *g { let _ = c.kill(); }
+                            }
+                            if let Ok(mut g) = st.bridge_child.lock() {
+                                if let Some(ref mut c) = *g { let _ = c.kill(); }
+                            }
+                            app.exit(0);
+                        }
+                        _ => {}
+                    })
+                    .build(app)?;
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error building AI Buddy Hub");
+
+    app.run(move |_app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            stopping.store(true, Ordering::SeqCst);
+            if let Ok(mut g) = ble_child.lock() {
+                if let Some(ref mut c) = *g { let _ = c.kill(); }
+            }
+            if let Ok(mut g) = bridge_child.lock() {
+                if let Some(ref mut c) = *g { let _ = c.kill(); }
+            }
+        }
+    });
+}

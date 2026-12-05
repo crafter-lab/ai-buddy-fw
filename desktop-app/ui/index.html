@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Buddy Hub</title>
+  <style>
+    :root { --bg: #0f1115; --card: #171a21; --border: #262b36; --fg: #f3f4f6; --muted: #9ca3af; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --accent: #38bdf8; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; padding: 14px; background: var(--bg); color: var(--fg); font-size: 13px; }
+    h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--bad); }
+    .dot.ok { background: var(--ok); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); }
+    .badge.ok { color: var(--ok); border-color: rgba(74,222,128,.35); }
+    .badge.bad { color: var(--bad); border-color: rgba(248,113,113,.35); }
+    .badge.planned { color: var(--muted); }
+    button { background: #222733; color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+    button.primary { background: var(--accent); color: #0b1020; border: none; font-weight: 600; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="text"] { background: #0b0d11; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-family: ui-monospace, Menlo, monospace; width: 110px; letter-spacing: 2px; }
+    .session { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
+    .session:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+    ul { margin: 4px 0 0 16px; padding: 0; }
+    li { margin: 2px 0; font-size: 12px; }
+    pre { background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 11px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+    .mods { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h1><span id="dot" class="dot"></span> AI Buddy Hub <span id="ver" class="muted">v0.5.2</span></h1>
+    <span id="bridgeBadge" class="badge bad">Comprobando…</span>
+  </div>
+
+  <div class="card">
+    <div class="muted" id="endpoints">Puente: —</div>
+    <div class="muted" id="lastSeen" style="margin-top:3px;">Último equipo: —</div>
+    <div class="row" style="margin-top:8px;">
+      <label class="muted"><input type="checkbox" id="autostart" /> Iniciar al abrir sesión</label>
+      <div class="row">
+        <button id="btnRestart">Reiniciar puente</button>
+        <button id="btnLogs">Logs</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <strong>Emparejar BLE (Omi + NUS)</strong>
+      <button id="btnBle" class="primary">Emparejar BLE</button>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <span class="muted">PIN de 6 dígitos (en pantalla):</span>
+      <div class="row">
+        <input id="passkey" type="text" maxlength="6" placeholder="000000" autocomplete="off" />
+        <button id="btnCopyPin" disabled>Copiar</button>
+      </div>
+    </div>
+    <div class="muted" id="bleStatus" style="margin-top:6px;">Listo para emparejar</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <strong>Sesiones recientes</strong>
+      <button id="btnNotion" disabled title="Pendiente de aprobación del primer resumen por Ignacio">Aprobar a Notion (dry-run)</button>
+    </div>
+    <div class="muted" style="margin-top:3px;">Notion en modo dry-run: no escribe nada hasta el sí de Ignacio.</div>
+    <div id="sessions" style="margin-top:8px;" class="muted">Cargando sesiones…</div>
+    <pre id="dryRunOut" style="display:none;"></pre>
+  </div>
+
+  <div class="card">
+    <strong>Módulos del Hub</strong>
+    <div id="modules" class="mods"></div>
+  </div>
+
+  <script>
+    const invoke = window.__TAURI__?.core?.invoke;
+    let bleRunning = false;
+
+    const passkeyEl = document.getElementById("passkey");
+    const copyBtn = document.getElementById("btnCopyPin");
+    passkeyEl.addEventListener("input", () => {
+      // Ephemeral UI field only; never persisted or logged.
+      passkeyEl.value = passkeyEl.value.replace(/\D/g, "").slice(0, 6);
+      copyBtn.disabled = passkeyEl.value.length !== 6;
+    });
+    copyBtn.addEventListener("click", async () => {
+      if (passkeyEl.value.length === 6) {
+        await navigator.clipboard.writeText(passkeyEl.value);
+        document.getElementById("bleStatus").textContent = "PIN copiado; pégalo en el diálogo Bluetooth del sistema.";
+      }
+    });
+
+    document.getElementById("btnRestart").onclick = () => invoke && invoke("restart_bridge");
+    document.getElementById("btnLogs").onclick = () => invoke && invoke("open_logs_dir");
+    document.getElementById("autostart").onchange = async (e) => {
+      if (invoke) await invoke("set_autostart", { enable: e.target.checked });
+    };
+    document.getElementById("btnBle").onclick = async () => {
+      if (!invoke) return;
+      try {
+        await invoke(bleRunning ? "stop_ble_client" : "start_ble_client");
+        await refresh();
+      } catch (err) {
+        document.getElementById("bleStatus").textContent = String(err);
+      }
+    };
+
+    async function previewDryRun(sid) {
+      if (!invoke) return;
+      const box = document.getElementById("dryRunOut");
+      try {
+        const payload = await invoke("notion_dry_run_preview", { sessionId: sid });
+        box.style.display = "block";
+        box.textContent = JSON.stringify(payload, null, 2);
+      } catch (e) {
+        box.style.display = "block";
+        box.textContent = String(e);
+      }
+    }
+
+    async function refresh() {
+      if (!invoke) return;
+      const snap = await invoke("hub_snapshot");
+      document.getElementById("dot").className = snap.bridge_ok ? "dot ok" : "dot";
+      document.getElementById("ver").textContent = "v" + snap.bridge_version;
+      const badge = document.getElementById("bridgeBadge");
+      badge.textContent = snap.bridge_ok ? "Puente OK" : "Puente caído";
+      badge.className = "badge " + (snap.bridge_ok ? "ok" : "bad");
+      document.getElementById("endpoints").textContent = "Escuchando: " + snap.endpoints.join(" · ");
+      document.getElementById("lastSeen").textContent = "Último equipo visto: " + snap.last_seen_device;
+      document.getElementById("autostart").checked = !!snap.autostart_enabled;
+      bleRunning = !!snap.ble_running;
+      document.getElementById("btnBle").textContent = bleRunning ? "Detener BLE" : "Emparejar BLE";
+      document.getElementById("bleStatus").textContent = snap.ble_status;
+
+      const modsEl = document.getElementById("modules");
+      modsEl.innerHTML = "";
+      for (const m of snap.modules) {
+        const s = document.createElement("span");
+        s.className = "badge " + (m.state === "ready" ? "ok" : "planned");
+        s.textContent = m.name + (m.state === "ready" ? " · activo" : " · plan");
+        s.title = m.summary;
+        modsEl.appendChild(s);
+      }
+
+      const sessEl = document.getElementById("sessions");
+      if (!snap.sessions.length) {
+        sessEl.textContent = "Aún no hay sesiones locales.";
+      } else {
+        sessEl.innerHTML = "";
+        for (const s of snap.sessions) {
+          const div = document.createElement("div");
+          div.className = "session";
+          const bullets = (s.puntos_clave || []).map(p => `<li>${p.replace(/</g, "&lt;")}</li>`).join("");
+          div.innerHTML = `
+            <div class="row">
+              <strong>${s.title.replace(/</g, "&lt;")}</strong>
+              <span class="muted">${Math.round(s.duration_sec)}s · ${s.status}</span>
+            </div>
+            <div class="muted">${s.session_id} · ${s.metodo}</div>
+            ${bullets ? `<ul>${bullets}</ul>` : ""}
+          `;
+          if (s.has_notion_payload) {
+            const btn = document.createElement("button");
+            btn.textContent = "Ver payload dry-run Notion";
+            btn.style.marginTop = "5px";
+            btn.onclick = () => previewDryRun(s.session_id);
+            div.appendChild(btn);
+          }
+          sessEl.appendChild(div);
+        }
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 4000);
+  </script>
+</body>
+</html>

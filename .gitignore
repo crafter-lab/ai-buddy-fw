@@ -57,7 +57,7 @@ CMakeCache.txt
 
 # --- Vendored upstream checkouts (tracked as pinned commits + patches) ------
 firmware/launcher/components/brookesia_core/
-src/
+/src/
 work/
 research/
 qemu-tools/
@@ -78,3 +78,8 @@ tmp/
 firmware/launcher/bootloader_components/
 
 # Release images are attached to GitHub Releases, never committed. dist/ holds only SHA256SUMS and IMAGE-INFO.txt.
+
+# --- Desktop Hub (Tauri 2) build artifacts ----------------------------------
+desktop-app/node_modules/
+desktop-app/src-tauri/target/
+desktop-app/src-tauri/gen/

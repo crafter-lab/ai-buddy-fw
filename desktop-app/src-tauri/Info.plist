@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>AI Buddy Hub usa Bluetooth para emparejar con passkey y recibir audio cifrado de Modo Escuchar (Omi + NUS) desde tu equipo AI Buddy.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>AI Buddy Hub supervisa el puente local en tu red LAN (puerto 7420) para recibir sesiones firmadas con HMAC.</string>
+</dict>
+</plist>
