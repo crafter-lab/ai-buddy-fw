@@ -285,8 +285,11 @@ static void tick(lv_timer_t *t)
     if (ab_pet_expr_of(s->shown) == AB_PEX_LISTEN) { s->ring_phase += (dt / 1000.0f) * (0.04f + 0.55f * s->level / 100.0f); }
     if (s->oneshot_until && (int32_t)(s->t_ms - s->oneshot_until) >= 0) { s->oneshot_until = 0; s->shown = s->base; }
     if (ab_pet_expr_of(s->shown) == AB_PEX_REST && (int32_t)(s->t_ms - s->blink_at) >= 140) { schedule_blink(s); }
-    const int f = frame_key(s);
-    if (f != s->frame) { s->frame = f; invalidate_next(s); }
+    /* paint() evaluates continuous t_ms / mood_ms / ring_phase (breathing bob, spring, hop, Z's, ring);
+     * always run the tight prev|next diff invalidation when the clock advances instead of skipping on a
+     * quantized frame_key bucket (which can leave stale pixels when dt < 30 ms or in legacy mode). */
+    s->frame = frame_key(s);
+    invalidate_next(s);
 }
 
 static ab_fx_aura_t *s_aura;           /* cache: at most one aura alive (~0.75 MB PSRAM at 466 px) */

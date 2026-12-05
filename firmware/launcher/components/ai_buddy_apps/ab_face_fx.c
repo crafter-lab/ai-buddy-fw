@@ -37,23 +37,120 @@ bool ab_fx_bbox_end(lv_area_t *out)
     out->x2 = (int32_t)ceilf(s_bb[2]) + 2;  out->y2 = (int32_t)ceilf(s_bb[3]) + 2;
     return true;
 }
+/* ------------------------------------------------------------------ partial-refresh stale-pixel guard */
+/* Animated face renderers (ab_petface and external backends such as watt_face) advance their continuous
+ * animation clocks via ab_fx_clock_step() every 30 ms, then may skip ab_fx_invalidate_diff() (or only
+ * invalidate an accent sub-box) when a quantized frame hash stays in the same bucket while draw() still
+ * evaluates continuous floats (breathing scale, spring, gaze smoothing, blink envelope). On partial-refresh
+ * displays that leaves stale pixels outside the invalidated region.
+ *
+ * We track the active face object and its last drawn screen bbox; if ab_fx_clock_step() ran without a
+ * matching ab_fx_invalidate_diff(), LV_EVENT_REFR_START (which fires before LVGL checks dirty areas,
+ * including inside lv_refr_now()) invalidates the face's tracked bbox expanded by a small motion margin
+ * (not the whole 466x466 screen) and unions it into s_fx_painted so the next diff always clears it. */
+#define FX_MOTION_PAD 12
+static lv_obj_t *s_fx_obj;
+static lv_area_t s_fx_box, s_fx_painted;
+static bool s_fx_box_valid, s_fx_painted_valid, s_fx_clock_stepped;
+static lv_display_t *s_fx_refr_disp;
+
+static bool fx_hidden_up(lv_obj_t *o)
+{
+    for (; o; o = lv_obj_get_parent(o)) {
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) { return true; }
+    }
+    return false;
+}
+static void fx_area_union(lv_area_t *dst, bool *dst_valid, const lv_area_t *src)
+{
+    if (!*dst_valid) { *dst = *src; *dst_valid = true; return; }
+    dst->x1 = LV_MIN(dst->x1, src->x1); dst->y1 = LV_MIN(dst->y1, src->y1);
+    dst->x2 = LV_MAX(dst->x2, src->x2); dst->y2 = LV_MAX(dst->y2, src->y2);
+}
+static void fx_obj_deleted(lv_event_t *e)
+{
+    if (lv_event_get_target_obj(e) == s_fx_obj) {
+        s_fx_obj = NULL;
+        s_fx_box_valid = false;
+        s_fx_painted_valid = false;
+        s_fx_clock_stepped = false;
+    }
+}
+static void fx_refr_start(lv_event_t *e)
+{
+    (void)e;
+    if (!s_fx_clock_stepped || !s_fx_obj) { return; }
+    s_fx_clock_stepped = false;
+    if (!lv_obj_is_valid(s_fx_obj) || fx_hidden_up(s_fx_obj)) { return; }
+    if (ab_fx_legacy || !s_fx_box_valid) {
+        lv_obj_invalidate(s_fx_obj);
+        return;
+    }
+    lv_area_t coords, area;
+    lv_obj_get_coords(s_fx_obj, &coords);
+    area.x1 = LV_MAX(s_fx_box.x1 - FX_MOTION_PAD, coords.x1);
+    area.y1 = LV_MAX(s_fx_box.y1 - FX_MOTION_PAD, coords.y1);
+    area.x2 = LV_MIN(s_fx_box.x2 + FX_MOTION_PAD, coords.x2);
+    area.y2 = LV_MIN(s_fx_box.y2 + FX_MOTION_PAD, coords.y2);
+    if (area.x1 > area.x2 || area.y1 > area.y2) { return; }
+    fx_area_union(&s_fx_painted, &s_fx_painted_valid, &area);
+    lv_obj_invalidate_area(s_fx_obj, &area);
+}
+void ab_fx_track_face(lv_obj_t *obj)
+{
+    if (!obj) { return; }
+    if (s_fx_obj != obj) {
+        if (s_fx_obj && lv_obj_is_valid(s_fx_obj)) {
+            lv_obj_remove_event_cb(s_fx_obj, fx_obj_deleted);
+        }
+        s_fx_obj = obj;
+        s_fx_box_valid = false;
+        s_fx_painted_valid = false;
+        s_fx_clock_stepped = false;
+        lv_obj_add_event_cb(obj, fx_obj_deleted, LV_EVENT_DELETE, NULL);
+    }
+    lv_display_t *d = lv_obj_get_display(obj);
+    if (!d) { d = lv_display_get_default(); }
+    if (d && s_fx_refr_disp != d) {
+        lv_display_add_event_cb(d, fx_refr_start, LV_EVENT_REFR_START, NULL);
+        s_fx_refr_disp = d;
+    }
+}
+
 void ab_fx_invalidate_diff(lv_obj_t *obj, const lv_area_t *prev, const lv_area_t *next, bool has_next)
 {
+    ab_fx_track_face(obj);
     lv_area_t u;
     const bool has_prev = prev->x2 >= prev->x1;
-    if (!has_prev && !has_next) { return; }
+    bool has_u = has_prev || has_next;
     if (has_prev && has_next) {
         u.x1 = LV_MIN(prev->x1, next->x1); u.y1 = LV_MIN(prev->y1, next->y1);
         u.x2 = LV_MAX(prev->x2, next->x2); u.y2 = LV_MAX(prev->y2, next->y2);
-    } else { u = has_prev ? *prev : *next; }
+    } else if (has_u) {
+        u = has_prev ? *prev : *next;
+    }
+    if (s_fx_painted_valid) {
+        fx_area_union(&u, &has_u, &s_fx_painted);
+        s_fx_painted_valid = false;
+    }
+    s_fx_clock_stepped = false;
+    if (has_next) { s_fx_box = *next; s_fx_box_valid = true; }
+    else { s_fx_box_valid = false; }
+    if (!has_u) { return; }
     lv_obj_invalidate_area(obj, &u);   /* LVGL clips it to the object and the screen */
 }
 void ab_fx_drawn_note(lv_area_t *drawn, bool *fresh)
 {
     lv_area_t b;
     const bool has = ab_fx_bbox_end(&b);
-    if (*fresh) { *fresh = false; if (has) { *drawn = b; } else { drawn->x1 = 0; drawn->x2 = -1; } return; }
+    if (*fresh) {
+        *fresh = false;
+        if (has) { *drawn = b; s_fx_box = b; s_fx_box_valid = true; }
+        else { drawn->x1 = 0; drawn->x2 = -1; s_fx_box_valid = false; }
+        return;
+    }
     if (!has) { return; }
+    fx_area_union(&s_fx_box, &s_fx_box_valid, &b);
     if (drawn->x2 < drawn->x1) { *drawn = b; return; }
     drawn->x1 = LV_MIN(drawn->x1, b.x1); drawn->y1 = LV_MIN(drawn->y1, b.y1);
     drawn->x2 = LV_MAX(drawn->x2, b.x2); drawn->y2 = LV_MAX(drawn->y2, b.y2);
@@ -61,6 +158,7 @@ void ab_fx_drawn_note(lv_area_t *drawn, bool *fresh)
 uint32_t ab_fx_clock_step(uint32_t *last, uint32_t nominal_ms)
 {
     const uint32_t now = lv_tick_get();
+    s_fx_clock_stepped = true;
     if (ab_fx_legacy) { *last = now; return 33; }
     uint32_t dt = *last ? (uint32_t)(now - *last) : nominal_ms;
     *last = now;
