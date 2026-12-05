@@ -320,7 +320,7 @@ Conclusion: **the pattern that fits our device is Brookesia's: a signed ZIP pack
 |---|---|---|---|---|
 | **N: native** | Settings, Lock, Launcher, system apps | Device (compiled in) | Firmware update | Keep minimal. Updated via our releases. |
 | **B: bridge apps** (recommended first) | Beeper, Granola, reader, Maritime control, agent consoles, dashboards | **Bridge (Mac/box)**; device only renders UI documents | `manifest.json` + `ui/*.json` + icon + optional images, 50 to 300 KB | Zero native code, no ABI, no extra RAM beyond the generic renderer. Can be created by Grok Bot in minutes. |
-| **S: script apps** | Offline games (Tamagotchi, Pokewalker clone), small tools | Device, in a sandboxed runtime (Lua or QuickJS; WASM later) | Same package + `app/main.lua` | Needs Brookesia 0.8 runtimes or our own tiny Lua host. Lua heap in PSRAM, cap 1 MB, no raw flash/NVS access. |
+| **S: script apps** | Offline games (PokePET pet, Pokewalker-style clone), small tools | Device, in a sandboxed runtime (Lua or QuickJS; WASM later) | Same package + `app/main.lua` | Needs Brookesia 0.8 runtimes or our own tiny Lua host. Lua heap in PSRAM, cap 1 MB, no raw flash/NVS access. |
 | **F: firmware apps** | xiaozhi, heavy apps | Device, own binary | Image copied into the app slot (RAK-OS style) | Switching reflashes a 3 to 4 MB slot (seconds, wear); keep for rare use. xiaozhi already lives in its own slot. |
 
 ### 9.3 Package format (proposal, `.abp`)

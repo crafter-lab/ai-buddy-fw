@@ -32,7 +32,7 @@ def ctext_mid(d,y,t,sz,fill,dx=0):
     f=font(sz); d.text((C+dx,C+y),t,font=f,fill=fill,anchor="mm"); return d.textlength(t,font=f)
 # home (approximation of Brookesia launcher grid)
 im,d=screen()
-names=[("asistente","Asistente"),("grokbot","Grok Bot"),("musa","Musa"),("levy","Levy")]
+names=[("asistente","Asistente"),("grokbot","Grok Bot"),("musa","Meta Muse"),("levy","Levy")]
 pos=[(-70,-80),(70,-80),(-70,60),(70,60)]
 for (n,l),(dx,dy) in zip(names,pos):
     ic=icon(n,100); im.paste(ic,(C+dx-50,C+dy-60),ic); ctext_mid(d,dy+55,l,16,"white",dx)
@@ -41,7 +41,7 @@ finish(im,"render-home-approx.png")
 im,d=screen(); ic=icon("asistente",112); im.paste(ic,(C-56,C-70-56),ic)
 ctext_mid(d,20,"Asistente",30,"white"); ctext_mid(d,70,"Abriendo el asistente...",18,"#9CA3AF"); finish(im,"render-asistente.png")
 # agents
-for n,name,acc,role,st,col in [("grokbot","Grok Bot","#22D3EE","Agente general","En espera","#22C55E"),("musa","Musa","#A78BFA","Agente de diseno","Pensando...","#FACC15"),("levy","Levy","#2DD4BF","Agente companero","Hablando","#38BDF8")]:
+for n,name,acc,role,st,col in [("grokbot","Grok Bot","#22D3EE","Agente general","En espera","#22C55E"),("musa","Meta Muse","#A78BFA","Agente de diseno","Pensando...","#FACC15"),("levy","Levy","#2DD4BF","Agente companero","Hablando","#38BDF8")]:
     im,d=screen(); d.ellipse([C-98,C-62-98,C+98,C-62+98],outline=acc,width=4)
     ic=icon(n,154); im.paste(ic,(C-77,C-62-77),ic)
     ctext_mid(d,62,name,30,"white"); ctext_mid(d,94,role,16,"#9CA3AF")
