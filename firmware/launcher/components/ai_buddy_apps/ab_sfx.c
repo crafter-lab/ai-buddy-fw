@@ -15,6 +15,7 @@ bool ab_sfx_busy(void) { return false; }
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "esp_codec_dev.h"
 #include "ab_xz.h"
 #include "ab_music.h"
@@ -97,15 +98,19 @@ static void task(void *arg)
             for (int z = 0; z < 3; z++) { esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, SFX_CHUNK * 2); }
         }
         s_fresh = false;
+        int64_t worst_us = 0;   /* 0.5.9: longest render + stage time of one 10 ms chunk (real-time margin of the synth), logged (WARN, so it shows at the default level) for sounds of 0.5 s or more */
         for (uint32_t i = 0; i < total; i += SFX_CHUNK) {
             if (s_stop || ab_xz_state() != AB_XZ_OFF) { break; }      /* voice wins at once */
             if (__atomic_load_n(&s_pending, __ATOMIC_ACQUIRE) >= 0) { goto restart; }
             const uint32_t n = (total - i) < SFX_CHUNK ? (total - i) : SFX_CHUNK;
+            const int64_t t_us = esp_timer_get_time();
             if (pt) { ab_synth_render(pt, i, buf, (int)n); }
             else { for (uint32_t k = 0; k < n; k++) { buf[k] = (int16_t)((int32_t)ulaw_to_pcm(c->ulaw[i + k]) * gain / 1024); } }
             ab_ear_process(&s_ear, buf, (int)n);
+            { const int64_t d = esp_timer_get_time() - t_us; if (d > worst_us) { worst_us = d; } }
             esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, (int)(n * 2));
         }
+        if (pt && total >= 8000 && worst_us > 0) { ESP_LOGW(TAG, "%s: worst chunk render %lld us of 10000", pt->name, (long long)worst_us); }
         if (s_stop || ab_xz_state() != AB_XZ_OFF) { out_close(); s_stop = false; }
         idle_since = xTaskGetTickCount();
     }
