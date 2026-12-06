@@ -66,5 +66,7 @@ void ab_pwr_sense_start(void (*cb)(void))
 }
 int ab_pwr_sense_level(void) { return s_level; }
 void ab_pwr_sense_set_long_cb(void (*cb)(void)) { s_long_cb = cb; }
+/* 0.6.0-d bench: "fx pwr" on the USB console runs the same short-press path (LVGL lock held by the caller) */
+void ab_pwr_sense_bench_short(void) { ESP_LOGI("ab_pwr", "PWR short press (serial bench)"); if (s_cb) { s_cb(); } }
 int ab_pwr_sense_idle(void) { return s_det.learned ? (int)s_det.idle : -1; }
 #endif

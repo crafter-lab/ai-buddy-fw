@@ -4,6 +4,7 @@
 #include "ab_audio_cap.h"
 #include "ab_escuchar_abec.h"
 #include "ab_xz.h"
+#include "ab_pwr_sense.h"
 #include "ab_shot.h"
 #include "ab_xz_proto.h"
 #include "ab_audio_out.h"
@@ -560,6 +561,7 @@ static void fx_cmd(const char *a)
     else if (sscanf(a, "legacy %d", &v) == 1) { ab_fx_legacy = v != 0; }
     else if (sscanf(a, "style %d", &v) == 1) { if (v >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, v - 3); } else { ab_lockface_set_style((ab_face_style_t)v, -1); } }
     else if (sscanf(a, "mood %d", &v) == 1) { ab_lockface_set_mood((ab_mood_t)v); }
+    else if (!strcmp(a, "pwr")) { ab_pwr_sense_bench_short(); }
     else if (sscanf(a, "anim %d", &v) == 1) { ab_lockface_play((ab_anim_t)v); }
     bsp_display_unlock();
     ESP_LOGI(TAG, "serial: fx %s", a);

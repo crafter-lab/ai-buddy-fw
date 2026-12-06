@@ -38,6 +38,7 @@ ab_pwr_evt_t ab_pwr_det_feed(ab_pwr_det_t *d, int level, uint32_t now_ms);
 /* ESP side: start sampling GPIO3 from the LVGL task. `cb` runs in the LVGL task on every SHORT press. */
 void ab_pwr_sense_start(void (*cb)(void));
 int  ab_pwr_sense_level(void);   /* raw GPIO3 level, -1 when not started */
+void ab_pwr_sense_bench_short(void);   /* 0.6.0-d: serial bench, same path as a real short press (device only) */
 void ab_pwr_sense_set_long_cb(void (*cb)(void));   /* 0.5.7: runs in the LVGL task once a hold reaches 1.5 s (PWR menu) */
 int  ab_pwr_sense_idle(void);    /* 0.5.7: learned idle level (0/1), -1 while unknown */
 
