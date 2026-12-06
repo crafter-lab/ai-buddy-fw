@@ -1,6 +1,8 @@
 # Remote (Mando): the AI Buddy as a remote for the HY300 projector
 
-Status: logic + host tests on `phase2/hub`; ESP glue written, not compiled, not flashed. Opt-in build flag `AB_REMOTE`.
+Status (0.6.0-d, 2026-12-06): **in the firmware build** (`AB_REMOTE` ON by default; size +~11 KB, boot heap unchanged because
+BLE only starts while the Mando app is open). Ring > Desktop > **Mando HY300**. **HY300 Bluetooth HID support is UNVERIFIED**:
+nothing here has been tested against a real HY300; only the projector can tell whether it pairs (see sources below).
 
 ## What the projector accepts (sources, read 2026-12-05)
 - Stock remote on HY300 and most HY300 Pro: **infrared**, NEC, address 0x00; Pro+/Ultra ship a Bluetooth air-mouse remote
@@ -30,7 +32,20 @@ gesture map, acceleration, NEC frames equal the published decodes (e.g. Power 0x
 Whether it pairs with a BLE HID peripheral at all; which of BACK (consumer) or Escape it honours; pointer speed; that HOME
 leaves apps; latency; IR range and angle from the LED module; coexistence with the Hub link (NimBLE max connections 1 → 2).
 
-## Integration (2.0-c)
-1. Raise `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` to 2 (RAM cost to measure).
-2. Append `ab_remote_gatt_svcs` to the GATT table in `ab_escuchar_ble.c`, add Battery 0x180F + DIS PnP ID, appearance 0x0180.
-3. Desktop › Trackpad / Puntero + new «Mando» stop drive `ab_remote_hid_action` / `ab_remote_hid_mouse`.
+## Integration as shipped (0.6.0-d)
+- Own NimBLE host in `ab_remote_esp.c` (not shared with the Escuchar/Hub server, so `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` stays 1):
+  HID 0x1812 + Battery 0x180F + Device Information 0x180A (PnP ID), name "AI Buddy Mando", appearance 0x03C0 (Generic HID),
+  Just Works + bonding + LE Secure Connections (a projector has no keyboard for a passkey).
+- One owner of the radio at a time: opening Mando tears down an *idle* Escuchar stack (refused while Escuchar advertises or is
+  connected; status "Bluetooth en uso"); Escuchar tears the remote stack down before its own init (`ab_remote_hook.h`).
+  So the Hub/Escuchar link is never broken by the remote; it is just paused while Mando is open.
+- RAM: start refused below 40 KB + 16 KB internal free; the serial log prints `BLE HID up: int free A -> B, min C`.
+- UI (`components/ai_buddy_apps/ab_mando_ui.cpp`): Flechas (D-pad + OK), Volumen (+/−, play/pause, menu, mute), Puntero
+  (trackpad: drag = mouse, tap = click). Everywhere: swipe right = Back, hold = Home. Exit: left-edge back or PWR.
+- `-DAB_REMOTE=OFF` builds without it (the app then says "Mando no incluido en esta build").
+
+## Test on the projector (needs Ignacio + the HY300)
+1. Ring > Desktop > Mando HY300: status "Empareja \"AI Buddy Mando\"".
+2. HY300 Settings > Bluetooth / Remote & accessories > pair "AI Buddy Mando". Expect "Conectado al proyector".
+3. Arrows/OK move the launcher focus; swipe right = Back; hold = Home; Volumen; Puntero moves a cursor.
+4. If it never appears or pairs but ignores keys: that firmware is BT-audio only → IR LED module fallback (below).
