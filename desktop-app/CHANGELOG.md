@@ -1,6 +1,13 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.7.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.8.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.8.0] - 2026-12-06
+- **Tailscale (`#83`, `tailscale.rs`):** lector local de `tailscale status --json` (solo lectura, 0 llaves en el aparato) que muestra estado de tailnet, IP Tailscale y pares en línea en **Ajustes**, y empuja el resumen `@net ts=on|off peers=<n>` al aparato.
+- **Entornos IA (`#24`, `ai_envs.rs`):** catálogo en **Ajustes** (`Mac local`, `box-linux`, `Maritime`, `Cua`) con comprobación de estado local/tailnet y resumen `@env` hacia el aparato.
+- **Motor nativo Rust Escuchar (`#79`, `escuchar_rust.rs`):** servidor HTTP/Bearer en tiempo constante embebido directamente dentro del binario Tauri (`127.0.0.1:7420`, con respaldo automático en `7422` si el sidecar Python heredado ocupa `7420`), eliminando la dependencia obligatoria de Python y dejando el núcleo listo para Android/iOS.
+- **Paridad Windows (`#74`):** núcleo portable preparado sin llamadas macOS fuera de `#[cfg(target_os = "macos")]`; validación de binario Windows pospuesta hasta contar con equipo Windows.
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (`@net`/`@env` listos para firmware `>= 0.6.6`).
 
 ## [0.7.0] - 2026-12-06
 - **Trackpad y Puntero (`#27`, `pointer.rs`):** `PointerDriver` en macOS vía carga dinámica de `CoreGraphics`/`ApplicationServices` (`CGEvent`, `AXIsProcessTrusted` bajo demanda al activar la función), 6 parámetros persistidos (`air_speed`, `air_accel`, `pad_speed`, `pad_accel`, `scroll_speed`, `glide` + «Restaurar valores») y **voltear boca abajo para silenciar micrófono** (`@flip`) en llamadas.

@@ -91,7 +91,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.7.0</div>
+        <div id="sidebarAppVer">AI Buddy v0.8.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -101,7 +101,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.7.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.8.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -470,15 +470,15 @@
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">0.8.0 Tailscale, Entornos IA y Escuchar nativo en Rust</div>
-                <div class="row-sub">Estado de tailnet, catálogo de entornos IA y servidor HTTP/ABEC nativo sin sidecar Python.</div>
+                <div class="row-title">0.9.0 Apps Túnel y MCP Apps · 1.0.0 App Store y Actualizador seguro</div>
+                <div class="row-sub">Terminal, Lector, Chat/Beeper, Home Automation, pasarela MCP (0 tokens en aparato) y actualizador 0x410000.</div>
               </div>
               <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.7.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.8.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -815,6 +815,14 @@
             </div>
             <div class="row">
               <div class="row-stack">
+                <div class="row-title">Motor nativo Rust Escuchar (#79)</div>
+                <div class="row-sub" id="listenRustSub">Servidor HTTP/HMAC embebido en Rust (sin depender de Python, listo para móvil).</div>
+              </div>
+              <span class="tag" id="listenRustTag">Comprobando...</span>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
                 <div class="row-title">Publicación en Notion</div>
                 <div class="row-sub">Modo vista previa (dry-run): no escribe nada hasta tu confirmación explícita.</div>
               </div>
@@ -921,7 +929,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.7.0</span>
+              <span class="mono status-text" id="setAppVer">v0.8.0</span>
             </div>
 
             <div class="row">
@@ -939,6 +947,28 @@
               </div>
               <span class="tag" id="setMaterialTag">Nativo</span>
             </div>
+          </div>
+
+          <h2 class="section-heading">Red Tailscale (#83) y Entornos IA (#24)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Tailscale (solo lectura, 0 llaves en aparato)</div>
+                <div class="row-sub" id="tsStatusSub">Comprobando tailnet local...</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="tsStatusTag">Comprobando...</span>
+                <button class="btn" id="btnTsRefresh" type="button">Sincronizar</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Entornos IA registrados</div>
+                <div class="row-sub">Mac local, box-linux, Maritime y Cua.</div>
+              </div>
+              <button class="btn" id="btnEnvsCheck" type="button">Comprobar</button>
+            </div>
+            <div class="modules-wrap" id="aiEnvsWrap"></div>
           </div>
 
           <h2 class="section-heading">Avanzado</h2>

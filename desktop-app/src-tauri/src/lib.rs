@@ -1,8 +1,10 @@
 mod agents;
+mod ai_envs;
 mod approve;
 mod context;
 mod control;
 mod device_cfg;
+mod escuchar_rust;
 mod hub;
 mod island;
 mod lan;
@@ -13,6 +15,7 @@ mod platform;
 mod pointer;
 mod qr_pair;
 mod sim;
+mod tailscale;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -534,6 +537,7 @@ pub fn run() {
         Arc::clone(&stopping),
     );
 
+    let sessions_for_rust = sessions_dir.clone();
     let state = HubState {
         bridge_root,
         logs_dir,
@@ -559,6 +563,9 @@ pub fn run() {
     let context_for_setup = Arc::clone(&context_state);
     let island_state = island::new_state();
     let island_for_setup = Arc::clone(&island_state);
+    let ai_envs_state = ai_envs::new_state();
+    let escuchar_rust_state = escuchar_rust::new_state(sessions_for_rust);
+    let escuchar_rust_for_setup = Arc::clone(&escuchar_rust_state);
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -575,6 +582,8 @@ pub fn run() {
         .manage(pointer_state)
         .manage(context_state)
         .manage(island_state)
+        .manage(ai_envs_state)
+        .manage(escuchar_rust_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -632,6 +641,11 @@ pub fn run() {
             island::island_get,
             island::island_set_enabled,
             island::island_open_main,
+            tailscale::tailscale_status,
+            tailscale::tailscale_push_device,
+            ai_envs::ai_envs_get,
+            ai_envs::ai_envs_check,
+            escuchar_rust::escuchar_rust_status,
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,
@@ -663,6 +677,10 @@ pub fn run() {
                 app.handle().clone(),
                 Arc::clone(&link_for_setup),
                 Arc::clone(&approve_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
+            escuchar_rust::start_server(
+                Arc::clone(&escuchar_rust_for_setup),
                 Arc::clone(&stopping_for_setup),
             );
             if island_for_setup.enabled.load(Ordering::SeqCst) {

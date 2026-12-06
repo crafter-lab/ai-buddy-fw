@@ -60,6 +60,13 @@ This needs a person at the device (dial + taps), by design.
 - **Pair-once wizard and quiet daily flow:** when unpaired, the app opens a guided 4-step wizard (Prepare device, macOS 6-digit Bluetooth PIN, confirm 3 SAS numbers `00..99`, Done + Login Item). Once paired, the app launches directly into **Dispositivo** with silent auto-connect and background auto-reconnect; pairing/forget/diagnostics live inside **Ajustes > Avanzado** (`<details>` collapsed by default).
 - **Six sections & explicit states:** Dispositivo, Control remoto (`remote_control`, target list directly under the heading + keyboard shortcuts), Aprobaciones (active pending card with "Responder en la terminal", hook toggle, and bounded 15-item in-memory session history storing tool name + decision only), Escuchar (local sessions + Notion dry-run preview), Notificaciones (persisted per-category preferences in `~/.aibuddy/notify-prefs.json` + `notify_test`), and Ajustes (General + Avanzado). Link states in `link.rs`: `unpaired`, `searching`, `connected`, `reconnecting`, `far` (after 3 failed background scans, with "Buscar ahora" via `link_reconnect_now`), `disconnected`, and `error` with clear action, plus `low_battery` and `fw_compatible` against `MIN_FW = "0.6.2-a"`.
 
+## Done in desktop app 0.8.0 (2026-12-06)
+
+- **Tailscale (`#83`, `tailscale.rs`):** read-only `tailscale status --json` parser (zero keys sent to device) pushing `@net ts=on|off peers=<n>` to the device.
+- **AI Environments (`#24`, `ai_envs.rs`):** catalog (`Mac local`, `box-linux`, `Maritime`, `Cua`) with lightweight health checks and `@env` summary push.
+- **Native Rust Escuchar HTTP/HMAC Engine (`#79`, `escuchar_rust.rs`):** embedded loopback server (`127.0.0.1:7420`, fallback `7422` if legacy `bridge.py` occupies `7420`) with `/v1/health` and constant-time Bearer-authenticated `/v1/sessions/ingest`, removing hard Python dependency for desktop and mobile targets.
+- **Windows parity (`#74`):** OS-specific code remains isolated behind `#[cfg(target_os = "macos")]`; native Windows binary verification skipped until a Windows test machine is available.
+
 ## Done in desktop app 0.7.0 (2026-12-06)
 
 - **Trackpad / Pointer & Flip-to-Mute (`#27`, `pointer.rs`):** dynamically loaded CoreGraphics/ApplicationServices pointer driver on macOS (`AXIsProcessTrusted` checked lazily, Accessibility opened only on user request), 6 persisted tuning parameters (`air_speed`, `air_accel`, `pad_speed`, `pad_accel`, `scroll_speed`, `glide` + reset), and `@flip` microphone mute during calls.

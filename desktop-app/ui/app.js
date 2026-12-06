@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.7.0) · Frontend Controller
+/* AI Buddy Desktop App (0.8.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -36,7 +36,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.7.0",
+      app_version: "0.8.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -162,6 +162,9 @@
       rules: [],
     },
     islandEnabled: true,
+    tailscale: { installed: false, running: false, backend_state: "", host_name: "", tailscale_ip: "", peers_online: 0, peers_total: 0, note: "" },
+    aiEnvs: [],
+    escucharRust: { running: false, port: 0, engine: "rust-native", ingested_sessions: 0 },
     wizardSteps: {},
   };
 
@@ -872,6 +875,16 @@
     const verSuffix = S.bridge_version && S.bridge_version !== "-" ? " · sidecar v" + S.bridge_version : "";
     $("listenBridgeSub").textContent = (S.endpoints || ["127.0.0.1:7420"]).join(" · ") + verSuffix;
 
+    const R = appState.escucharRust;
+    const rTag = $("listenRustTag");
+    if (rTag) {
+      rTag.textContent = R.running ? "Rust :" + R.port : "Inactivo";
+      rTag.className = "tag " + (R.running ? "ok" : "warn");
+      $("listenRustSub").textContent = R.running
+        ? "Motor nativo embebido en 127.0.0.1:" + R.port + " · " + (R.ingested_sessions || 0) + " sesiones ingeridas."
+        : "Servidor HTTP/HMAC embebido en Rust (sin depender de Python, listo para móvil).";
+    }
+
     const list = $("sessionsList");
     const sessions = S.sessions || [];
     if (!sessions.length) {
@@ -964,6 +977,26 @@
       span.textContent = m.name + (m.state === "ready" ? " · activo" : " · plan");
       span.title = m.summary || "";
       modsEl.appendChild(span);
+    }
+
+    const TS = appState.tailscale;
+    const tsTag = $("tsStatusTag");
+    if (tsTag) {
+      tsTag.textContent = TS.running ? "Activa" : TS.installed ? TS.backend_state : "No instalado";
+      tsTag.className = "tag " + (TS.running ? "ok" : TS.installed ? "warn" : "");
+      const ipNote = TS.tailscale_ip ? " · " + TS.tailscale_ip : "";
+      $("tsStatusSub").textContent = (TS.note || "Sin información") + ipNote;
+    }
+    const envWrap = $("aiEnvsWrap");
+    if (envWrap) {
+      envWrap.innerHTML = "";
+      for (const e of appState.aiEnvs || []) {
+        const span = document.createElement("span");
+        span.className = "tag " + (e.status === "online" ? "ok" : e.status === "standby" ? "accent" : "");
+        span.textContent = e.name + " · " + e.status;
+        span.title = e.note || "";
+        envWrap.appendChild(span);
+      }
     }
   }
 
@@ -1082,7 +1115,18 @@
       const isl = await invoke("island_get");
       appState.islandEnabled = !!isl.enabled;
     } catch (_) {}
-    renderMacControlsView();
+    try {
+      const ts = await invoke("tailscale_status");
+      Object.assign(appState.tailscale, ts);
+    } catch (_) {}
+    try {
+      appState.aiEnvs = await invoke("ai_envs_get");
+    } catch (_) {}
+    try {
+      const er = await invoke("escuchar_rust_status");
+      Object.assign(appState.escucharRust, er);
+    } catch (_) {}
+    renderAll();
   }
 
   async function pushDeviceCfgPatch(partial) {
@@ -1355,6 +1399,21 @@
         const prefs = await invoke("island_set_enabled", { enabled: e.target.checked });
         appState.islandEnabled = !!prefs.enabled;
         renderMacControlsView();
+      } catch (_) {}
+    });
+    $("btnTsRefresh").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        const ts = await invoke("tailscale_push_device");
+        Object.assign(appState.tailscale, ts);
+        renderSettingsView();
+      } catch (_) {}
+    });
+    $("btnEnvsCheck").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        appState.aiEnvs = await invoke("ai_envs_check");
+        renderSettingsView();
       } catch (_) {}
     });
 
