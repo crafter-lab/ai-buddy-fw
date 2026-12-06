@@ -114,6 +114,8 @@ pub struct Link {
     events: Vec<Event>,
     /// Why the last pairing attempt ended in `PairFailed` (the peer's `why=`/`code=` or a local reason). Never secret.
     pub last_fail: String,
+    /// Mac: firmware version the device reported in its last `hello` (empty until then). Never secret.
+    pub peer_fw: String,
 }
 
 type HS = Hmac<Sha256>;
@@ -255,6 +257,7 @@ impl Link {
             out: Vec::new(),
             events: Vec::new(),
             last_fail: String::new(),
+            peer_fw: String::new(),
         }
     }
     pub fn role(&self) -> Role {
@@ -611,6 +614,7 @@ impl Link {
             return;
         }
         if ty == "hello" && self.sstate == S::MWaitHello {
+            self.peer_fw = get(kv, "fw").unwrap_or("").chars().take(24).collect();
             let ok = get(kv, "paired") == Some("1")
                 && matches!((&self.pairing, get(kv, "id")), (Some(p), Some(id)) if p.peer_id == id);
             match (ok, fromhex::<16>(get(kv, "n"))) {
