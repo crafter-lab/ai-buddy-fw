@@ -2,7 +2,7 @@
  * Lives on lv_layer_sys(), above Brookesia's screens, status bar and navigation bar. Shown at boot and on a short PWR press.
  *   swipe UP         -> unlock (to the launcher underneath)
  *   tap              -> unlock too (on Cara: a short smile first, then unlock)
- *   swipe LEFT/RIGHT -> next / previous screen: Cara, Reloj analógico, Reloj digital, Uso acumulado (sample data)
+ *   swipe LEFT/RIGHT -> next / previous screen, wrapping: Cara, Reloj analógico, Reloj digital, Uso, Patio
  *   BOOT hold        -> Home from anywhere (unlocks)
  *   2 min untouched  -> locks again (fallback while PWR/GPIO3 is unverified on the device)
  * Preferences (Ajustes > Pantalla de bloqueo): default screen, seconds, always-on look (nvs_ext, launcher only). */
@@ -18,13 +18,13 @@ void show_screen(int screen);      /* lock layer on a given screen (ring: Reloj 
 void unlock();
 void refresh_language();           /* repaint the text of the lock screens after Ajustes > Idioma */
 bool locked();
-int  screen();                     /* 0 Cara, 1 Reloj analógico, 2 Reloj digital, 3 Uso acumulado */
+int  screen();                     /* 0 Cara, 1 Reloj analógico, 2 Reloj digital, 3 Uso acumulado, 4 Patio */
 
 void on_gesture(int dx, int dy, int dt_ms);   /* also used by the QEMU scenario */
-void on_pwr_short();               /* short PWR press (GPIO3): lock + sound, or cycle the clock while locked */
+void on_pwr_short();               /* short PWR press (GPIO3): lock and go dark (no page cycle) */
 void on_pwr_long();                /* 0.5.7: PWR held 1.5 s -> power menu */
 void sim_time(int h, int m, int s);   /* QEMU only: freeze the clock shown on the lock screens (the sheet examples use 11:42) */
-void sim_dice(int a, int b);        /* QEMU only: the two dice shown by the Dados step of the side-button cycle */
-bool aod_view();                   /* 0.5.7: the cycle is on its AOD step */
+void sim_dice(int a, int b);        /* QEMU stub: lock-cycle Dados is gone, dice live in Juegos */
+bool aod_view();                   /* leftover of the old PWR-cycle AOD step; always false */
 
 } // namespace ai_buddy::lock
