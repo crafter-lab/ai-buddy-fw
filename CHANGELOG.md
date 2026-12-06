@@ -2,6 +2,13 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.5.9 - in progress (phase 1 close-out; step a: sound saturation fix)
+
+- **Earcon bus (0.5.9-a):** system sounds, app-open sounds and the xiaozhi earcons no longer go through the voice/music stage. They use `ab_ear_process`: 350 Hz high-pass, software gain capped at +3 dB, 1.5 ms look-ahead limiter with a -6 dBFS ceiling (smooth gain, 80 ms release). 0.5.8 reached a 100 ms RMS of -11 dBFS (boot, Focus end) and a +0.4 dBFS true peak (old clips) at the DAC at volume 100 %.
+- Boot chime 980 -> 820 ms and Focus end 1660 -> 1450 ms, 8 ms attack, faster decay, boot / Focus end / approve re-levelled. Host test `t_audio_out` checks the ceiling, the high-pass and the 100 ms RMS of every sound.
+- Desktop labels: the "Beeper" stop is shown as "Chat" (module unchanged), "Casa" is shown as "Home Automation".
+- Not flashed.
+
 ## 0.5.8 - 2026-12-05 (sound pack, Desktop on the device, permanent battery indicator)
 
 - **Sound pack (our own synthesis, no samples):** a 17-sound family generated at run time from note tables (`ab_sfx_synth.c`, one "glass pluck" timbre, pentatonic palette): boot chime, unlock, low battery (under 15 % and 5 %), listen-start / listen-end earcons for xiaozhi, Focus 00:00 chime, Respiración Inhala / Mantén / Exhala cues, one open sound per app family (Escuchar, Música, Focus, Ajustes, Agentes, Caras, Juegos) and an Aprobar sound. All go through the `ab_audio_out` limiter, follow the volume and the "Clics y tonos" switch, and are under 300 ms except the boot and Focus chimes. Ring ticks are rate-limited (one per 55 ms).

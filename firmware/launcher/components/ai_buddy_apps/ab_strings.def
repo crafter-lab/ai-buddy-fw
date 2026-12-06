@@ -143,8 +143,8 @@ X(T_R_TRACKPAD, "Trackpad / Puntero", "Trackpad / Pointer")
 X(T_R_TAILSCALE, "Tailscale", "Tailscale")
 X(T_R_TERMINAL, "Terminal", "Terminal")
 X(T_R_READER, "Lector", "Reader")
-X(T_R_BEEPER, "Beeper", "Beeper")
-X(T_R_HOME, "Casa", "Home")
+X(T_R_BEEPER, "Chat", "Chat")   /* 0.5.9: visible name only; the module underneath stays Beeper (#32, #54) */
+X(T_R_HOME, "Home Automation", "Home Automation")   /* 0.5.9: was "Casa" */
 X(T_R_ENVIRON, "Entornos IA", "AI environments")
 X(T_R_MARITIME, "Maritime", "Maritime")
 X(T_R_COMPOSIO, "Composio", "Composio")
