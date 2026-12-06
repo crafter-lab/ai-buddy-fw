@@ -16,6 +16,7 @@ typedef enum {
     AB_HUB_PAIRED,    /* pairing done, key saved in NVS */
     AB_HUB_FAILED,    /* wrong numbers or a bad message: start over from the Mac */
     AB_HUB_SESSION,   /* authenticated session with the paired Mac */
+    AB_HUB_DROPPED,   /* the Mac's link dropped before pairing finished (PIN not typed in time, or the Mac left) */
 } ab_hub_state_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */

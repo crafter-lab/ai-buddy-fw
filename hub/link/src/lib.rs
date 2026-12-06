@@ -112,6 +112,8 @@ pub struct Link {
     rng: Rng,
     out: Vec<String>,
     events: Vec<Event>,
+    /// Why the last pairing attempt ended in `PairFailed` (the peer's `why=`/`code=` or a local reason). Never secret.
+    pub last_fail: String,
 }
 
 type HS = Hmac<Sha256>;
@@ -252,6 +254,7 @@ impl Link {
             rng,
             out: Vec::new(),
             events: Vec::new(),
+            last_fail: String::new(),
         }
     }
     pub fn role(&self) -> Role {
@@ -521,13 +524,14 @@ impl Link {
                     self.raw("pair3", &[("n", &n)]);
                     self.pstate = P::MWait4;
                 }
-                _ => fail(self),
+                _ => { self.last_fail = "bad_pair2".into(); fail(self) }
             }
         } else if ty == "pair4" && self.pstate == P::MWait4 {
-            let Some(nd) = fromhex::<16>(get(kv, "n")) else { return fail(self) };
+            let Some(nd) = fromhex::<16>(get(kv, "n")) else { self.last_fail = "bad_pair4".into(); return fail(self) };
             self.nd = nd;
             let c = Self::commit_of(&self.pk, &self.ppk, &self.nd);
             if !ct_eq(&c, &self.commit) {
+                self.last_fail = "commit_mismatch".into();
                 return fail(self);
             }
             self.transcript();
@@ -543,9 +547,10 @@ impl Link {
                     self.wipe_pair();
                     self.events.push(Event::Paired);
                 }
-                _ => fail(self),
+                _ => { self.last_fail = "bad_confirm".into(); fail(self) }
             }
         } else if ty == "pair5" || (ty == "err" && self.pstate != P::Idle) {
+            self.last_fail = get(kv, "why").or(get(kv, "code")).unwrap_or("unknown").chars().take(24).collect();
             fail(self);
         }
     }

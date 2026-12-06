@@ -15,7 +15,9 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
    other Keychain items.
 4. `hub/app` stays in the tree as reference until the merge lands, then is removed in a normal commit.
 
-## Done in 0.6.1 and 0.6.1-a (2026-12-06)
+## Done in 0.6.1, 0.6.1-a and 0.6.1-b (2026-12-06)
+
+0.6.1-b (t439u): pairing is a guided chain with visible steps and errors (see CHANGELOG). The log is `~/build/escuchar-bridge/logs/hub-link.log`.
 
 0.6.1-a (t435u): the three SAS numbers are 0..99 on both sides (was 0..59 in 0.6.1). Upgrade the firmware and the app together.
 
@@ -28,14 +30,18 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
   `device-pairing` (peer id + K). K never reaches the web view, the logs or a file. "Olvidar" deletes that item only.
 - UI: cards "Aparato (enlace hub v1)" (connect, pair, the 3 numbers to dial, forget) and "Mando HY300" (12 keys sent as
   `rc k=...`; the device forwards them to the projector over its own BLE HID link when Mando is connected).
-- Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1-a (SAS range 0..99; 0.6.1 firmware and app used 0..59 and must be upgraded together).
+- Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1-b (SAS range 0..99; 0.6.1 firmware and app used 0..59 and must be upgraded together).
 - The only visible copy is `/Applications/AI Buddy.app` (same bundle id). Backups stay zipped under `~/build/ai-buddy-private/app-backup-*/`. `npm run build:mac` installs there and removes the bundle from `src-tauri/target/` so Launchpad does not list a second copy. Rollback: quit the app, unzip a backup and `ditto` it over `/Applications/AI Buddy.app`.
 - Note: the window CSP blocks inline `style=""` attributes (Tauri adds nonces), so new markup uses classes.
 
-### Pairing with the device (firmware 0.6.1-a, `AB_HUB_LINK` on)
-1. On the device: Desktop › Emparejar Mac. It advertises "AI Buddy" and accepts `pair1` only on that screen.
-2. In the app: "Conectar BLE". macOS asks for the 6-digit Bluetooth PIN the first time; the device shows it on the
-   pairing screen (Escuchar's BLE security: LE Secure Connections with passkey).
-3. "Emparejar": the app shows 3 numbers (0..99). Turn the bezel to each one and tap; after the third tap the device checks
-   them. Green "Emparejado con el Mac" = K saved on both sides; the app then opens the session (`hello`/`auth`).
+### Pairing with the device (firmware 0.6.1-b, `AB_HUB_LINK` on)
+1. On the device: Desktop › Emparejar Mac, and leave it open. It advertises "AI Buddy" and accepts `pair1` only on that screen.
+2. In the app: "Conectar BLE". The app scans, connects and then waits for the Bluetooth bond: macOS shows a system alert
+   (passkey entry) and the device shows the 6-digit PIN in big amber digits ("PIN BLUETOOTH"). Type it in the macOS alert
+   within 2 minutes. This PIN is not the three numbers. Later connections reuse the bond and skip it.
+3. Once the link is encrypted the app sends `pair1` by itself and shows 3 numbers (0..99). Turn the bezel to each one and
+   tap; after the third tap the device checks them. Green "Emparejado con el Mac" = K saved in NVS; the app says
+   "¡Emparejado! Clave guardada en el Llavero" and opens the session (`hello`/`auth`).
+4. Every step has a line in the app's checklist, every failure a red message, and a line in
+   `~/build/escuchar-bridge/logs/hub-link.log` (types and results only). The device logs `link rx/tx @type` on USB.
 This needs a person at the device (dial + taps), by design.

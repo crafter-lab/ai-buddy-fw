@@ -31,6 +31,11 @@
     .hidden { display: none !important; }
     .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .mt { margin-top: 8px; }
+    .pinbox { border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #1b1608; }
+    .steps { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+    .steps li { padding: 1px 0; }
+    .steps li.doing { color: #f59e0b; } .steps li.ok { color: #34d399; } .steps li.fail { color: #ef4444; }
+    .err { margin-top: 8px; padding: 8px 10px; border: 1px solid #ef4444; border-radius: 8px; color: #fca5a5; font-size: 13px; background: #1c0b0b; }
     .sas { display: flex; gap: 10px; margin-top: 8px; }
     .sas span { font: 600 28px ui-monospace, Menlo, monospace; background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-width: 64px; text-align: center; color: var(--accent); }
     .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin-top: 8px; }
@@ -83,11 +88,17 @@
       <button id="btnLinkOff" disabled>Desconectar</button>
       <button id="btnLinkForget" disabled>Olvidar</button>
     </div>
+    <div id="pinBox" class="hidden mt pinbox">
+      <strong>Paso del PIN:</strong> macOS está mostrando (o va a mostrar) un diálogo de Bluetooth. Escribe en él el
+      <strong>PIN de 6 dígitos que aparece en la pantalla del AI Buddy</strong>. Este PIN no es el de los tres números.
+    </div>
     <div id="sasBox" class="hidden mt">
       <div class="muted">Gira el bisel del AI Buddy hasta estos tres números (00 a 99) y toca para confirmar:</div>
       <div class="sas"><span id="sas0">--</span><span id="sas1">--</span><span id="sas2">--</span></div>
     </div>
-    <div class="muted mt" id="linkStatus">En el aparato: Desktop › Emparejar Mac, luego Conectar.</div>
+    <ul id="linkSteps" class="steps"></ul>
+    <div class="err hidden" id="linkErr"></div>
+    <div class="muted mt" id="linkStatus">1) En el aparato abre Desktop › Emparejar Mac y déjalo abierto. 2) Pulsa Conectar BLE. 3) Escribe en macOS el PIN de 6 dígitos que muestra el aparato. 4) Gira el bisel a los 3 números que verás aquí. Registro: ~/build/escuchar-bridge/logs/hub-link.log</div>
   </div>
 
   <div class="card" id="mandoCard">
@@ -236,7 +247,7 @@
     async function linkCall(cmd, args, busyMsg) {
       if (!invoke) return;
       if (busyMsg) renderLink(busyMsg);
-      try { await invoke(cmd, args || {}); } catch (e) { renderLink(String(e)); }
+      try { await invoke(cmd, args || {}); } catch (e) { showErr(String(e)); }
       try { Object.assign(L, await invoke("link_status")); } catch (_) {}
       renderLink();
     }
@@ -246,12 +257,29 @@
     $("btnLinkOff").onclick = () => linkCall("link_disconnect");
     $("btnLinkForget").onclick = () => { if (confirm("¿Olvidar el aparato en este Mac?")) linkCall("link_unpair", {}, "Emparejamiento borrado del Llavero."); };
     document.querySelectorAll("#mandoCard button").forEach((b) => (b.onclick = () => linkCall("link_send_remote", { key: b.dataset.k })));
+    const STEP_NAMES = { scan: "Buscar el AI Buddy", connect: "Conectar por BLE", encrypt: "PIN de Bluetooth (macOS)", pair: "Pedir emparejar al aparato", sas: "Confirmar los 3 números en el aparato", keychain: "Guardar la clave en el Llavero" };
+    const stepState = {};
+    function setStep(id, state, note) {
+      stepState[id] = { state, note };
+      $("linkSteps").innerHTML = Object.keys(STEP_NAMES).filter((k) => stepState[k]).map((k) => {
+        const st = stepState[k].state, mark = st === "ok" ? "✓" : st === "fail" ? "✗" : "…";
+        return `<li class="${st}">${mark} ${STEP_NAMES[k]}${st === "doing" || st === "fail" ? " — " + (stepState[k].note || "") : ""}</li>`;
+      }).join("");
+      $("pinBox").classList.toggle("hidden", !(stepState.encrypt && stepState.encrypt.state === "doing"));
+    }
+    function showErr(msg) { $("linkErr").textContent = msg || ""; $("linkErr").classList.toggle("hidden", !msg); }
+    function resetSteps() { for (const k of Object.keys(stepState)) delete stepState[k]; setStep("scan", "doing", "Buscando el AI Buddy…"); showErr(""); $("sasBox").classList.add("hidden"); }
+    $("btnLinkBle").addEventListener("click", resetSteps);
+    $("btnLinkPair").addEventListener("click", () => { showErr(""); delete stepState.pair; delete stepState.sas; delete stepState.keychain; });
     window.__TAURI__?.event?.listen("link", ({ payload: p }) => {
-      if (p.kind === "conn") { L.conn = p.on; if (!p.on) L.up = false; renderLink(p.on ? "Conectado (" + p.via + ")" : "Enlace cerrado"); }
-      else if (p.kind === "pairing") { L.paired = p.paired; renderLink(); }
-      else if (p.kind === "sas") { $("sasBox").classList.remove("hidden"); p.sas.forEach((n, i) => ($("sas" + i).textContent = String(n).padStart(2, "0"))); renderLink("Marca los números en el aparato"); }
-      else if (p.kind === "paired") { $("sasBox").classList.add("hidden"); L.paired = true; renderLink("¡Emparejado!"); }
-      else if (p.kind === "pair_failed") { $("sasBox").classList.add("hidden"); renderLink("No coincidieron los números; vuelve a intentarlo."); }
+      if (p.kind === "conn") { L.conn = p.on; if (!p.on) { L.up = false; $("pinBox").classList.add("hidden"); } renderLink(p.on ? "Conectado (" + p.via + ")" : "Enlace cerrado"); }
+      else if (p.kind === "step") { setStep(p.id, p.state, p.note); }
+      else if (p.kind === "error") { showErr(p.msg); $("sasBox").classList.add("hidden"); $("pinBox").classList.add("hidden"); }
+      else if (p.kind === "need_pin") { $("pinBox").classList.remove("hidden"); }
+      else if (p.kind === "pairing") { L.paired = p.paired; if (p.keychain === false) showErr("Emparejado, pero la clave NO se guardó en el Llavero."); renderLink(); }
+      else if (p.kind === "sas") { $("pinBox").classList.add("hidden"); $("sasBox").classList.remove("hidden"); p.sas.forEach((n, i) => ($("sas" + i).textContent = String(n).padStart(2, "0"))); renderLink("Gira el bisel del AI Buddy a estos tres números y toca en cada uno; el último toque confirma."); }
+      else if (p.kind === "paired") { $("sasBox").classList.add("hidden"); L.paired = true; if (p.keychain !== false) showErr(""); renderLink(p.keychain === false ? "Emparejado (sin Llavero)" : "¡Emparejado! Clave guardada en el Llavero. Ya puedes usar el aparato."); }
+      else if (p.kind === "pair_failed") { $("sasBox").classList.add("hidden"); renderLink("Emparejamiento no completado."); }
       else if (p.kind === "session") { L.up = p.up; renderLink(p.up ? "Sesión autenticada" : p.why === "not_paired" ? "El aparato no conoce este Mac: empareja de nuevo." : "Sesión rechazada"); }
       else if (p.kind === "msg" && p.ty === "pong") { renderLink("pong"); }
     });

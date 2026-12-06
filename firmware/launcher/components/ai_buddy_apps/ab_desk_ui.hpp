@@ -10,6 +10,7 @@ void hide();
 bool visible();
 void on_gesture(int dx, int dy, int dt_ms);
 /* QEMU scenario helpers */
+void sim_hub(int st, unsigned pin);   /* host sim: fake hub backend in link state st with this Bluetooth PIN */
 void sim_pair(int d0, int d1, int d2, int cur);   /* code digits and the one being turned */
 void sim_dial(int mode, int value);               /* 0 brightness / 1 volume, 0..100 */
 void sim_qr(bool on);

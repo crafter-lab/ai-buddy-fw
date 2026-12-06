@@ -398,28 +398,32 @@ static void paint()
         show(s_btn, true);
         put(s_foot, tr(T_D_NOHUB_FOOT), 366); show(s_foot, true);
         break;
-    case S_PAIR:
-        put(s_hdr, tr(T_D_PAIR_HDR), 70); show(s_hdr, true);
+    case S_PAIR: {
+        const int hub_st = s_hub_ops ? s_hub_ops->state() : AB_HUB_OFF;
+        const bool show_pin = hub_st == AB_HUB_PIN;   /* macOS asks for the 6-digit PIN: show it big, in the same three boxes */
+        const unsigned pin = show_pin ? (unsigned)s_hub_ops->pin() : 0;
+        put(s_hdr, tr(show_pin ? T_HUB_PIN_HDR : T_D_PAIR_HDR), 70); show(s_hdr, true);
         for (int i = 0; i < 3; i++) {
-            snprintf(b, sizeof b, s_hub_ops ? "%02d" : "%d", s_code[i]);
+            if (show_pin) { snprintf(b, sizeof b, "%02u", i == 0 ? (pin / 10000) % 100 : i == 1 ? (pin / 100) % 100 : pin % 100); }
+            else { snprintf(b, sizeof b, s_hub_ops ? "%02d" : "%d", s_code[i]); }
             lv_label_set_text(s_dig[i], b);
-            lv_obj_set_style_text_color(s_dig[i], lv_color_hex(i < s_cur ? kTeal : (i == s_cur ? kText : 0x4B5563)), 0);
+            lv_obj_set_style_text_color(s_dig[i], lv_color_hex(show_pin ? kAmber : i < s_cur ? kTeal : (i == s_cur ? kText : 0x4B5563)), 0);
             lv_obj_set_width(s_dig[i], s_hub_ops ? 96 : 70);
             lv_obj_align(s_dig[i], LV_ALIGN_TOP_MID, (i - 1) * (s_hub_ops ? 100 : 76), 150);
             show(s_dig[i], true);
         }
-        snprintf(b, sizeof b, tr(T_D_PAIR_TURN), s_code[s_cur]); put(s_sub, b, 276); show(s_sub, true);
+        if (show_pin) { put(s_sub, tr(T_HUB_PIN_SUB), 276); } else { snprintf(b, sizeof b, tr(T_D_PAIR_TURN), s_code[s_cur]); put(s_sub, b, 276); }
+        show(s_sub, true);
         if (s_hub_ops) {   /* 0.6.1: real link status instead of the example line */
-            const int st = s_hub_ops->state();
-            static const int kMsg[] = {T_HUB_OFF, T_HUB_WAIT, T_HUB_PIN, T_HUB_LINKED, T_HUB_SAS, T_HUB_PAIRED, T_HUB_FAILED, T_HUB_PAIRED};
-            if (st == AB_HUB_PIN) { snprintf(b, sizeof b, tr(T_HUB_PIN), (unsigned)s_hub_ops->pin()); put(s_foot, b, 316); }
-            else { put(s_foot, tr(kMsg[st >= 0 && st <= AB_HUB_SESSION ? st : 0]), 316); }
-            lv_obj_set_style_text_color(s_foot, lv_color_hex(st == AB_HUB_PAIRED || st == AB_HUB_SESSION ? kGreen : st == AB_HUB_FAILED ? kRed : st == AB_HUB_PIN || st == AB_HUB_SAS ? kText : kDim), 0);
+            const int st = hub_st;
+            static const int kMsg[] = {T_HUB_OFF, T_HUB_WAIT, T_HUB_PIN, T_HUB_LINKED, T_HUB_SAS, T_HUB_PAIRED, T_HUB_FAILED, T_HUB_PAIRED, T_HUB_DROPPED};
+            put(s_foot, tr(kMsg[st >= 0 && st <= AB_HUB_DROPPED ? st : 0]), 316);
+            lv_obj_set_style_text_color(s_foot, lv_color_hex(st == AB_HUB_PAIRED || st == AB_HUB_SESSION ? kGreen : st == AB_HUB_FAILED || st == AB_HUB_DROPPED ? kRed : st == AB_HUB_PIN ? kAmber : st == AB_HUB_SAS ? kText : kDim), 0);
             s_hub_seen = st; s_pin_seen = st == AB_HUB_PIN ? s_hub_ops->pin() : 0;
         } else { put(s_foot, tr(T_D_PAIR_EX), 316); }
         show(s_foot, true);
         put(s_hint, tr(T_D_PAIR_HINT), 346); show(s_hint, true);
-        break;
+        break; }
     case S_QR:
         put(s_title, tr(T_D_QR_TITLE), 292); lv_obj_set_style_text_color(s_title, lv_color_hex(kText), 0); show(s_title, true);
         put(s_sub, tr(T_D_QR_SUB), 330); show(s_sub, true);
@@ -650,6 +654,20 @@ void open(int stop)
 }
 
 void sim_pair(int d0, int d1, int d2, int cur) { if (!s_root) { return; } s_scr = S_PAIR; s_code[0] = d0; s_code[1] = d1; s_code[2] = d2; s_cur = cur < 0 ? 0 : cur > 2 ? 2 : cur; paint(); }
+static int s_fake_st; static unsigned s_fake_pin;
+static void fk_pm(int) {}
+static int fk_dial(int, int, int) { return 0; }
+static int fk_state(void) { return s_fake_st; }
+static uint32_t fk_pin(void) { return s_fake_pin; }
+static int fk_paired(void) { return 0; }
+/* Host sim only: pretend the hub backend is in link state `st` (ab_hub_state_t) with Bluetooth PIN `pin`, to render those frames. */
+void sim_hub(int st, unsigned pin)
+{
+    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired };
+    s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
+    if (!s_root) { return; }
+    s_scr = S_PAIR; paint();
+}
 void sim_dial(int mode, int value) { if (!s_root) { return; } s_scr = S_DIAL; s_dmode = mode ? 1 : 0; (mode ? s_vol : s_bright) = value; paint(); }
 void sim_screen(int scr) { if (!s_root) { return; } s_scr = scr; paint(); }
 void sim_qr(bool on) { if (!s_root) { return; } s_scr = on ? S_QR : S_PAIR; paint(); }

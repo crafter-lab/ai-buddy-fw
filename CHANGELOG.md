@@ -2,6 +2,13 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.6.1-b - 2026-12-06 (Ignacio t439u)
+
+- **Pairing no longer fails silently.** Live evidence (macOS bluetoothd, 04:53 Lima): the app connected and subscribed, macOS raised the Bluetooth "Passkey Entry" alert for the app, nobody typed the 6-digit PIN, and ~25 s later the device dropped the link ("Pairing failed ... error 719"). The three 00..99 numbers can only appear after that PIN step (every hub write needs an encrypted link), so Ignacio was dialing numbers on a device that was not in the SAS state and the tap just beeped and reset. Fixes:
+  - App: "Conectar BLE" now walks the whole chain by itself (scan, connect, PIN, pair1, numbers, Keychain) with a visible checklist, a red error line for every failure (write errors, link lost before the PIN, no answer from the device in 15 s, no dial in 3 min, Keychain failure), a clear "PIN de Bluetooth" box that explains it is the 6-digit PIN on the device screen and not the 3 numbers, and automatic `pair1` once the link is encrypted. A debug line per step goes to `~/build/escuchar-bridge/logs/hub-link.log` (types and results only, never keys, numbers, PINs or ids).
+  - Firmware: the 6-digit PIN is shown large in the three boxes (header "PIN BLUETOOTH") while macOS is asking for it; the BLE auth deadline is 120 s (was 30 s); new state "El Mac se desconectó · pulsa Conectar otra vez" (red) when the link drops before pairing finished; the "pulsa Emparejar" line becomes "Mac cifrado · esperando los números"; AbHub logs every pairing step (`link rx/tx @type`, pair1 accepted or refused, dial result, disconnect), never secrets.
+  - `ab-link` (Rust) records why a pairing attempt failed (`last_fail`: the peer's `why=`/`code=` or a local reason) so the app can say what to do.
+
 ## 0.6.1-a - 2026-12-06 (Ignacio t435u)
 
 - **Hub BLE scan (t437u, t438u):** "Conectar BLE" no longer requires the Nordic UART UUID in the advertisement (the puck advertises the Omi service; NUS is only on GATT). It also reuses an already-connected "AI Buddy". The only visible Mac app is `/Applications/AI Buddy.app`; `npm run build:mac` installs there and removes the target bundle.

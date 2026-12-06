@@ -30,10 +30,11 @@ dependencies = [
 
 [[package]]
 name = "ai-buddy-hub"
-version = "0.6.1-a"
+version = "0.6.1-b"
 dependencies = [
  "ab-link",
  "getrandom 0.2.17",
+ "libc",
  "security-framework",
  "serde",
  "serde_json",

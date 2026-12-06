@@ -88,7 +88,7 @@ static void auth_timeout_cb(void *arg)
     (void)arg;
     uint16_t conn = s_conn_handle;
     if (s_connected && !s_authenticated && conn != BLE_HS_CONN_HANDLE_NONE) {
-        ESP_LOGW(TAG, "BLE auth timeout (30 s); terminating unauthenticated peer");
+        ESP_LOGW(TAG, "BLE auth timeout (120 s, the PIN was not typed on the Mac); terminating unauthenticated peer");
         ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
     }
 }
@@ -211,7 +211,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             ESP_LOGI(TAG, "BLE connected (handle %u); requiring authenticated LE SC", (unsigned)s_conn_handle);
             if (s_auth_tm) {
                 esp_timer_stop(s_auth_tm);
-                esp_timer_start_once(s_auth_tm, 30000000LL);   /* 30 s auth deadline */
+                esp_timer_start_once(s_auth_tm, 120000000LL);   /* 0.6.1-b: 120 s (was 30 s) so there is time to read the PIN and type it on the Mac */
             }
             ble_gap_security_initiate(s_conn_handle);
             ab_esc_ble_link_cb_t cb = s_link_cb;
