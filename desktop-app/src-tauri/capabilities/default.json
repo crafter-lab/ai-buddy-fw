@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "autostart:default",
-    "blec:default"
+    "blec:default",
+    "notification:default"
   ]
 }

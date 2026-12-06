@@ -1,13 +1,13 @@
 //! Hub link v1, Mac role (hub/PROTOCOL.md), folded in from the hub/app prototype (0.6.1).
 //! Transports: BLE Nordic UART to the real device (tauri-plugin-blec, the same handler the rest of the app uses) and TCP to
-//! the simulator (`hub/sim`, 127.0.0.1:7421). The pairing key K lives only in this process and in the macOS Keychain
-//! (service `com.aibuddy.hub.link`); it never reaches the UI, the logs or a file.
+//! the simulator (`hub/sim`, 127.0.0.1:7421). The pairing key K lives only in this process and in the OS secret store
+//! (`platform::secret_*`, service `com.aibuddy.hub.link`); it never reaches the UI, the logs or a file.
 use ab_link::{os_rng, Event, Link, Pairing, Role};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
@@ -34,8 +34,33 @@ pub struct LinkHub {
     epoch: AtomicU64,
     /// The BLE link is encrypted (the NUS write went through after macOS bonding).
     enc: AtomicBool,
+    /// True while a manual disconnect is in effect (supervisor pauses auto-reconnect).
+    manual_disconnect: AtomicBool,
+    /// Guards against overlapping BLE scan/connect attempts.
+    connecting: AtomicBool,
+    /// True when the supervisor is waiting or scanning to reconnect.
+    reconnecting: AtomicBool,
+    /// True when the current BLE attempt was started by auto-reconnect (quiet, log only).
+    auto_mode: AtomicBool,
+    /// True while a session is authenticated; cleared on disconnect (gates link_lost notification).
+    was_up: AtomicBool,
+    /// Ensures needs_repair notification is sent at most once until a session succeeds or user retries.
+    needs_repair_sent: AtomicBool,
+    /// Last battery percentage reported by the device (-1 when unknown).
+    battery_pct: AtomicI32,
+    /// Last charging flag reported by the device.
+    battery_chg: AtomicBool,
+    /// Shared app shutdown flag (suppresses spurious link_lost notifications on quit).
+    stopping: Arc<AtomicBool>,
 }
 pub type LinkState = Arc<LinkHub>;
+
+struct ConnectingGuard(Arc<LinkHub>);
+impl Drop for ConnectingGuard {
+    fn drop(&mut self) {
+        self.0.connecting.store(false, Ordering::SeqCst);
+    }
+}
 
 // ---- Log: ~/build/escuchar-bridge/logs/hub-link.log. One line per pairing step; types and results only, never keys,
 // numbers, PINs or device ids. ----
@@ -87,15 +112,15 @@ fn first_token(s: &str) -> &str {
     s.split(|c: char| c == ' ' || c == '\n' || c == '\r').next().unwrap_or("")
 }
 
-// ---- Keychain (login keychain, generic passwords) ----
+// ---- Secret store via platform adapter (Keychain on macOS) ----
 fn kc_get(account: &str) -> Option<Vec<u8>> {
-    security_framework::passwords::get_generic_password(KC_SERVICE, account).ok()
+    crate::platform::secret_get(KC_SERVICE, account)
 }
 fn kc_set(account: &str, v: &[u8]) -> bool {
-    security_framework::passwords::set_generic_password(KC_SERVICE, account, v).is_ok()
+    crate::platform::secret_set(KC_SERVICE, account, v)
 }
 fn kc_del(account: &str) {
-    let _ = security_framework::passwords::delete_generic_password(KC_SERVICE, account);
+    crate::platform::secret_del(KC_SERVICE, account);
 }
 fn mac_id() -> String {
     if let Some(v) = kc_get("mac-id").and_then(|v| String::from_utf8(v).ok()) {
@@ -130,9 +155,68 @@ fn save_pairing(p: &Option<Pairing>) -> bool {
     }
 }
 
-pub fn new_state() -> LinkState {
-    let link = Link::new(Role::Mac, &mac_id(), "Mac (AI Buddy)", env!("CARGO_PKG_VERSION"), load_pairing(), os_rng());
-    Arc::new(LinkHub { link: Mutex::new(link), conn: Mutex::new(None), phase: AtomicU8::new(0), epoch: AtomicU64::new(0), enc: AtomicBool::new(false) })
+pub fn new_state(stopping: Arc<AtomicBool>) -> LinkState {
+    let pairing = load_pairing();
+    let has_pairing = pairing.is_some();
+    let link = Link::new(Role::Mac, &mac_id(), "Mac (AI Buddy)", env!("CARGO_PKG_VERSION"), pairing, os_rng());
+    Arc::new(LinkHub {
+        link: Mutex::new(link),
+        conn: Mutex::new(None),
+        phase: AtomicU8::new(0),
+        epoch: AtomicU64::new(0),
+        enc: AtomicBool::new(false),
+        manual_disconnect: AtomicBool::new(false),
+        connecting: AtomicBool::new(false),
+        reconnecting: AtomicBool::new(has_pairing),
+        auto_mode: AtomicBool::new(false),
+        was_up: AtomicBool::new(false),
+        needs_repair_sent: AtomicBool::new(false),
+        battery_pct: AtomicI32::new(-1),
+        battery_chg: AtomicBool::new(false),
+        stopping,
+    })
+}
+
+pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
+    let l = hub.link.lock().unwrap();
+    let via = match hub.conn.lock().unwrap().as_ref() {
+        Some(Conn::Sim(_)) => "sim",
+        Some(Conn::Ble(_)) => "ble",
+        None => "",
+    };
+    let paired = l.pairing.is_some();
+    let up = l.session_up();
+    let manual = hub.manual_disconnect.load(Ordering::SeqCst);
+    let reconnecting = paired && !up && !manual && (hub.reconnecting.load(Ordering::SeqCst) || hub.connecting.load(Ordering::SeqCst));
+    let bat = hub.battery_pct.load(Ordering::SeqCst);
+    let chg = hub.battery_chg.load(Ordering::SeqCst);
+    json!({
+        "kind": "status",
+        "conn": !via.is_empty(),
+        "via": via,
+        "paired": paired,
+        "up": up,
+        "pairing": l.pairing_in_progress(),
+        "reconnecting": reconnecting,
+        "manual_disconnect": manual,
+        "battery": if bat >= 0 { serde_json::Value::from(bat) } else { serde_json::Value::Null },
+        "charging": chg,
+        "peer_fw": l.peer_fw,
+    })
+}
+
+fn emit_status(app: &AppHandle, hub: &LinkHub) {
+    let _ = app.emit("link", status_payload(hub));
+}
+
+pub fn session_is_up(hub: &LinkHub) -> bool {
+    hub.link.lock().unwrap().session_up()
+}
+
+pub fn send_msg(app: &AppHandle, hub: &LinkHub, ty: &str, kv: &[(&str, &str)]) -> Result<(), String> {
+    hub.link.lock().unwrap().send(ty, kv).map_err(|e| e.to_string())?;
+    pump(app, hub);
+    Ok(())
 }
 
 fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
@@ -150,6 +234,7 @@ fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
         Some(Conn::Ble(addr)) => {
             let addr = addr.clone();
             let app = app.clone();
+            let quiet = hub.auto_mode.load(Ordering::SeqCst);
             tauri::async_runtime::spawn(async move {
                 let Ok(h) = tauri_plugin_blec::get_handler() else { return };
                 for l in lines {
@@ -158,7 +243,11 @@ fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
                     let mut n_ok = 0;
                     for chunk in bytes.chunks(20) {   // fits the smallest ATT MTU; the device reassembles up to '\n'
                         if let Err(e) = h.send_data_to(&addr, NUS_RX, Some(NUS_SVC), chunk, WriteType::WithResponse).await {
-                            fail(&app, &format!("Falló la escritura {tok} al aparato (trozo {n_ok}): {e}"));
+                            if quiet {
+                                llog(&format!("tx {tok} failed (chunk {n_ok}): {e}"));
+                            } else {
+                                fail(&app, &format!("Falló la escritura {tok} al aparato (trozo {n_ok}): {e}"));
+                            }
                             return;
                         }
                         n_ok += 1;
@@ -178,6 +267,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
         (l.take_out(), l.take_events(), l.pairing.clone(), l.last_fail.clone())
     };
     write_out(app, hub, out);
+    let mut status_dirty = false;
     for e in events {
         let p = match e {
             Event::PairSas(s) => {
@@ -198,6 +288,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                 }
                 let _ = app.emit("link", json!({"kind": "pairing", "paired": true, "keychain": ok}));
                 hub.link.lock().unwrap().mac_hello();
+                status_dirty = true;
                 json!({"kind": "paired", "keychain": ok})
             }
             Event::PairFailed => {
@@ -209,26 +300,51 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                 };
                 step(app, "sas", "fail", &msg);
                 fail(app, &msg);
+                status_dirty = true;
                 json!({"kind": "pair_failed", "why": why, "msg": msg})
             }
             Event::SessionUp => {
+                hub.was_up.store(true, Ordering::SeqCst);
+                hub.reconnecting.store(false, Ordering::SeqCst);
+                hub.needs_repair_sent.store(false, Ordering::SeqCst);
                 llog("session: up (hello/auth ok)");
+                status_dirty = true;
                 json!({"kind": "session", "up": true})
             }
             Event::NotPaired => {
                 llog("session: the device does not know this Mac (paired=0)");
+                status_dirty = true;
                 json!({"kind": "session", "up": false, "why": "not_paired"})
             }
             Event::AuthFailed => {
                 llog("session: auth failed");
+                status_dirty = true;
                 json!({"kind": "session", "up": false, "why": "auth"})
             }
             Event::Msg { ty, kv } => {
                 llog(&format!("rx msg {ty}"));
+                if ty == "bat" {
+                    let pct = kv.iter().find(|(k, _)| k == "p").and_then(|(_, v)| v.parse::<i32>().ok()).unwrap_or(-1);
+                    let chg = kv.iter().find(|(k, _)| k == "chg").map(|(_, v)| v == "1").unwrap_or(false);
+                    hub.battery_pct.store(pct, Ordering::SeqCst);
+                    hub.battery_chg.store(chg, Ordering::SeqCst);
+                    crate::notify::battery(app, pct, chg);
+                    status_dirty = true;
+                } else if ty == "state" {
+                    if let Some(pct) = kv.iter().find(|(k, _)| k == "bat").and_then(|(_, v)| v.parse::<i32>().ok()) {
+                        hub.battery_pct.store(pct, Ordering::SeqCst);
+                        let chg = hub.battery_chg.load(Ordering::SeqCst);
+                        crate::notify::battery(app, pct, chg);
+                        status_dirty = true;
+                    }
+                }
                 json!({"kind": "msg", "ty": ty, "kv": kv})
             }
         };
         let _ = app.emit("link", p);
+    }
+    if status_dirty {
+        emit_status(app, hub);
     }
     let more = hub.link.lock().unwrap().take_out();
     write_out(app, hub, more);
@@ -264,6 +380,7 @@ fn start_pairing(app: &AppHandle, hub: &Arc<LinkHub>) {
                 hub.link.lock().unwrap().disconnected();
                 step(&app, "pair", "fail", "El aparato no contestó a pair1 en 15 s");
                 fail(&app, "El aparato no contestó. Comprueba que sigue abierta Desktop › Emparejar Mac y pulsa Emparejar de nuevo.");
+                emit_status(&app, &hub);
                 return;
             }
             if ph == 2 && waited > 180 {
@@ -271,6 +388,7 @@ fn start_pairing(app: &AppHandle, hub: &Arc<LinkHub>) {
                 hub.link.lock().unwrap().disconnected();
                 step(&app, "sas", "fail", "Sin confirmación en el aparato en 3 min");
                 fail(&app, "No se marcaron los números en el aparato a tiempo. Pulsa Emparejar para empezar otra vez.");
+                emit_status(&app, &hub);
                 return;
             }
         }
@@ -289,38 +407,52 @@ fn on_connected(app: &AppHandle, hub: &LinkHub, how: &str) {
     llog(&format!("connected via {how}; Mac {} in the Keychain", if paired { "has a pairing" } else { "has no pairing" }));
     let _ = app.emit("link", json!({"kind": "conn", "on": true, "via": how}));
     let _ = app.emit("link", json!({"kind": "pairing", "paired": paired}));
+    emit_status(app, hub);
     pump(app, hub);
 }
+
 fn on_lost(app: &AppHandle, hub: &LinkHub) {
     let had = hub.conn.lock().unwrap().is_some();
     let phase = hub.phase.load(Ordering::SeqCst);
     let enc = hub.enc.load(Ordering::SeqCst);
-    hub.link.lock().unwrap().disconnected();
+    let was_up = hub.was_up.swap(false, Ordering::SeqCst);
+    let manual = hub.manual_disconnect.load(Ordering::SeqCst);
+    let auto = hub.auto_mode.load(Ordering::SeqCst);
+    let paired = {
+        let mut l = hub.link.lock().unwrap();
+        l.disconnected();
+        l.pairing.is_some()
+    };
     *hub.conn.lock().unwrap() = None;
-    llog(&format!("link lost (was_connected={had} encrypted={enc} pair_phase={phase})"));
-    if had && !enc {
-        fail(app, "El aparato cortó el enlace antes de cifrarlo. macOS pide el PIN de 6 dígitos que muestra el AI Buddy en pantalla (tienes 2 minutos); si no lo escribiste a tiempo, pulsa Conectar BLE otra vez y escríbelo en cuanto aparezca.");
-    } else if had && (phase == 1 || phase == 2) {
-        fail(app, "Se perdió el enlace con el aparato durante el emparejamiento. Pulsa Conectar BLE para reintentar.");
+    hub.battery_pct.store(-1, Ordering::SeqCst);
+    hub.battery_chg.store(false, Ordering::SeqCst);
+    llog(&format!("link lost (was_connected={had} was_up={was_up} encrypted={enc} pair_phase={phase} manual={manual} auto={auto})"));
+    if !auto && !manual {
+        if had && !enc {
+            fail(app, "El aparato cortó el enlace antes de cifrarlo. macOS pide el PIN de 6 dígitos que muestra el AI Buddy en pantalla (tienes 2 minutos); si no lo escribiste a tiempo, pulsa Conectar BLE otra vez y escríbelo en cuanto aparezca.");
+        } else if had && (phase == 1 || phase == 2) {
+            fail(app, "Se perdió el enlace con el aparato durante el emparejamiento. Pulsa Conectar BLE para reintentar.");
+        }
     }
+    if was_up && !manual && !hub.stopping.load(Ordering::SeqCst) {
+        crate::notify::link_lost(app);
+    }
+    hub.reconnecting.store(paired && !manual, Ordering::SeqCst);
     hub.phase.store(0, Ordering::SeqCst);
     let _ = app.emit("link", json!({"kind": "conn", "on": false}));
+    emit_status(app, hub);
 }
 
 #[tauri::command]
 pub fn link_status(hub: State<LinkState>) -> serde_json::Value {
-    let l = hub.link.lock().unwrap();
-    let via = match hub.conn.lock().unwrap().as_ref() {
-        Some(Conn::Sim(_)) => "sim",
-        Some(Conn::Ble(_)) => "ble",
-        None => "",
-    };
-    json!({"conn": !via.is_empty(), "via": via, "paired": l.pairing.is_some(), "up": l.session_up(), "pairing": l.pairing_in_progress()})
+    status_payload(&hub)
 }
 
 #[tauri::command]
 pub fn link_connect_sim(app: AppHandle, hub: State<LinkState>, port: u16) -> Result<(), String> {
     llog("connect sim: 127.0.0.1");
+    hub.manual_disconnect.store(false, Ordering::SeqCst);
+    hub.auto_mode.store(false, Ordering::SeqCst);
     let s = TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Simulador no disponible (arranca `ab-sim`)".to_string())?;
     let _ = s.set_nodelay(true);
     let r = s.try_clone().map_err(|e| e.to_string())?;
@@ -343,29 +475,50 @@ fn is_hub_puck(name: &str) -> bool {
 }
 
 /// Connects to the puck over BLE Nordic UART: first any already-connected "AI Buddy",
-/// then a 6 s scan. The advertisement carries the Omi UUID (NUS is only on GATT), so
-/// the scan matches Omi or NUS, then the name "AI Buddy".
-/// After connecting, macOS must bond with the device (LE Secure Connections, passkey entry): it shows a system
-/// alert that asks for the 6-digit PIN printed on the AI Buddy screen. Nothing can be written to the device
-/// before that, so the next step runs in the background (`secure_and_pair`) and reports every stage.
-#[tauri::command]
-pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Result<String, String> {
-    llog("=== Conectar BLE pressed ===");
-    let hub: Arc<LinkHub> = Arc::clone(&hub);
+/// then a scan. In `auto` mode (supervisor reconnect), it runs quietly (log only) without emitting
+/// pairing checklist steps or UI error banners.
+pub async fn connect_ble(app: AppHandle, hub: Arc<LinkHub>, auto: bool) -> Result<String, String> {
+    if hub.connecting.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("Ya hay una conexión BLE en curso".into());
+    }
+    let _guard = ConnectingGuard(Arc::clone(&hub));
+
+    if auto {
+        if hub.conn.lock().unwrap().is_some() || hub.manual_disconnect.load(Ordering::SeqCst) {
+            return Ok("skip".into());
+        }
+        llog("auto-reconnect: scanning for AI Buddy");
+    } else {
+        llog("=== Conectar BLE pressed ===");
+        hub.manual_disconnect.store(false, Ordering::SeqCst);
+        hub.needs_repair_sent.store(false, Ordering::SeqCst);
+        hub.reconnecting.store(false, Ordering::SeqCst);
+    }
+
+    hub.auto_mode.store(auto, Ordering::SeqCst);
     hub.epoch.fetch_add(1, Ordering::SeqCst);
     hub.phase.store(0, Ordering::SeqCst);
     hub.enc.store(false, Ordering::SeqCst);
+
     let h = tauri_plugin_blec::get_handler().map_err(|e| {
-        fail(&app, &format!("Bluetooth no disponible: {e}"));
+        if auto {
+            llog(&format!("auto-reconnect: Bluetooth unavailable: {e}"));
+        } else {
+            fail(&app, &format!("Bluetooth no disponible: {e}"));
+        }
         e.to_string()
     })?;
-    if matches!(hub.conn.lock().unwrap().as_ref(), Some(Conn::Ble(_))) {
+
+    if !auto && matches!(hub.conn.lock().unwrap().as_ref(), Some(Conn::Ble(_))) {
         llog("already connected: dropping the old BLE link first");
         *hub.conn.lock().unwrap() = None;
         let _ = h.disconnect().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    step(&app, "scan", "doing", "Buscando el AI Buddy por Bluetooth");
+
+    if !auto {
+        step(&app, "scan", "doing", "Buscando el AI Buddy por Bluetooth");
+    }
     let mut found: Option<String> = h
         .connected_devices()
         .await
@@ -375,16 +528,25 @@ pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Resu
     if found.is_some() {
         llog("scan: an AI Buddy is already connected to this Mac");
     } else {
+        let scan_ms = if auto { 4500 } else { 6000 };
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-        h.discover(Some(tx), 6000, ScanFilter::AnyService(vec![OMI_SVC, NUS_SVC]), false)
+        h.discover(Some(tx), scan_ms, ScanFilter::AnyService(vec![OMI_SVC, NUS_SVC]), false)
             .await
             .map_err(|e| {
-                fail(&app, &format!("No pude escanear Bluetooth: {e}"));
+                if auto {
+                    llog(&format!("auto-reconnect: scan failed: {e}"));
+                } else {
+                    fail(&app, &format!("No pude escanear Bluetooth: {e}"));
+                }
                 e.to_string()
             })?;
-        let deadline = Instant::now() + Duration::from_secs(7);
+        let deadline = Instant::now() + Duration::from_millis(scan_ms + 1000);
         let mut seen = 0usize;
         while found.is_none() && Instant::now() < deadline {
+            if auto && hub.manual_disconnect.load(Ordering::SeqCst) {
+                let _ = h.stop_scan().await;
+                return Err("cancelled".into());
+            }
             match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
                 Ok(Some(list)) => {
                     seen = seen.max(list.len());
@@ -399,12 +561,19 @@ pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Resu
     }
     let Some(addr) = found else {
         let m = "No veo el aparato. En el AI Buddy abre Desktop › Emparejar Mac y déjalo abierto (solo anuncia Bluetooth en esa pantalla); luego pulsa Conectar BLE.";
-        step(&app, "scan", "fail", m);
-        fail(&app, m);
+        if !auto {
+            step(&app, "scan", "fail", m);
+            fail(&app, m);
+        }
         return Err(m.into());
     };
-    step(&app, "scan", "ok", "AI Buddy encontrado");
-    step(&app, "connect", "doing", "Conectando por BLE");
+    if auto && hub.manual_disconnect.load(Ordering::SeqCst) {
+        return Err("cancelled".into());
+    }
+    if !auto {
+        step(&app, "scan", "ok", "AI Buddy encontrado");
+        step(&app, "connect", "doing", "Conectando por BLE");
+    }
     let hub_d = Arc::clone(&hub);
     let app_d = app.clone();
     if let Err(e) = h
@@ -412,8 +581,12 @@ pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Resu
         .await
     {
         let m = format!("No pude conectar con el aparato: {e}");
-        step(&app, "connect", "fail", &m);
-        fail(&app, &m);
+        if auto {
+            llog(&format!("auto-reconnect: connect failed: {e}"));
+        } else {
+            step(&app, "connect", "fail", &m);
+            fail(&app, &m);
+        }
         return Err(m);
     }
     let hub_n = Arc::clone(&hub);
@@ -428,35 +601,53 @@ pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Resu
         .await
     {
         let m = format!("Conectado, pero sin canal del enlace (NUS): {e}");
-        step(&app, "connect", "fail", &m);
-        fail(&app, &m);
+        if auto {
+            llog(&format!("auto-reconnect: NUS subscribe failed: {e}"));
+        } else {
+            step(&app, "connect", "fail", &m);
+            fail(&app, &m);
+        }
         let _ = h.disconnect().await;
         return Err(m);
     }
     *hub.conn.lock().unwrap() = Some(Conn::Ble(addr.clone()));
-    step(&app, "connect", "ok", "Conectado por BLE y suscrito al canal del aparato");
+    if !auto {
+        step(&app, "connect", "ok", "Conectado por BLE y suscrito al canal del aparato");
+    } else {
+        llog("auto-reconnect: BLE connected and subscribed to NUS");
+    }
     let _ = app.emit("link", json!({"kind": "conn", "on": true, "via": "ble"}));
+    emit_status(&app, &hub);
     let (app2, hub2) = (app.clone(), Arc::clone(&hub));
-    tauri::async_runtime::spawn(async move { secure_and_pair(app2, hub2, addr).await });
+    tauri::async_runtime::spawn(async move { secure_and_pair(app2, hub2, addr, auto).await });
     Ok("AI Buddy".into())
 }
 
-/// Waits for macOS to bond (PIN typed by the user), then starts the session or the pairing.
-async fn secure_and_pair(app: AppHandle, hub: Arc<LinkHub>, addr: String) {
+#[tauri::command]
+pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Result<String, String> {
+    connect_ble(app, Arc::clone(&hub), false).await
+}
+
+/// Waits for macOS to bond (PIN typed by the user, or instant reuse of an existing bond),
+/// then starts the session or the pairing.
+async fn secure_and_pair(app: AppHandle, hub: Arc<LinkHub>, addr: String, auto: bool) {
     let epoch = hub.epoch.load(Ordering::SeqCst);
-    step(&app, "encrypt", "doing", "macOS va a pedir un PIN de 6 dígitos: es el que muestra el AI Buddy en su pantalla. Escríbelo en el diálogo de macOS.");
-    let _ = app.emit("link", json!({"kind": "need_pin"}));
+    if !auto {
+        step(&app, "encrypt", "doing", "macOS va a pedir un PIN de 6 dígitos: es el que muestra el AI Buddy en su pantalla. Escríbelo en el diálogo de macOS.");
+        let _ = app.emit("link", json!({"kind": "need_pin"}));
+    }
     let Ok(h) = tauri_plugin_blec::get_handler() else { return };
-    let deadline = Instant::now() + Duration::from_secs(110);
+    let deadline = Instant::now() + Duration::from_secs(if auto { 20 } else { 110 });
+    let probe_timeout = Duration::from_secs(if auto { 6 } else { 10 });
     let mut last = String::new();
     let mut tries = 0u32;
     loop {
         if hub.epoch.load(Ordering::SeqCst) != epoch || hub.conn.lock().unwrap().is_none() {
-            llog("encrypt: link gone before the PIN was accepted");
-            return;   // on_lost already reported it
+            llog("encrypt: link gone before encryption completed");
+            return;   // on_lost already handled it
         }
         tries += 1;
-        match tokio::time::timeout(Duration::from_secs(10), h.send_data_to(&addr, NUS_RX, Some(NUS_SVC), b"\n", WriteType::WithResponse)).await {
+        match tokio::time::timeout(probe_timeout, h.send_data_to(&addr, NUS_RX, Some(NUS_SVC), b"\n", WriteType::WithResponse)).await {
             Ok(Ok(_)) => {
                 llog(&format!("encrypt: probe write accepted after {tries} tries: link is encrypted"));
                 break;
@@ -470,33 +661,120 @@ async fn secure_and_pair(app: AppHandle, hub: Arc<LinkHub>, addr: String) {
             }
             Err(_) => {
                 if tries == 1 || tries % 6 == 0 {
-                    llog("encrypt: probe write still pending (waiting for the PIN)");
+                    llog("encrypt: probe write still pending (waiting for bond/PIN)");
                 }
             }
         }
         if Instant::now() > deadline {
-            let m = "No se completó el PIN de Bluetooth en 2 minutos. Pulsa Conectar BLE y escribe el PIN del aparato en el diálogo de macOS.";
-            step(&app, "encrypt", "fail", m);
-            fail(&app, m);
-            let _ = h.disconnect().await;
+            if auto {
+                llog("auto-reconnect: probe write not accepted within 20 s; disconnecting and notifying needs_repair");
+                hub.enc.store(true, Ordering::SeqCst); // suppress manual error banner
+                let _ = h.disconnect().await;
+                if hub.conn.lock().unwrap().is_some() {
+                    on_lost(&app, &hub);
+                }
+                if !hub.needs_repair_sent.swap(true, Ordering::SeqCst) {
+                    crate::notify::needs_repair(&app);
+                }
+            } else {
+                let m = "No se completó el PIN de Bluetooth en 2 minutos. Pulsa Conectar BLE y escribe el PIN del aparato en el diálogo de macOS.";
+                step(&app, "encrypt", "fail", m);
+                fail(&app, m);
+                let _ = h.disconnect().await;
+            }
             return;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     hub.enc.store(true, Ordering::SeqCst);
-    step(&app, "encrypt", "ok", "Enlace cifrado con el aparato (PIN aceptado)");
+    hub.needs_repair_sent.store(false, Ordering::SeqCst);
+    if !auto {
+        step(&app, "encrypt", "ok", "Enlace cifrado con el aparato (PIN aceptado)");
+    }
     on_connected(&app, &hub, "ble");
     let paired = hub.link.lock().unwrap().pairing.is_some();
     if !paired {
-        start_pairing(&app, &hub);
-    } else {
+        if !auto {
+            start_pairing(&app, &hub);
+        }
+    } else if !auto {
         step(&app, "pair", "ok", "Este Mac ya está emparejado: abriendo sesión");
     }
+}
+
+/// Starts the background auto-reconnect supervisor: if a pairing exists, there is no active connection
+/// and the user did not manually disconnect, quietly scans and reconnects every 5 s with backoff to 30 s.
+pub fn start_supervisor(app: AppHandle, hub: Arc<LinkHub>, stopping: Arc<AtomicBool>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut backoff: u64 = 5;
+        let mut saw_up = false;
+        while !stopping.load(Ordering::SeqCst) {
+            let (paired, connected, up, manual, busy) = {
+                let l = hub.link.lock().unwrap();
+                (
+                    l.pairing.is_some(),
+                    hub.conn.lock().unwrap().is_some(),
+                    l.session_up(),
+                    hub.manual_disconnect.load(Ordering::SeqCst),
+                    hub.connecting.load(Ordering::SeqCst),
+                )
+            };
+            if up {
+                saw_up = true;
+                backoff = 5;
+                if hub.reconnecting.swap(false, Ordering::SeqCst) {
+                    emit_status(&app, &hub);
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            if !paired || manual {
+                saw_up = false;
+                backoff = 5;
+                if hub.reconnecting.swap(false, Ordering::SeqCst) {
+                    emit_status(&app, &hub);
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            if connected || busy {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            if saw_up {
+                saw_up = false;
+                backoff = 5;
+            }
+            if !hub.reconnecting.swap(true, Ordering::SeqCst) {
+                emit_status(&app, &hub);
+            }
+            match connect_ble(app.clone(), Arc::clone(&hub), true).await {
+                Ok(_) => {
+                    // Let secure_and_pair + hello/auth finish before the next check.
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                Err(_) => {
+                    let wait = backoff;
+                    backoff = (backoff * 2).min(30);
+                    let deadline = Instant::now() + Duration::from_secs(wait);
+                    while Instant::now() < deadline && !stopping.load(Ordering::SeqCst) {
+                        if hub.conn.lock().unwrap().is_some() || hub.manual_disconnect.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        }
+    });
 }
 
 #[tauri::command]
 pub async fn link_disconnect(app: AppHandle, hub: State<'_, LinkState>) -> Result<(), String> {
     llog("Desconectar pressed");
+    hub.manual_disconnect.store(true, Ordering::SeqCst);
+    hub.reconnecting.store(false, Ordering::SeqCst);
     hub.enc.store(true, Ordering::SeqCst);   // a deliberate disconnect is not an error
     hub.phase.store(0, Ordering::SeqCst);
     let _ = hub.link.lock().unwrap().send("bye", &[]);
@@ -539,9 +817,12 @@ pub fn link_hello(app: AppHandle, hub: State<LinkState>) -> Result<(), String> {
 #[tauri::command]
 pub fn link_unpair(app: AppHandle, hub: State<LinkState>) {
     llog("Olvidar pressed: Keychain pairing removed");
+    hub.reconnecting.store(false, Ordering::SeqCst);
+    hub.needs_repair_sent.store(false, Ordering::SeqCst);
     hub.link.lock().unwrap().unpair();
     save_pairing(&None);
     let _ = app.emit("link", json!({"kind": "pairing", "paired": false}));
+    emit_status(&app, &hub);
 }
 
 /// Mando: asks the device to send one HID action to the projector (the device holds the HID link, not the Mac).

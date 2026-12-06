@@ -1,5 +1,7 @@
 mod hub;
 mod link;
+mod notify;
+mod platform;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -523,10 +525,15 @@ pub fn run() {
         stopping: Arc::clone(&stopping),
     };
 
+    let link_state = link::new_state(Arc::clone(&stopping));
+    let link_for_setup = Arc::clone(&link_state);
+    let stopping_for_setup = Arc::clone(&stopping);
+
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_blec::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
-        .manage(link::new_state())
+        .manage(link_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -554,7 +561,8 @@ pub fn run() {
     }
 
     let app = builder
-        .setup(|app| {
+        .setup(move |app| {
+            link::start_supervisor(app.handle().clone(), Arc::clone(&link_for_setup), Arc::clone(&stopping_for_setup));
             #[cfg(desktop)]
             {
                 // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).
@@ -595,6 +603,9 @@ pub fn run() {
         .expect("error building AI Buddy Hub");
 
     app.run(move |_app_handle, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+            stopping.store(true, Ordering::SeqCst);
+        }
         if let tauri::RunEvent::Exit = event {
             stopping.store(true, Ordering::SeqCst);
             if let Ok(mut g) = ble_child.lock() {

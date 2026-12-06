@@ -11,6 +11,12 @@
     h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--bad); }
     .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.muted { background: var(--muted); }
+    .status-pill { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; padding: 5px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-size: 12px; }
+    .pill-sep { color: var(--border); }
+    .pill-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pill-meta.low { color: var(--bad); font-weight: 600; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .muted { color: var(--muted); font-size: 12px; }
@@ -44,8 +50,17 @@
 </head>
 <body>
   <div class="row">
-    <h1><span id="dot" class="dot"></span> AI Buddy Hub <span id="ver" class="muted">v0.5.2</span></h1>
+    <h1><span id="dot" class="dot"></span> AI Buddy Hub <span id="ver" class="muted">v0.6.2-a</span></h1>
     <span id="bridgeBadge" class="badge bad">Comprobando…</span>
+  </div>
+
+  <div class="status-pill" id="devicePill">
+    <span id="pillDot" class="dot"></span>
+    <span id="pillLink">Sin emparejar</span>
+    <span class="pill-sep">·</span>
+    <span id="pillBat" class="pill-meta">Bat —</span>
+    <span class="pill-sep">·</span>
+    <span id="pillFw" class="pill-meta">fw —</span>
   </div>
 
   <div class="card">
@@ -231,17 +246,38 @@
 
     refresh();
     setInterval(refresh, 4000);
-    // ---- hub link (0.6.1): connection, pairing (3 SAS numbers), Mando. Keys stay in Rust + Keychain.
-    const L = { conn: false, paired: false, up: false };
+    // ---- hub link (0.6.2-a): connection, auto-reconnect, status pill, pairing (3 SAS numbers), Mando. Keys stay in Rust + Keychain.
+    const L = { conn: false, paired: false, up: false, reconnecting: false, manual_disconnect: false, battery: null, charging: false, peer_fw: "" };
     const $ = (id) => document.getElementById(id);
+    function renderPill() {
+      const dot = $("pillDot"), linkEl = $("pillLink"), batEl = $("pillBat"), fwEl = $("pillFw");
+      if (L.up) {
+        dot.className = "dot ok";
+        linkEl.textContent = "Conectado";
+      } else if (!L.paired) {
+        dot.className = "dot";
+        linkEl.textContent = "Sin emparejar";
+      } else if (L.reconnecting || !L.manual_disconnect) {
+        dot.className = "dot warn";
+        linkEl.textContent = "Reconectando…";
+      } else {
+        dot.className = "dot muted";
+        linkEl.textContent = "Desconectado";
+      }
+      const hasBat = typeof L.battery === "number" && L.battery >= 0;
+      batEl.textContent = hasBat ? (L.battery + "%" + (L.charging ? " ⚡" : "")) : "Bat —";
+      batEl.className = "pill-meta" + (hasBat && !L.charging && L.battery <= 20 ? " low" : "");
+      fwEl.textContent = L.peer_fw ? ("fw " + L.peer_fw) : "fw —";
+    }
     function renderLink(msg) {
-      $("linkBadge").textContent = L.up ? "Sesión OK" : L.conn ? "Conectado" : "Sin enlace";
-      $("linkBadge").className = "badge " + (L.up ? "ok" : L.conn ? "planned" : "bad");
+      $("linkBadge").textContent = L.up ? "Sesión OK" : L.conn ? "Conectado" : L.reconnecting ? "Reconectando…" : "Sin enlace";
+      $("linkBadge").className = "badge " + (L.up ? "ok" : (L.conn || L.reconnecting) ? "planned" : "bad");
       $("linkPair").textContent = L.paired ? "Emparejado con este Mac (clave en el Llavero)" : "Sin emparejar";
       $("btnLinkPair").disabled = !L.conn || L.paired;
       $("btnLinkOff").disabled = !L.conn;
       $("btnLinkForget").disabled = !L.paired;
       document.querySelectorAll("#mandoCard button").forEach((b) => (b.disabled = !L.up));
+      renderPill();
       if (msg) $("linkStatus").textContent = msg;
     }
     async function linkCall(cmd, args, busyMsg) {
@@ -281,6 +317,7 @@
       else if (p.kind === "paired") { $("sasBox").classList.add("hidden"); L.paired = true; if (p.keychain !== false) showErr(""); renderLink(p.keychain === false ? "Emparejado (sin Llavero)" : "¡Emparejado! Clave guardada en el Llavero. Ya puedes usar el aparato."); }
       else if (p.kind === "pair_failed") { $("sasBox").classList.add("hidden"); renderLink("Emparejamiento no completado."); }
       else if (p.kind === "session") { L.up = p.up; renderLink(p.up ? "Sesión autenticada" : p.why === "not_paired" ? "El aparato no conoce este Mac: empareja de nuevo." : "Sesión rechazada"); }
+      else if (p.kind === "status") { Object.assign(L, p); renderLink(); }
       else if (p.kind === "msg" && p.ty === "pong") { renderLink("pong"); }
     });
     if (invoke) invoke("link_status").then((s) => { Object.assign(L, s); renderLink(); });
