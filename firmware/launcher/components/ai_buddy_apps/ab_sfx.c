@@ -118,8 +118,8 @@ static void task(void *arg)
 
 void ab_sfx_play(ab_sfx_t s)
 {
-    if ((int)s < 0 || s >= AB_SFX_COUNT || !s_enabled) { return; }
-    if (s == AB_SFX_ERROR || s == AB_SFX_LOW_BATT) {   /* 0.5.8: critical sounds go over Música (ducked in its own task); never over a conversation */
+    if ((int)s < 0 || s >= AB_SFX_COUNT || (!s_enabled && s != AB_SFX_ALARM)) { return; }   /* 0.5.9-e: the alarm rings even with "Clics y tonos" off */
+    if (s == AB_SFX_ERROR || s == AB_SFX_LOW_BATT || s == AB_SFX_ALARM) {   /* 0.5.8: critical sounds go over Música (ducked in its own task); never over a conversation */
         if (ab_xz_state() == AB_XZ_OFF && ab_music_playing()) { ab_music_overlay(s); return; }
     }
     if (voice_or_music()) { return; }

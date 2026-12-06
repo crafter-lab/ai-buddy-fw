@@ -22,6 +22,7 @@
 #include "ab_focus_ui.hpp"
 #include "ab_batt_ui.hpp"
 #include "ab_energy.hpp"
+#include "ab_alarm_ui.hpp"
 #include "ab_sysgest.hpp"
 #include "ab_escuchar.h"
 #include "ab_escuchar_ui.hpp"
@@ -216,6 +217,7 @@ extern "C" void app_main(void)
         ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
         ai_buddy::sysgest::init();    /* 0.5.9-b: Home / Recientes / Atras edge gestures (#7, #8 software) */
         ai_buddy::batt::init();       /* 0.5.8: permanent battery indicator, last so it stays on top */
+        ai_buddy::alarm::init();      /* 0.5.9-e: local alarm check (#71), 1 s timer, no UI until it rings or is opened */
         ai_buddy::energy::init();     /* 0.5.9-b: Atenuar 15 s / OFF / Pausa USB (#11, #18); its overlay is the topmost layer_sys object in the simulator */
         ai_buddy::sys::mem_probe("ui_ready");
 

@@ -12,7 +12,7 @@ CFLAGS  := -O2 -g0 -w -DLV_CONF_SKIP=1 -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE='"ab_h
 LVSRC   := $(shell find $(LVGL)/src -name '*.c' -not -path '*/drivers/*' -not -path '*/libs/*' -not -path '*/stdlib/builtin/*' -not -path '*/stdlib/micropython/*' -not -path '*/stdlib/rtthread/*' -not -path '*/others/vg_lite_tvg/*' 2>/dev/null)
 LVSRC   += $(wildcard $(LVGL)/src/libs/bin_decoder/*.c)
 LVOBJ   := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LVSRC))
-APPSRC  := $(wildcard $(APPS)/fonts/ab_font_*.c) $(APPS)/ab_lockface.c $(APPS)/ab_petface.c $(APPS)/ab_pets.c $(APPS)/ab_face_fx.c
+APPSRC  := $(wildcard $(APPS)/fonts/ab_font_*.c) $(APPS)/ab_lockface.c $(APPS)/ab_petface.c $(APPS)/ab_pets.c $(APPS)/ab_face_fx.c $(APPS)/ab_perf_stats.c
 PRIV    := $(wildcard $(OVERLAY)/*.c)
 APPOBJ  := $(patsubst %.c,$(BUILD)/app/%.o,$(notdir $(APPSRC)))
 PRIVOBJ := $(patsubst %.c,$(BUILD)/priv/%.o,$(notdir $(PRIV)))

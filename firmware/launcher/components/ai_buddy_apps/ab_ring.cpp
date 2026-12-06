@@ -23,6 +23,7 @@
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
 #include "ab_uso_ui.hpp"
+#include "ab_alarm_ui.hpp"
 #include "ab_icons.h"
 #if AB_V6_FLOW
 #include "ab_imu.h"
@@ -43,7 +44,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -56,6 +57,9 @@ static const Stop kMain[] = {
 };
 static const Stop kFocus[] = {
     {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS_TIMER}, {T_R_BREATH, AB_GLYPH_BREATH, A_BREATH},   /* 0.5.7 (#66) */
+};
+static const Stop kClocks[] = {   /* 0.5.9-e (#71): Reloj opens a sub-menu, the clock view and the local alarm */
+    {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK_VIEW}, {T_R_ALARM, AB_GLYPH_CLOCK, A_ALARM},
 };
 static const Stop kDesktop[] = {   /* 0.5.8: vision sheet 09, ten stops; every one opens its screen through desk::open(index) */
     {T_R_SIN_HUB, AB_GLYPH_HUB, A_DESK}, {T_R_PAIR_MAC, AB_GLYPH_PAIR, A_DESK}, {T_R_BRIGHT_VOL, AB_GLYPH_GAUGE, A_DESK},
@@ -129,6 +133,7 @@ static const Stop *menu_stops(int *n)
     case FOCUS: *n = sizeof(kFocus) / sizeof(kFocus[0]); return kFocus;
     case DESKTOP: *n = sizeof(kDesktop) / sizeof(kDesktop[0]); return kDesktop;
     case MCP: *n = sizeof(kMcp) / sizeof(kMcp[0]); return kMcp;
+    case CLOCKS: *n = sizeof(kClocks) / sizeof(kClocks[0]); return kClocks;
     case GAMES: *n = sizeof(kGames) / sizeof(kGames[0]); return kGames;
     default: *n = 0; return nullptr;
     }
@@ -551,7 +556,13 @@ void open()
     switch (kMain[s_idx_main].act) {
 #endif
     case A_SETTINGS: ab_sfx_play(AB_SFX_APP_SETTINGS); start_app(SettingsApp::requestInstance()); break;
+#if AB_V6_FLOW
+    case A_CLOCK: enter(CLOCKS); break;                           /* 0.5.9-e: Reloj + Alarma */
+    case A_CLOCK_VIEW: lock::show_screen(sys::LOCK_ANALOG); break; /* same screens as the lock carousel */
+    case A_ALARM: ab_sfx_play(AB_SFX_CATEGORY); alarm::open(); break;
+#else
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
+#endif
     case A_USAGE: uso::open(); break;   /* 0.5.9-d: the Uso app (sheet 15); the lock carousel keeps its Uso view */
     case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_APP_AGENTS); paint(); break;
     case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_APP_FACES); paint(); break;
