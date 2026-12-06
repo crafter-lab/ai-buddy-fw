@@ -9,6 +9,8 @@ int  state();                   /* ab_en_state_t */
 bool usb_hold();                /* USB-C present while the idle time would have dimmed: "Pausa USB" */
 bool wake();                    /* true if the screen was dim or off and was just woken (the caller swallows its input) */
 bool swallow_tap();             /* true once if a touch just woke the screen from OFF: the tap must not act */
+void go_dark();                 /* 0.6.0-d (t426u): locked -> the dark stage now (black, battery only, bolt on USB) */
+bool dark();                    /* the dark lock stage is on screen */
 void raise();                   /* keep the stand-in overlay above the battery indicator (simulator) */
 void sim_idle(int ms);          /* QEMU: force the idle time; -1 back to the real one */
 void sim_usb(bool on);          /* QEMU: USB-C present */

@@ -194,6 +194,7 @@ static void apply_screen(int idx)
         ab_wui_attach(s_root);
         ab_wui_set_accent(sys::accent());
         ab_wui_show_patio(ab_wui_patio_sel(), tr(T_W_PATIO_TITLE), tr(T_LK_PATIO_HINT), tr(T_W_DOOR));
+        ab_wui_patio_drift(true);   /* 0.6.0-d (t426u): no manual pan here, the camera drifts by itself */
         ab_wui_set_frame_ms(250);
         ab_wui_pause(lv_display_get_inactive_time(nullptr) >= AB_EN_DIM_MS);
         for (int i = 0; i < kScreens; i++) { if (s_dots[i]) { lv_obj_move_foreground(s_dots[i]); } }
@@ -467,8 +468,8 @@ void refresh_language()
 bool locked() { return s_locked; }
 int screen() { return s_cur; }
 
-/* 0.5.7 (#16): while locked, the side button cycles the clock: analog -> digital -> AOD (digital, always-on look) -> analog.
- * From Cara or Uso it goes to the analog clock. Unlocked, it locks with the lock sound (#d, own synthesis, ab_sfx_lock.c). */
+/* PWR short (0.6.0-d, t426u): unlocked -> lock (lock sound, own synthesis) and go dark; locked -> dark. The old 0.5.7
+ * Reloj/Cara/Temporizador cycle is gone. A press on a dark/dim/off screen wakes it onto the lock screen. */
 bool aod_view() { return s_aod_view; }
 void on_pwr_short()
 {
@@ -482,19 +483,13 @@ void on_pwr_short()
     desk::hide();
     uso::hide();
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
-    if (s_locked) {
-        const int base = s_cyc >= 0 ? s_cyc : (s_cur == sys::LOCK_FACE ? 1 : s_cur == kViewTimer ? 2 : 0);
-        s_cyc = (base + 1) % kCycN;
-        s_aod_view = false;
-        static const int kScr[kCycN] = {-1, sys::LOCK_FACE, kViewTimer};
-        apply_screen(s_cyc == 0 ? (sys::lock_default() == sys::LOCK_DIGITAL ? (int)sys::LOCK_DIGITAL : (int)sys::LOCK_ANALOG) : kScr[s_cyc]);
-        ESP_UTILS_LOGI("PWR short press -> cycle %d/%d: %s", s_cyc + 1, kCycN, s_cyc == 0 ? "reloj" : s_cyc == 1 ? "cara" : "temporizador");
-        ab_sfx_play(AB_SFX_TICK);
-    } else {
-        ESP_UTILS_LOGI("PWR short press -> lock screen");
-        show();
-        ab_sfx_play(AB_SFX_LOCK);
-    }
+    /* 0.6.0-d (Ignacio t426u): no Reloj/Cara/Temporizador stepping any more. PWR short always goes straight to the dark
+     * lock (black, battery icon only, bolt while charging). A dark/dim/off screen was already woken by energy::wake() above. */
+    s_cyc = -1;
+    s_aod_view = false;
+    if (!s_locked) { show(); ab_sfx_play(AB_SFX_LOCK); }
+    energy::go_dark();
+    ESP_UTILS_LOGI("PWR short press -> dark lock");
 }
 #ifdef AB_QEMU
 void sim_time(int h, int m, int s) { s_sim_hms = h * 3600 + m * 60 + s; push_time(); }

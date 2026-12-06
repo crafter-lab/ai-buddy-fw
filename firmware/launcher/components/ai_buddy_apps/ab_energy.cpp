@@ -29,6 +29,7 @@ static lv_obj_t *s_cover, *s_usb;          /* s_cover: simulator stand-in for th
 static lv_obj_t *s_bolt, *s_l1, *s_l2, *s_arc;
 static lv_timer_t *s_tm;
 static bool s_usb_now, s_swallow;
+static bool s_force_dark;   /* 0.6.0-d (t426u): PWR short -> straight to the dark lock stage, without waiting for the idle time */
 static uint32_t s_woke_at;
 static int s_sim_idle = -1;
 #ifdef AB_QEMU
@@ -67,6 +68,7 @@ static void set_state(ab_en_state_t n)
 
 bool wake()
 {
+    s_force_dark = false;
     if (s_st == AB_EN_ACTIVE) { return false; }
     lv_display_trigger_activity(nullptr);
     set_state(AB_EN_ACTIVE);
@@ -74,6 +76,7 @@ bool wake()
 }
 bool swallow_tap()
 {
+    if (s_force_dark) { wake(); return true; }                          /* 0.6.0-d: the touch that leaves the dark lock is not a tap */
     if (s_st == AB_EN_OFF) { wake(); return true; }                       /* the touch that wakes the panel is not a tap */
     if (s_woke_at && lv_tick_elaps(s_woke_at) < 700) { s_woke_at = 0; return true; }
     return false;
@@ -108,10 +111,23 @@ static void tick(lv_timer_t *)
     if ((n++ % 8) == 0) { s_usb_now = sys::usb_present(); }              /* every 2 s: one read-only I2C byte */
 #endif
     const uint32_t idle = s_sim_idle >= 0 ? (uint32_t)s_sim_idle : lv_display_get_inactive_time(nullptr);
-    set_state(ab_en_decide(idle, s_usb_now ? 1 : 0, keep_awake() ? 1 : 0));
-    const bool hold = lock::locked() && idle >= AB_EN_DIM_MS && !keep_awake();   /* 0.6.0-b: dark stage with or without USB */
+    if (s_force_dark && (!lock::locked() || keep_awake())) { s_force_dark = false; }
+    ab_en_state_t d = (ab_en_state_t)ab_en_decide(idle, s_usb_now ? 1 : 0, keep_awake() ? 1 : 0);
+    if (s_force_dark && d == AB_EN_ACTIVE) { d = AB_EN_DIM; }
+    set_state(d);
+    const bool hold = lock::locked() && (idle >= AB_EN_DIM_MS || s_force_dark) && !keep_awake();   /* 0.6.0-b: dark stage with or without USB */
     if (hold != (s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN))) { paint_usb(hold); }
 }
+
+void go_dark()
+{
+    if (!lock::locked() || keep_awake()) { return; }
+    s_force_dark = true;
+    ESP_UTILS_LOGI("dark lock (PWR short)");
+    set_state(AB_EN_DIM);
+    paint_usb(true);
+}
+bool dark() { return s_force_dark || (lock::locked() && s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN)); }
 
 void raise()
 {

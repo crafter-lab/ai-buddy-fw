@@ -13,6 +13,7 @@ typedef enum {
     AB_WUI_ACT_NONE = 0, AB_WUI_ACT_OPEN_OFFICE, /* arg = pet index */
     AB_WUI_ACT_STATS, AB_WUI_ACT_AGENT, AB_WUI_ACT_TALK, AB_WUI_ACT_APPROVE, AB_WUI_ACT_CARESS, AB_WUI_ACT_FEED,
     AB_WUI_ACT_PREV, AB_WUI_ACT_NEXT,   /* 0.6.0-b: office edge arrows */
+    AB_WUI_ACT_PLAY, AB_WUI_ACT_NAP,    /* 0.6.0-d: PokePET ball / moon */
 } ab_wui_act_t;
 
 void ab_wui_init(lv_obj_t *parent);            /* full-screen layer, hidden; create it last so it covers the ring */
@@ -31,6 +32,7 @@ int ab_wui_pet_index(const char *id);          /* roster index of a pet id, -1 *
 /* Patio: `sel` = door index (0..15). title e.g. "8. PATIO"; hint_fmt e.g. "toca puerta %d o mascota"; door_fmt "Pta %d". */
 void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const char *door_fmt);
 void ab_wui_patio_step(int d);                 /* bezel: next / previous door, the view pans to keep it in sight */
+void ab_wui_patio_drift(bool on);   /* 0.6.0-d: ambient camera drift (lock/home Patio page), hides the selection */
 int ab_wui_patio_sel(void);
 const char *ab_wui_patio_door(int i);          /* pet id of door i, NULL */
 

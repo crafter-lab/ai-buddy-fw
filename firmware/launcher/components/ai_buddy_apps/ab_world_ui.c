@@ -29,6 +29,10 @@ static uint32_t s_acc = 0x2EE6A6;
 static lv_timer_t *s_anim;
 /* patio */
 static int s_sel, s_ox, s_ox_target;
+/* 0.6.0-d (Ignacio t426u): on the lock/home Patio page the camera drifts by itself (no manual pan: left/right swipes always
+ * page). Phase in radians, advanced by frame time (clamped) so a pause/resume never jumps. */
+static bool s_drift; static float s_drift_ph; static uint32_t s_drift_last;
+#define DRIFT_PERIOD_MS 48000.0f
 static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble, *s_bubble_l, *s_bubble_tip;
 static const char *s_door_fmt = "%d";
 static char s_hint_fmt[48];
@@ -39,7 +43,7 @@ static lv_image_dsc_t s_off_dsc;
 static int s_off_idx = -1, s_off_stats[4];
 static bool s_stats_on;
 /* pokepet */
-static lv_obj_t *s_pp_pet, *s_pp_arc, *s_pp_status, *s_pp_name, *s_pp_chip[4], *s_pp_chip_img[4], *s_pp_bowl, *s_pp_z;
+static lv_obj_t *s_pp_pet, *s_pp_arc, *s_pp_status, *s_pp_name, *s_pp_chip[4], *s_pp_chip_img[4], *s_pp_bowl, *s_pp_z, *s_pp_ball, *s_pp_moon, *s_pp_moon_cut;
 static lv_image_dsc_t s_pp_dsc, s_pp_chip_dsc[4];
 static ab_pokepet_t *s_pp;
 static int s_pp_skin_drawn = -1, s_pp_chip_first = -1;
@@ -204,12 +208,22 @@ static void patio_draw(void)
         const bool vis = px > 20 && px < S - 20;
         hide(s_pet_ring, !vis); hide(s_bubble, !vis); hide(s_bubble_tip, !vis);
     } else { hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
+    if (s_drift) { hide(s_door_hl, true); hide(s_door_chip, true); hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
 }
 
 static void anim_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_scene == AB_WUI_PATIO) {
+    if (s_scene == AB_WUI_PATIO && s_drift) {
+        const uint32_t now = lv_tick_get();
+        uint32_t el = s_drift_last ? lv_tick_diff(now, s_drift_last) : 0; if (el > 500) { el = 500; }
+        s_drift_last = now;
+        s_drift_ph += 6.2831853f * (float)el / DRIFT_PERIOD_MS;
+        if (s_drift_ph > 6.2831853f) { s_drift_ph -= 6.2831853f; }
+        const float mx = (float)(AB_PATIO_W - AB_PATIO_VIEW);
+        s_ox = s_ox_target = (int)lroundf(mx * 0.5f * (1.0f - cosf(s_drift_ph)));   /* cosine ping-pong: eases at both ends */
+        patio_draw();
+    } else if (s_scene == AB_WUI_PATIO) {
         if (s_ox != s_ox_target) {   /* ease the pan: a third of the way per frame, at least one world px */
             int d = (s_ox_target - s_ox) / 3; if (!d) { d = s_ox_target > s_ox ? 1 : -1; }
             s_ox += d;
@@ -217,7 +231,8 @@ static void anim_cb(lv_timer_t *t)
         patio_draw();
     } else if (s_scene == AB_WUI_POKEPET && s_pp) {
         /* idle bob: 2 px every 600 ms, still while asleep */
-        const int bob = s_pp->asleep ? 0 : (((lv_tick_get() / 600) & 1) ? -4 : 0);
+        const bool played = ab_pp_mood(s_pp) == AB_PP_PLAYED;   /* 0.6.0-d: a happy hop after playing */
+        const int bob = s_pp->asleep ? 0 : played ? (((lv_tick_get() / 200) & 1) ? -14 : 0) : (((lv_tick_get() / 600) & 1) ? -4 : 0);
         lv_obj_set_y(s_pp_pet, 196 - 84 + bob);
     } else if (s_scene == AB_WUI_OFFICE) {
         const int bob = ((lv_tick_get() / 700) & 1) ? -2 : 0;
@@ -237,7 +252,7 @@ static void show_only(ab_wui_scene_t sc)
     for (int i = 0; i < 4; i++) { hide(s_btn[i], !of); hide(s_stat_l[i], !(of && s_stats_on)); }
     for (int i = 0; i < 2; i++) { if (s_arrow[i]) { hide(s_arrow[i], !of); } }
     if (!of) { lv_anim_delete(s_view, NULL); lv_obj_set_style_translate_x(s_view, 0, 0); lv_anim_delete(s_off_pet, NULL); lv_obj_set_style_translate_x(s_off_pet, 0, 0); }
-    hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !pp); hide(s_pp_z, true);
+    hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !pp); hide(s_pp_z, true); hide(s_pp_ball, !pp); hide(s_pp_moon, !pp);
     hide(s_pp_arc, !pp);
     for (int i = 0; i < 4; i++) { hide(s_pp_chip[i], !pp); }
     hide(s_hint, sc == AB_WUI_OFFICE);
@@ -344,6 +359,21 @@ void ab_wui_init(lv_obj_t *parent)
     lv_obj_set_pos(s_pp_bowl, C + 84, 258);
     lv_obj_t *food = mk_box(s_pp_bowl, 30, 6, 0xC98A3D, 3);
     lv_obj_set_pos(food, 7, 2);
+    /* 0.6.0-d: the ball (left of the pet, tap = play) and the moon (above the bowl, tap = bed / wake up); own vector art,
+     * 44 px tap targets */
+    s_pp_ball = mk_box(s_root, 44, 44, 0xFF7A45, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_pp_ball, C - 136, 236);
+    lv_obj_t *stripe = mk_box(s_pp_ball, 44, 8, 0xFFF3E6, 0);
+    lv_obj_set_pos(stripe, 0, 18);
+    lv_obj_set_style_clip_corner(s_pp_ball, true, 0);
+    s_pp_moon = mk_box(s_root, 44, 44, 0x151B27, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_pp_moon, C + 88, 190);
+    lv_obj_set_style_border_color(s_pp_moon, lv_color_hex(0x2A2D33), 0);
+    lv_obj_set_style_border_width(s_pp_moon, 1, 0);
+    lv_obj_t *disc = mk_box(s_pp_moon, 24, 24, 0xE8E3C8, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(disc, 10, 10);
+    s_pp_moon_cut = mk_box(s_pp_moon, 22, 22, 0x151B27, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_pp_moon_cut, 18, 6);
     for (int i = 0; i < 4; i++) {
         s_pp_chip[i] = mk_box(s_root, 52, 52, 0x151B27, LV_RADIUS_CIRCLE);
         lv_obj_set_pos(s_pp_chip[i], 133 + i * 66 - 26, 350 - 26);
@@ -375,6 +405,7 @@ void ab_wui_detach(void)
 {
     if (!s_root || !s_borrowed) { return; }
     s_borrowed = false;
+    s_drift = false;
     show_only(AB_WUI_NONE);
     if (s_home_parent) { lv_obj_set_parent(s_root, s_home_parent); lv_obj_move_foreground(s_root); }
     if (s_anim) { lv_timer_set_period(s_anim, 125); }
@@ -447,6 +478,16 @@ void ab_wui_patio_step(int d)
     patio_draw();
 }
 int ab_wui_patio_sel(void) { return s_sel; }
+void ab_wui_patio_drift(bool on)
+{
+    if (on && !s_drift) {
+        const float mx = (float)(AB_PATIO_W - AB_PATIO_VIEW);
+        float c = mx > 0 ? 1.0f - 2.0f * (float)s_ox / mx : 1.0f; if (c > 1.0f) { c = 1.0f; } if (c < -1.0f) { c = -1.0f; }
+        s_drift_ph = acosf(c); s_drift_last = 0;   /* start where the camera already is */
+    }
+    s_drift = on;
+    if (s_scene == AB_WUI_PATIO) { patio_draw(); }
+}
 
 /* ---- office API ---- */
 static void office_stats_paint(void)
@@ -552,6 +593,9 @@ void ab_wui_pokepet_refresh(const char *status, const char *name)
     lv_obj_set_pos(s_pp_name, C - lv_obj_get_width(s_pp_name) / 2, 295 - lv_obj_get_height(s_pp_name) / 2);
     hide(s_pp_z, !s_pp->asleep);
     lv_obj_set_style_image_opa(s_pp_pet, s_pp->asleep ? 150 : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_pp_moon, lv_color_hex(s_pp->asleep ? s_acc : 0x2A2D33), 0);   /* lit while it sleeps */
+    lv_obj_set_style_border_width(s_pp_moon, s_pp->asleep ? 3 : 1, 0);
+    lv_obj_set_style_bg_opa(s_pp_ball, s_pp->asleep ? 110 : LV_OPA_COVER, 0);
     pp_chips();
 }
 
@@ -589,6 +633,8 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         return AB_WUI_ACT_CARESS;
     case AB_WUI_POKEPET:
         if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }
+        if (in_obj(s_pp_ball, x, y, 6)) { return AB_WUI_ACT_PLAY; }
+        if (in_obj(s_pp_moon, x, y, 6)) { return AB_WUI_ACT_NAP; }
         for (int i = 0; i < 4; i++) {
             if (in_obj(s_pp_chip[i], x, y, 4) && s_pp && s_pp_chip_first >= 0) { if (arg) { *arg = s_pp_chip_first + i; } return AB_WUI_ACT_AGENT; }
         }

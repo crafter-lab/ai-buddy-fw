@@ -7,14 +7,14 @@ static float clamp(float v) { return v < 0.0f ? 0.0f : (v > 100.0f ? 100.0f : v)
 
 void ab_pp_init(ab_pokepet_t *p, int skin)
 {
-    p->food = 70.0f; p->energy = 80.0f; p->mood = 70.0f; p->asleep = false;
-    p->t_fed = p->t_pet = 0; p->now = 1; p->skin = skin;
+    p->food = 70.0f; p->energy = 80.0f; p->mood = 70.0f; p->asleep = false; p->nap = false;
+    p->t_fed = p->t_pet = p->t_play = 0; p->now = 1; p->skin = skin;
 }
 
 void ab_pp_tick(ab_pokepet_t *p, uint32_t ms, bool locked, int hour)
 {
     const bool night = hour >= 23 || (hour >= 0 && hour < 7);
-    p->asleep = locked || night;
+    p->asleep = locked || night || p->nap;
     p->now += ms;
     const float h = H(ms);
     if (p->asleep) {
@@ -27,6 +27,7 @@ void ab_pp_tick(ab_pokepet_t *p, uint32_t ms, bool locked, int hour)
         else { p->mood -= 3.0f * h; }
     }
     p->food = clamp(p->food); p->energy = clamp(p->energy); p->mood = clamp(p->mood);
+    if (p->nap && p->energy >= 99.0f) { p->nap = false; p->asleep = locked || night; }   /* rested: up by itself */
 }
 
 bool ab_pp_feed(ab_pokepet_t *p)
@@ -46,10 +47,29 @@ bool ab_pp_caress(ab_pokepet_t *p)
     return true;
 }
 
+bool ab_pp_play(ab_pokepet_t *p)
+{
+    if (p->asleep || p->energy < 15.0f) { return false; }
+    p->mood = clamp(p->mood + 12.0f);
+    p->energy = clamp(p->energy - 6.0f);
+    p->food = clamp(p->food - 3.0f);
+    p->t_play = p->now;
+    return true;
+}
+
+bool ab_pp_nap(ab_pokepet_t *p, bool on)
+{
+    if (on) { p->nap = true; p->asleep = true; return true; }
+    if (!p->nap) { return false; }   /* asleep because of the night or the lock: stays asleep */
+    p->nap = false; p->asleep = false;
+    return true;
+}
+
 ab_pp_mood_t ab_pp_mood(const ab_pokepet_t *p)
 {
     if (p->asleep) { return AB_PP_SLEEP; }
     if (p->t_pet && p->now - p->t_pet < 1500) { return AB_PP_LOVED; }
+    if (p->t_play && p->now - p->t_play < 1500) { return AB_PP_PLAYED; }
     if (p->t_fed && p->now - p->t_fed < 1500) { return AB_PP_ATE; }
     if (p->food < 30.0f) { return AB_PP_HUNGRY; }
     if (p->energy < 20.0f) { return AB_PP_TIRED; }
