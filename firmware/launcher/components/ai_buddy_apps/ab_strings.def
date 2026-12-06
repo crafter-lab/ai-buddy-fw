@@ -233,7 +233,7 @@ X(T_GYRO_SAVED, "sesgo %s%d,%d \xC2\xB0/s guardado", "bias %s%d.%d \xC2\xB0/s sa
 X(T_GYRO_NOTSAVED, "No se pudo guardar", "Could not save")
 X(T_GYRO_TAP_BACK, "toca para volver", "tap to go back")
 /* 0.5.7: Sonido, Música, PWR menu, Focus + Respiración */
-X(T_SYS_SOUNDS, "Sonidos del sistema", "System sounds")
+X(T_SYS_SOUNDS, "Clics y tonos", "UI sounds")
 X(T_M_VOLUME_FMT, "Volumen %d %%", "Volume %d %%")
 X(T_M_VOICE_PAUSE, "xiaozhi habla \xC2\xB7 m\xC3\xBAsica en pausa", "xiaozhi is talking \xC2\xB7 music paused")
 X(T_PW_TITLE, "Energ\xC3\xAD" "a", "Power")
