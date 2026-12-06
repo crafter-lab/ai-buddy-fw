@@ -35,6 +35,7 @@ static float s_frac = -1.0f; static uint32_t s_ring_col; static bool s_ticks;
 static lv_point_t s_p0; static bool s_drag;
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
+int mode() { return s_mode; }
 static uint32_t elapsed() { return s_acc_ms + (s_st == RUN || s_st == PREP ? lv_tick_elaps(s_since) : 0); }
 static int cycle_s() { const Pattern &p = kPat[s_pat]; return p.ph[0] + p.ph[1] + p.ph[2] + p.ph[3]; }
 

@@ -11,6 +11,7 @@ void init();                  /* LVGL lock held */
 void open(int mode);
 void hide();
 bool visible();
+int  mode();                  /* 0.5.9-b: FOCUS or BREATH, the one last opened */
 void on_boot();               /* BOOT short while visible */
 void on_gesture(int dx, int dy, int dt_ms);
 /* QEMU scenario helpers */

@@ -22,6 +22,7 @@
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
 #include "ab_sfx.h"
+#include "ab_energy.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
@@ -197,6 +198,7 @@ static void on_input(lv_event_t *e)
 void on_gesture(int dx, int dy, int dt_ms)
 {
     if (!s_locked) { return; }
+    if (energy::swallow_tap()) { return; }   /* 0.5.9-b: the touch that wakes the panel from OFF does nothing else */
     const int ax = std::abs(dx), ay = std::abs(dy);
     if (dy <= -kSwipeMin && ay > ax) {
         ESP_UTILS_LOGI("lock: swipe up -> unlock");
@@ -261,6 +263,7 @@ int screen() { return s_cur; }
 bool aod_view() { return s_aod_view; }
 void on_pwr_short()
 {
+    if (energy::wake()) { ESP_UTILS_LOGI("PWR short press -> wake (dim/off), lock screen stays"); return; }   /* 0.5.9-b: sheet 04 "Despertar PWR" */
     if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */

@@ -46,6 +46,10 @@ bool wifi_forget(const char *ssid);
 
 /* ---- device ---- */
 bool battery(int &percent, bool &charging);   /* false if no battery / gauge not available */
+bool usb_present();                           /* 0.5.9-b: VBUS good (AXP2101 reg 0x00 bit 5, read-only); false without a PMU */
+void home_all();                              /* 0.5.9-b: Home from anywhere (the BOOT-hold action): close every overlay, unlock, ring Home */
+bool pmu_peek(uint8_t reg, uint8_t &val);     /* 0.5.9-b: read one AXP2101 register (read-only) */
+void mem_probe(const char *tag);              /* 0.5.9-b: one "AbMem" log line: free PSRAM / internal heap, to find where memory goes */
 int  brightness();                            /* 10..100, stored in nvs_ext */
 void set_brightness(int pct);
 int  volume();                                /* xiaozhi's audio/output_volume (10..100) */
@@ -102,6 +106,7 @@ bool ab_sys_ext_get_str(const char *key, char *out, size_t out_sz);
 bool ab_sys_ext_set_str(const char *key, const char *val);
 bool ab_sys_ext_erase(const char *key);
 bool ab_sys_battery(int *percent, bool *charging);
+void ab_sys_pmu_snapshot(uint8_t out[8]);   /* 0.5.9-b: AXP2101 read-only: 0x00, 0x01, IRQ enable 0x40-0x42, IRQ status 0x48-0x4A (0xFF = read failed) */
 bool ab_sys_wifi_connected(void);
 bool ab_sys_time_synced(void);
 void ab_sys_flash_call_c(void (*fn)(void *), void *arg);

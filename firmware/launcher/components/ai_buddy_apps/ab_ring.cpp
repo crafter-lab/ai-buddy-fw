@@ -697,6 +697,7 @@ static void gyro_poll()
     const bool ok = want && ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz);
     const int steps = ab_gyro_nav_feed(&s_gnav, ax, ay, az, gz, dt, ok ? 1 : 0);
     const bool tick = sys::gyro_tick();
+    if (steps != 0) { lv_display_trigger_activity(nullptr); }   /* 0.5.9-b: a turn of the body is activity (no dimming under the hand) */
     if (steps > 0) { for (int i = 0; i < steps; i++) { step_ex(+1, tick); } }
     else if (steps < 0) { for (int i = 0; i < -steps; i++) { step_ex(-1, tick); } }
 }

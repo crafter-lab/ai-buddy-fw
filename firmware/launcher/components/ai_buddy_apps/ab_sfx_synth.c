@@ -54,31 +54,67 @@ uint32_t ab_synth_samples(const ab_patch_t *p)
     return end * 16u;
 }
 
-/* one note at local time t (seconds) */
-static float voice(const ab_note_t *nt, float t)
+/* 0.5.9-b: the on-device render of "boot" took 30.7 ms per 10 ms chunk (per-sample sinf / expf / cosf, up to 10 libm calls per note).
+ * Same sound, no libm in the sample loop: a 1024-point sine table with linear interpolation driven by a 32-bit phase (random access:
+ * the phase of sample n is n * increment, wrapping), the decay as a running product (one expf per note per chunk), and the 8 ms
+ * raised-cosine attack / release read from the same table. */
+#define TBL 1024
+static float s_sin[TBL + 1];
+static volatile int s_sin_ok;
+static void sin_init(void)
 {
-    const float len = nt->len_ms * 0.001f;
-    if (t < 0.0f || t >= len) { return 0.0f; }
-    const float f = (float)nt->hz;
-    const float tau = len * 0.30f;                    /* 0.5.9: e^-3.3 left at the end of the note (0.5.8: 0.36, denser tails) */
-    float env = expf(-t / tau);
-    if (t < 0.008f) { env *= 0.5f - 0.5f * cosf(3.14159265f * t / 0.008f); }              /* 0.5.9: 8 ms attack (0.5.8: 4 ms) */
-    if (t > len - 0.008f) { env *= 0.5f + 0.5f * cosf(3.14159265f * (t - (len - 0.008f)) / 0.008f); }   /* 8 ms release to zero */
-    const float ph = TWO_PI * f * t;
-    const float s = sinf(ph) + 0.22f * sinf(2.0f * ph) + 0.07f * sinf(3.0f * ph)
-                  + 0.10f * sinf(2.76f * ph) * expf(-t / (tau * 0.3f));   /* short inharmonic "pluck" partial */
-    return env * s * (1.0f / 1.35f) * ((float)nt->amp / 255.0f);
+    if (s_sin_ok) { return; }
+    for (int i = 0; i <= TBL; i++) { s_sin[i] = sinf(TWO_PI * (float)i / (float)TBL); }
+    s_sin_ok = 1;
+}
+static inline float tsin(uint32_t ph)
+{
+    const uint32_t i = ph >> 22;                                       /* top 10 bits */
+    const float fr = (float)(ph & 0x3FFFFFu) * (1.0f / 4194304.0f);
+    const float a = s_sin[i];
+    return a + (s_sin[i + 1] - a) * fr;
+}
+
+/* adds one note into acc[0..m) for the samples [base, base+m) of the patch */
+static void note_add(const ab_note_t *nt, uint32_t base, int m, float *acc)
+{
+    const uint32_t n0 = (uint32_t)nt->t0_ms * 16u, nlen = (uint32_t)nt->len_ms * 16u;
+    if (base + (uint32_t)m <= n0 || base >= n0 + nlen) { return; }
+    const int a = base > n0 ? 0 : (int)(n0 - base);
+    const int b = (base + (uint32_t)m > n0 + nlen) ? (int)(n0 + nlen - base) : m;
+    const uint32_t ln = base + (uint32_t)a - n0;                       /* local sample index of acc[a] */
+    const float len = (float)nt->len_ms * 0.001f, tau = len * 0.30f;   /* 0.5.9: e^-3.3 left at the end of the note */
+    const float dec = expf(-1.0f / (RATE * tau)), dec2 = expf(-1.0f / (RATE * tau * 0.3f));
+    float env = expf(-(float)ln / (RATE * tau)), env2 = expf(-(float)ln / (RATE * tau * 0.3f));
+    const double cyc = (double)nt->hz * 4294967296.0 / (double)RATE;   /* phase increment per sample, in 1/2^32 cycle */
+    const uint32_t inc = (uint32_t)cyc, inc276 = (uint32_t)(cyc * 2.76);
+    const float amp = (1.0f / 1.35f) * ((float)nt->amp / 255.0f);
+    for (int i = a; i < b; i++) {
+        const uint32_t l = ln + (uint32_t)(i - a);
+        const uint32_t ph = l * inc;
+        float e = env;
+        if (l < 128u) { e *= 0.5f - 0.5f * tsin((l << 24) + 0x40000000u); }   /* 0.5 - 0.5 cos(pi l / 128) */
+        if (nlen >= 128u && l >= nlen - 128u) { e *= 0.5f + 0.5f * tsin(((l - (nlen - 128u)) << 24) + 0x40000000u); }          /* 0.5 + 0.5 cos(pi r / 128) */
+        const float sv = tsin(ph) + 0.22f * tsin(ph * 2u) + 0.07f * tsin(ph * 3u) + 0.10f * tsin(l * inc276) * env2;
+        acc[i] += e * sv * amp;
+        env *= dec; env2 *= dec2;
+    }
 }
 
 static void render(const ab_patch_t *p, uint32_t pos, int16_t *out, int n, int add)
 {
+    sin_init();
     const float g = (float)p->level / 256.0f * 14000.0f;   /* full-scale-ish note ~ 0.43 FS; chords sum below that thanks to the amp column */
-    for (int i = 0; i < n; i++) {
-        const float ts = (float)(pos + (uint32_t)i) / RATE;
-        float acc = 0.0f;
-        for (int k = 0; k < p->n; k++) { acc += voice(&p->notes[k], ts - p->notes[k].t0_ms * 0.001f); }
-        int v = (int)lrintf(acc * g) + (add ? out[i] : 0);
-        out[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    for (int done = 0; done < n;) {
+        const int m = n - done > 256 ? 256 : n - done;
+        float acc[256];
+        for (int i = 0; i < m; i++) { acc[i] = 0.0f; }
+        for (int k = 0; k < p->n; k++) { note_add(&p->notes[k], pos + (uint32_t)done, m, acc); }
+        for (int i = 0; i < m; i++) {
+            int v = (int)lrintf(acc[i] * g) + (add ? out[done + i] : 0);
+            out[done + i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+        done += m;
     }
 }
 void ab_synth_render(const ab_patch_t *p, uint32_t pos, int16_t *out, int n) { render(p, pos, out, n, 0); }

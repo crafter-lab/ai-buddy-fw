@@ -2,6 +2,7 @@
 #include <cstdio>
 #include "lvgl.h"
 #include "ab_batt_ui.hpp"
+#include "ab_energy.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 
@@ -57,7 +58,9 @@ void sim_set(int percent, bool charging) { set(percent, charging); }
 static void tick(lv_timer_t *)
 {
     if (!s_root) { return; }
-    lv_obj_move_foreground(s_root);   /* other layer_sys UIs created later (or shown later) never cover it */
+    lv_obj_move_foreground(s_root);
+    energy::raise();   /* 0.5.9: the simulator's backlight stand-in stays above the indicator */
+    /* other layer_sys UIs created later (or shown later) never cover it */
     const bool dim = lock::locked() && (sys::lock_aod() || lock::aod_view());
     if (dim != s_dim) { s_dim = dim; paint(); }
 }

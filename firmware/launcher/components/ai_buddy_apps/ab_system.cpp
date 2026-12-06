@@ -769,6 +769,17 @@ bool battery(int &percent, bool &charging)
     percent = pct;
     return true;
 }
+#ifdef AB_QEMU
+static bool s_sim_usb;
+bool usb_present() { return s_sim_usb; }
+#else
+bool usb_present()
+{
+    uint8_t st1 = 0;
+    return pmu_read(0x00, st1) && (st1 & 0x20) != 0;   /* AXP2101 COMM_STAT0 bit 5: VBUS good */
+}
+#endif
+bool pmu_peek(uint8_t reg, uint8_t &val) { return pmu_read(reg, val); }   /* read-only, used by ab_sys_pmu_snapshot */
 static void pmu_init()
 {
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
@@ -779,6 +790,16 @@ static void pmu_init()
     dc.device_address = 0x34;
     dc.scl_speed_hz = 400000;
     if (i2c_master_bus_add_device(bus, &dc, &s_pmu) != ESP_OK) { s_pmu = nullptr; }
+}
+
+/* 0.5.9-b instrumentation: where does the free memory go (0.5.8 lost 286,892 B of PSRAM against 0.5.7)? One WARN line per probe so it is
+ * visible at the default log level; the boot sequence calls it at fixed points and at 3, 10, 27 and 60 s. */
+void mem_probe(const char *tag)
+{
+    ESP_UTILS_LOGW("AbMem %-14s t=%lld ms psram_free=%u psram_largest=%u internal_free=%u internal_min=%u internal_largest=%u", tag,
+                   (long long)(esp_timer_get_time() / 1000), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 }
 
 /* ------------------------------------------------------------------ brightness / volume */
@@ -909,6 +930,19 @@ static void status_timer_cb(lv_timer_t *)
     }
 }
 
+void home_all()
+{
+    if (voice::active()) { voice::stop(); }
+    power::close();
+    music::hide();
+    focus::hide();
+    desk::hide();
+    escuchar::hide();
+    ring::hide_approve();
+    if (lock::locked()) { lock::unlock(); }
+    if (s_phone) { s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME); }
+}
+
 static void boot_btn_cb(lv_timer_t *)
 {
     static int64_t down_at = 0;
@@ -920,15 +954,7 @@ static void boot_btn_cb(lv_timer_t *)
     else if (pressed && down && !long_sent && (now - down_at) / 1000 >= 800) {
         long_sent = true;   /* flow sheet v3: BOOT hold = Home from anywhere (also leaves the lock screen) */
         ESP_UTILS_LOGI("BOOT hold -> Home");
-        if (voice::active()) { voice::stop(); }
-        power::close();
-        music::hide();
-        focus::hide();
-        desk::hide();
-        escuchar::hide();
-        ring::hide_approve();
-        if (lock::locked()) { lock::unlock(); }
-        s_phone->sendNavigateEvent(systems::base::Manager::NavigateType::HOME);
+        home_all();
     }
     else if (!pressed && down) {
         down = false;
@@ -983,6 +1009,7 @@ void init_services()
 #endif
     wifi_init();
 #endif
+    mem_probe("init_services");
 }
 
 void go_home()
@@ -1001,6 +1028,12 @@ void attach_ui(Phone *phone)
     gpio_config(&io);
     lv_timer_create(boot_btn_cb, 25, nullptr);
     lv_timer_create(status_timer_cb, 2000, nullptr);
+    mem_probe("attach_ui");
+    static const uint32_t kProbeMs[] = {3000, 10000, 27000, 60000};   /* 27 s is where the 0.5.7 / 0.5.8 PSRAM numbers were read */
+    for (uint32_t ms : kProbeMs) {
+        lv_timer_t *pt = lv_timer_create([](lv_timer_t *t) { char b[16]; snprintf(b, sizeof b, "t+%us", (unsigned)(t->period / 1000)); mem_probe(b); }, ms, nullptr);
+        lv_timer_set_repeat_count(pt, 1);
+    }
     lv_timer_t *bt = lv_timer_create([](lv_timer_t *t) { (void)t; ab_sfx_play(AB_SFX_BOOT); }, 1200, nullptr);   /* 0.5.8: boot chime once the UI is up */
     lv_timer_set_repeat_count(bt, 1);
 }
@@ -1057,6 +1090,12 @@ bool ab_sys_ext_erase(const char *key)
         }
     });
     return ok;
+}
+
+void ab_sys_pmu_snapshot(uint8_t out[8])
+{
+    static const uint8_t regs[8] = {0x00, 0x01, 0x40, 0x41, 0x42, 0x48, 0x49, 0x4A};
+    for (int i = 0; i < 8; i++) { uint8_t v = 0xFF; out[i] = ai_buddy::sys::pmu_peek(regs[i], v) ? v : 0xFF; }
 }
 
 bool ab_sys_battery(int *percent, bool *charging)

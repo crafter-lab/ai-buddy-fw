@@ -1,0 +1,203 @@
+/* ai-buddy 0.5.9-b: screen energy states (see ab_energy.hpp). Project code. */
+#include <cstdio>
+#include "lvgl.h"
+#ifdef ESP_UTILS_LOG_TAG
+#   undef ESP_UTILS_LOG_TAG
+#endif
+#define ESP_UTILS_LOG_TAG "AbEnergy"
+#include "esp_lib_utils.h"
+#include "ab_energy.hpp"
+#include "ab_energy_pol.h"
+#include "ab_lockscreen.hpp"
+#include "ab_system.hpp"
+#include "ab_voice.hpp"
+#include "ab_escuchar.h"
+#include "ab_power_menu.hpp"
+#include "ab_i18n.hpp"
+#include "ab_batt_ui.hpp"
+#ifndef AB_QEMU
+#include "bsp/esp-bsp.h"
+#endif
+
+LV_FONT_DECLARE(ab_font_hanken_14)
+LV_FONT_DECLARE(ab_font_hanken_16)
+
+namespace ai_buddy::energy {
+
+static ab_en_state_t s_st = AB_EN_ACTIVE;
+static lv_obj_t *s_cover, *s_usb;          /* s_cover: simulator stand-in for the backlight; s_usb: "Pausa USB" mark on the lock layer */
+static lv_obj_t *s_bolt, *s_l1, *s_l2, *s_arc;
+static lv_timer_t *s_tm;
+static bool s_usb_now, s_swallow;
+static uint32_t s_woke_at;
+static int s_sim_idle = -1;
+#ifdef AB_QEMU
+static bool s_enabled;
+#endif
+
+int state() { return (int)s_st; }
+bool usb_hold() { return s_usb_now && s_st == AB_EN_ACTIVE && lock::locked() && lv_display_get_inactive_time(nullptr) >= AB_EN_DIM_MS; }
+
+static void apply_backlight()
+{
+    const int pct = ab_en_backlight(s_st, sys::brightness());
+#ifndef AB_QEMU
+    bsp_display_brightness_set(pct);
+#else
+    if (!s_cover) { return; }
+    if (s_st == AB_EN_ACTIVE) { lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN); }
+    else {
+        lv_obj_remove_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_opa(s_cover, s_st == AB_EN_OFF ? LV_OPA_COVER : (lv_opa_t)(255 - 255 * pct / sys::brightness()), 0);
+        lv_obj_move_foreground(s_cover);
+    }
+#endif
+}
+
+static void set_state(ab_en_state_t n)
+{
+    if (n == s_st) { return; }
+    ESP_UTILS_LOGI("screen %s -> %s (idle %u ms, usb=%d)", s_st == AB_EN_ACTIVE ? "on" : s_st == AB_EN_DIM ? "dim" : "off",
+                   n == AB_EN_ACTIVE ? "on" : n == AB_EN_DIM ? "dim" : "off", (unsigned)lv_display_get_inactive_time(nullptr), s_usb_now ? 1 : 0);
+    if (n == AB_EN_OFF && !lock::locked()) { lock::show(); }   /* waking always lands on the lock screen */
+    if (s_st == AB_EN_OFF && n == AB_EN_ACTIVE) { s_woke_at = lv_tick_get(); }
+    s_st = n;
+    apply_backlight();
+}
+
+bool wake()
+{
+    if (s_st == AB_EN_ACTIVE) { return false; }
+    lv_display_trigger_activity(nullptr);
+    set_state(AB_EN_ACTIVE);
+    return true;
+}
+bool swallow_tap()
+{
+    if (s_st == AB_EN_OFF) { wake(); return true; }                       /* the touch that wakes the panel is not a tap */
+    if (s_woke_at && lv_tick_elaps(s_woke_at) < 700) { s_woke_at = 0; return true; }
+    return false;
+}
+
+static bool keep_awake()
+{
+    ab_esc_info_t in; ab_escuchar_info(&in);
+    return voice::active() || in.state != AB_ESC_IDLE || power::visible();
+}
+
+static int s_pct = 100;
+static void paint_usb(bool on)
+{
+    if (!s_usb) { return; }
+    if (!on) { lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN); return; }
+    const int pct = batt::percent();
+    char b[48];
+    if (pct >= 0) { snprintf(b, sizeof b, "USB-C \xC2\xB7 %d %%", pct); } else { snprintf(b, sizeof b, "USB-C"); }
+    lv_label_set_text(s_l1, b);
+    lv_label_set_text(s_l2, tr(T_EN_USB_HOLD));
+    s_pct = pct < 0 ? 100 : pct;
+    lv_obj_invalidate(s_arc);
+    lv_obj_set_style_text_color(s_l1, lv_color_hex(sys::accent()), 0);
+    lv_obj_remove_flag(s_usb, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_usb);
+}
+
+static void tick(lv_timer_t *)
+{
+#ifdef AB_QEMU
+    if (!s_enabled) { return; }
+#else
+    static int n;
+    if ((n++ % 8) == 0) { s_usb_now = sys::usb_present(); }              /* every 2 s: one read-only I2C byte */
+#endif
+    const uint32_t idle = s_sim_idle >= 0 ? (uint32_t)s_sim_idle : lv_display_get_inactive_time(nullptr);
+    set_state(ab_en_decide(idle, s_usb_now ? 1 : 0, keep_awake() ? 1 : 0));
+    const bool hold = s_usb_now && s_st == AB_EN_ACTIVE && lock::locked() && idle >= AB_EN_DIM_MS && !keep_awake();
+    if (hold != (s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN))) { paint_usb(hold); }
+}
+
+void raise()
+{
+    if (s_cover && !lv_obj_has_flag(s_cover, LV_OBJ_FLAG_HIDDEN)) { lv_obj_move_foreground(s_cover); }
+}
+
+static void draw_bolt(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a; lv_obj_get_coords(o, &a);
+    const int x = a.x1, y = a.y1;
+    lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t);
+    t.color = lv_color_hex(sys::accent()); t.opa = LV_OPA_COVER;
+    t.p[0].x = x + 17; t.p[0].y = y;      t.p[1].x = x + 3;  t.p[1].y = y + 19; t.p[2].x = x + 14; t.p[2].y = y + 19;
+    lv_draw_triangle(layer, &t);
+    t.p[0].x = x + 11; t.p[0].y = y + 15; t.p[1].x = x + 22; t.p[1].y = y + 15; t.p[2].x = x + 8;  t.p[2].y = y + 36;
+    lv_draw_triangle(layer, &t);
+}
+
+static void draw_charge(lv_event_t *e)   /* charge ring: dark track + accent arc from 12 o'clock, clockwise */
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_draw_arc_dsc_t d; lv_draw_arc_dsc_init(&d);
+    d.center.x = 233; d.center.y = 233; d.radius = 214; d.width = 8; d.rounded = 1;
+    d.start_angle = 0; d.end_angle = 360; d.color = lv_color_hex(0x262626);
+    lv_draw_arc(layer, &d);
+    if (s_pct > 0) {
+        d.start_angle = 270; d.end_angle = 270 + (int32_t)(s_pct * 3.6f); if (d.end_angle >= 630) { d.end_angle = 629; }
+        d.color = lv_color_hex(sys::accent());
+        lv_draw_arc(layer, &d);
+    }
+}
+
+void init()
+{
+    if (s_tm) { return; }
+    lv_obj_t *top = lv_layer_sys();
+    s_usb = lv_obj_create(top);
+    lv_obj_remove_style_all(s_usb);
+    lv_obj_set_size(s_usb, 466, 466);
+    lv_obj_remove_flag(s_usb, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    s_arc = lv_obj_create(s_usb);
+    lv_obj_remove_style_all(s_arc);
+    lv_obj_set_size(s_arc, 466, 466);
+    lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_arc, draw_charge, LV_EVENT_DRAW_MAIN_END, nullptr);
+    s_bolt = lv_obj_create(s_usb);
+    lv_obj_remove_style_all(s_bolt);
+    lv_obj_set_size(s_bolt, 26, 38);
+    lv_obj_align(s_bolt, LV_ALIGN_TOP_MID, 0, 38);
+    lv_obj_remove_flag(s_bolt, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_bolt, draw_bolt, LV_EVENT_DRAW_MAIN_END, nullptr);
+    s_l1 = lv_label_create(s_usb);
+    lv_obj_set_style_text_font(s_l1, &ab_font_hanken_16, 0);
+    lv_obj_align(s_l1, LV_ALIGN_TOP_MID, 0, 388);
+    s_l2 = lv_label_create(s_usb);
+    lv_obj_set_style_text_font(s_l2, &ab_font_hanken_14, 0);
+    lv_obj_set_style_text_color(s_l2, lv_color_hex(0xE5E7EB), 0);
+    lv_obj_align(s_l2, LV_ALIGN_TOP_MID, 0, 412);
+    lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN);
+#ifdef AB_QEMU
+    s_cover = lv_obj_create(top);
+    lv_obj_remove_style_all(s_cover);
+    lv_obj_set_size(s_cover, 466, 466);
+    lv_obj_set_style_bg_color(s_cover, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_cover, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_cover, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
+#endif
+    s_tm = lv_timer_create(tick, 250, nullptr);
+#ifndef AB_QEMU
+    s_usb_now = sys::usb_present();
+#endif
+}
+
+void sim_idle(int ms) { s_sim_idle = ms; }
+#ifdef AB_QEMU
+void sim_usb(bool on) { s_usb_now = on; }
+void sim_enable(bool on) { s_enabled = on; if (!on) { set_state(AB_EN_ACTIVE); } }
+#else
+void sim_usb(bool) {}
+void sim_enable(bool) {}
+#endif
+
+} // namespace ai_buddy::energy

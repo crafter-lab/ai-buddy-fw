@@ -21,6 +21,8 @@
 #include "ab_music_ui.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_batt_ui.hpp"
+#include "ab_energy.hpp"
+#include "ab_sysgest.hpp"
 #include "ab_escuchar.h"
 #include "ab_escuchar_ui.hpp"
 #include "ab_xz.h"
@@ -92,8 +94,8 @@ extern "C" void app_main(void)
        so raising the runtime level keeps their telemetry and changes nothing for code built at WARN. */
     esp_log_level_set("*", ESP_LOG_INFO);
     const char *ver = esp_app_get_description()->version;   /* "ai-buddy-launcher-X.Y.Z": print the real version, not a literal */
-    const char *num = strrchr(ver, '-');
-    ESP_UTILS_LOGI("ai-buddy launcher %s (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)", num ? num + 1 : ver);
+    const char *num = strstr(ver, "launcher-");   /* 0.5.9: strrchr('-') cut "0.5.9-a" down to "a" */
+    ESP_UTILS_LOGI("ai-buddy launcher %s (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)", num ? num + 9 : ver);
 
 #ifdef AB_QEMU
     /* QEMU harness: virtual 466x466 partial-render display + scripted touch instead of the CO5300/CST9217 BSP */
@@ -212,7 +214,10 @@ extern "C" void app_main(void)
         ai_buddy::music::init();      /* ring > Música */
         ai_buddy::focus::init();      /* 0.5.7: ring > Focus > Focus / Respiración */
         ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
+        ai_buddy::sysgest::init();    /* 0.5.9-b: Home / Recientes / Atras edge gestures (#7, #8 software) */
         ai_buddy::batt::init();       /* 0.5.8: permanent battery indicator, last so it stays on top */
+        ai_buddy::energy::init();     /* 0.5.9-b: Atenuar 15 s / OFF / Pausa USB (#11, #18); its overlay is the topmost layer_sys object in the simulator */
+        ai_buddy::sys::mem_probe("ui_ready");
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {
