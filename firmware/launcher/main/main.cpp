@@ -19,6 +19,7 @@
 #include "ab_system.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_focus_ui.hpp"
 #include "ab_escuchar.h"
 #include "ab_escuchar_ui.hpp"
 #include "ab_xz.h"
@@ -208,6 +209,7 @@ extern "C" void app_main(void)
         ai_buddy::lock::init(phone);
         ai_buddy::voice::init();      /* above the lock: talking to xiaozhi on the Cara */
         ai_buddy::music::init();      /* ring > Música */
+        ai_buddy::focus::init();      /* 0.5.7: ring > Focus > Focus / Respiración */
         ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
 
         /* Create a timer to update the clock */

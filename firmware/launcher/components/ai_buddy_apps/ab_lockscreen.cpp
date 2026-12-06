@@ -18,6 +18,9 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_ring.hpp"
+#include "ab_power_menu.hpp"
+#include "ab_focus_ui.hpp"
+#include "ab_sfx.h"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
@@ -36,6 +39,7 @@ static lv_obj_t *s_dots[kScreens];
 static lv_timer_t *s_timer, *s_unlock_tm;
 static int s_cur;
 static bool s_locked;
+static bool s_aod_view;   /* 0.5.7: side-button cycle step "AOD" (digital clock, always-on look) without touching the saved setting */
 static lv_point_t s_p0;
 static uint32_t s_t0;
 
@@ -109,7 +113,7 @@ static void push_time()
 
 static void paint_dots()
 {
-    const bool aod = sys::lock_aod();
+    const bool aod = sys::lock_aod() || s_aod_view;
     for (int i = 0; i < kScreens; i++) {
         if (s_dots[i]) { lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == s_cur ? (aod ? 0x707070 : 0xFFFFFF) : 0x3A3A3A), 0); }
     }
@@ -126,7 +130,8 @@ static void apply_screen(int idx)
         else if (fs == 1 || fs == 2) { ab_lockface_set_style((ab_face_style_t)fs, -1); }
         else { ab_lockface_set_style(AB_STYLE_V4, -1); }
     }
-    const bool aod = sys::lock_aod();
+    if (s_cur != sys::LOCK_DIGITAL) { s_aod_view = false; }
+    const bool aod = sys::lock_aod() || s_aod_view;
     const bool sec = sys::clock_seconds();
     if (s_cur == sys::LOCK_USAGE) {
         ab_lockface_set_view(AB_LOCK_CLOCK);             /* releases the face */
@@ -188,6 +193,7 @@ void on_gesture(int dx, int dy, int dt_ms)
         ESP_UTILS_LOGI("lock: swipe up -> unlock");
         unlock();
     } else if (ax >= kSwipeMin && ax > ay) {
+        s_aod_view = false;
         apply_screen(s_cur + (dx < 0 ? 1 : -1));
     } else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) {
         if (s_cur == sys::LOCK_FACE) {   /* the face reacts, then the lock opens */
@@ -208,6 +214,7 @@ void show()
     if (!s_root) { return; }
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
     s_locked = true;
+    s_aod_view = false;
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     apply_screen(sys::lock_default());
@@ -239,18 +246,32 @@ void refresh_language()
 bool locked() { return s_locked; }
 int screen() { return s_cur; }
 
+/* 0.5.7 (#16): while locked, the side button cycles the clock: analog -> digital -> AOD (digital, always-on look) -> analog.
+ * From Cara or Uso it goes to the analog clock. Unlocked, it locks with the lock sound (#d, own synthesis, ab_sfx_lock.c). */
+bool aod_view() { return s_aod_view; }
 void on_pwr_short()
 {
-    ESP_UTILS_LOGI("PWR short press -> lock screen");
+    if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */
+    focus::hide();      /* a Focus timer keeps counting */
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
-    if (s_locked) {   /* already locked: back to the default screen with a small reaction */
-        apply_screen(sys::lock_default());
-        if (s_cur == sys::LOCK_FACE) { ab_lockface_play(AB_ANIM_JOY_HOP); }
+    if (s_locked) {
+        if (s_cur == sys::LOCK_ANALOG) { s_aod_view = false; apply_screen(sys::LOCK_DIGITAL); }
+        else if (s_cur == sys::LOCK_DIGITAL && !s_aod_view && !sys::lock_aod()) { s_aod_view = true; apply_screen(sys::LOCK_DIGITAL); }
+        else { s_aod_view = false; apply_screen(sys::LOCK_ANALOG); }
+        ESP_UTILS_LOGI("PWR short press -> clock cycle: %s", s_cur == sys::LOCK_ANALOG ? "analog" : s_aod_view ? "aod" : "digital");
+        ab_sfx_play(AB_SFX_TICK);
     } else {
+        ESP_UTILS_LOGI("PWR short press -> lock screen");
         show();
+        ab_sfx_play(AB_SFX_LOCK);
     }
+}
+void on_pwr_long()
+{
+    ESP_UTILS_LOGI("PWR long hold -> power menu");
+    power::open();
 }
 
 /* Brookesia's gesture widget polls the touch panel on its own timer and sends press/pressing/release events to its event object,
@@ -305,7 +326,9 @@ void init(esp_brookesia::systems::phone::Phone *phone)
         s_dots[i] = d;
     }
     s_timer = lv_timer_create(tick_cb, 1000, nullptr);
+    power::init();
     ab_pwr_sense_start([]() { on_pwr_short(); });
+    ab_pwr_sense_set_long_cb([]() { on_pwr_long(); });
     show();   /* the lock screen is the first thing on screen at boot */
 }
 

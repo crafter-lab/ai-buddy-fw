@@ -36,3 +36,9 @@ ab_pwr_evt_t ab_pwr_det_feed(ab_pwr_det_t *d, int level, uint32_t now_ms)
     }
     return ev;
 }
+
+#if !defined(ESP_PLATFORM)
+/* 0.5.7: host builds (simulator, unit tests) have no GPIO3: no long-press source, polarity unknown */
+void ab_pwr_sense_set_long_cb(void (*cb)(void)) { (void)cb; }
+int ab_pwr_sense_idle(void) { return -1; }
+#endif

@@ -45,11 +45,14 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
+#include "ab_focus_ui.hpp"
+#include "ab_power_menu.hpp"
 #include "ab_escuchar_ui.hpp"
 #include "ab_ring.hpp"
 #include "ab_lockscreen.hpp"
 #include "ab_voice.hpp"
 #include "ab_xz.h"
+#include "ab_sfx.h"
 #if AB_V6_FLOW
 #include <cmath>
 #include "ab_imu.h"
@@ -857,8 +860,11 @@ int volume()
     });
     return std::clamp<int>(v, 10, 100);   /* xiaozhi turns <= 0 into 10 */
 }
+bool sfx_on() { return ext_get_i32("sfx_on", 1) != 0; }
+bool set_sfx_on(bool on) { ab_sfx_set_enabled(on); return ext_set_i32("sfx_on", on ? 1 : 0); }
 bool set_volume(int pct)
 {
+    ab_xz_set_volume(pct);   /* 0.5.7: live, also for Música and the system sounds */
     if (!s_nvs_ok) { return false; }
     esp_err_t err = ESP_FAIL;
     flash_call([&] {
@@ -903,7 +909,9 @@ static void boot_btn_cb(lv_timer_t *)
         long_sent = true;   /* flow sheet v3: BOOT hold = Home from anywhere (also leaves the lock screen) */
         ESP_UTILS_LOGI("BOOT hold -> Home");
         if (voice::active()) { voice::stop(); }
+        power::close();
         music::hide();
+        focus::hide();
         escuchar::hide();
         ring::hide_approve();
         if (lock::locked()) { lock::unlock(); }
@@ -913,7 +921,9 @@ static void boot_btn_cb(lv_timer_t *)
         down = false;
         int64_t ms = (now - down_at) / 1000;
         if (ms >= 30 && ms < 800) {   /* DECISIONS v4: on Home (Cara or the ring) BOOT short = talk to the Home agent */
-            if (voice::active()) { ESP_UTILS_LOGI("BOOT short -> voice tap"); voice::on_gesture(0, 0, 0); }
+            if (power::visible()) { ESP_UTILS_LOGI("BOOT short -> close power menu"); power::close(); }
+            else if (voice::active()) { ESP_UTILS_LOGI("BOOT short -> voice tap"); voice::on_gesture(0, 0, 0); }
+            else if (focus::visible()) { ESP_UTILS_LOGI("BOOT short -> focus pause/resume"); focus::on_boot(); }
             else if (music::visible()) { ESP_UTILS_LOGI("BOOT short -> music play/pause"); music::toggle(); }
             else if (escuchar::visible()) { ESP_UTILS_LOGI("BOOT short -> close escuchar UI"); escuchar::hide(); }
             else if (lock::locked()) { if (lock::screen() == LOCK_FACE) { ESP_UTILS_LOGI("BOOT short on Cara -> talk"); voice::start(voice::FROM_LOCK); } }
@@ -946,6 +956,10 @@ void init_services()
             snprintf(s_xz_ver, sizeof(s_xz_ver), "%.31s %.31s", d.project_name, d.version);
         }
     });
+    /* 0.5.7: the saved volume and the system-sound switch apply from boot (before, Música and the system sounds used 70 %
+     * until the first conversation copied Ajustes > Sonido into the voice module) */
+    ab_xz_set_volume(volume());
+    ab_sfx_set_enabled(sfx_on());
 #ifdef AB_QEMU
     (void)&pmu_init; (void)&wifi_init;   /* QEMU has no display/PMU/Wi-Fi model */
 #else

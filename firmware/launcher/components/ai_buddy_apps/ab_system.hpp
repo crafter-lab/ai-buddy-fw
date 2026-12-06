@@ -49,7 +49,9 @@ bool battery(int &percent, bool &charging);   /* false if no battery / gauge not
 int  brightness();                            /* 10..100, stored in nvs_ext */
 void set_brightness(int pct);
 int  volume();                                /* xiaozhi's audio/output_volume (10..100) */
-bool set_volume(int pct);
+bool set_volume(int pct);                     /* 0.5.7: also applies it live to the speaker */
+bool sfx_on();                                /* 0.5.7: system sounds on (nvs_ext sfx_on, default on) */
+bool set_sfx_on(bool on);
 bool time_synced();
 int32_t ext_int(const char *key, int32_t def);   /* nvs_ext integer (launcher-only partition), RAM cached by callers */
 bool ext_set_int(const char *key, int32_t v);

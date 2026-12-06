@@ -9,6 +9,7 @@
 #define PWR_GPIO GPIO_NUM_3
 static ab_pwr_det_t s_det;
 static void (*s_cb)(void);
+static void (*s_long_cb)(void);
 static int s_level = -1;
 static int s_logged = -1;
 
@@ -22,7 +23,7 @@ static void poll_cb(lv_timer_t *)
         ESP_LOGI("ab_pwr", "GPIO3 stable=%d idle=%d", s_det.stable, s_det.idle);
     }
     if (e == AB_PWR_SHORT) { ESP_LOGI("ab_pwr", "PWR short press"); if (s_cb) { s_cb(); } }
-    else if (e == AB_PWR_LONG) { ESP_LOGI("ab_pwr", "PWR long hold (PMU owns the power-off)"); }
+    else if (e == AB_PWR_LONG) { ESP_LOGI("ab_pwr", "PWR long hold -> power menu (the PMU still owns the hard cut-off)"); if (s_long_cb) { s_long_cb(); } }
 }
 
 void ab_pwr_sense_start(void (*cb)(void))
@@ -39,4 +40,6 @@ void ab_pwr_sense_start(void (*cb)(void))
     lv_timer_create(poll_cb, 15, NULL);
 }
 int ab_pwr_sense_level(void) { return s_level; }
+void ab_pwr_sense_set_long_cb(void (*cb)(void)) { s_long_cb = cb; }
+int ab_pwr_sense_idle(void) { return s_det.learned ? (int)s_det.idle : -1; }
 #endif

@@ -20,6 +20,7 @@
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
+#include "ab_focus_ui.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -39,7 +40,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -51,7 +52,7 @@ static const Stop kMain[] = {
     {T_R_STORE, AB_GLYPH_STORE, A_SOON}, {T_R_GAMES, AB_GLYPH_GAMES, A_GAMES},
 };
 static const Stop kFocus[] = {
-    {T_R_FOCUS, AB_GLYPH_FOCUS, A_SOON}, {T_R_BREATH, AB_GLYPH_BREATH, A_SOON},
+    {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS_TIMER}, {T_R_BREATH, AB_GLYPH_BREATH, A_BREATH},   /* 0.5.7 (#66) */
 };
 static const Stop kDesktop[] = {
     {T_R_SIN_HUB, AB_GLYPH_HUB, A_HUB}, {T_R_PAIR_MAC, AB_GLYPH_DESKTOP, A_HUB}, {T_R_BRIGHT_VOL, AB_GLYPH_DESKTOP, A_HUB},
@@ -556,6 +557,8 @@ void open()
     case A_MCP: enter(MCP); break;
     case A_GAMES: enter(GAMES); break;
     case A_HUB: open_hub(); break;
+    case A_FOCUS_TIMER: ab_sfx_play(AB_SFX_CONFIRM); focus::open(focus::FOCUS); break;
+    case A_BREATH: ab_sfx_play(AB_SFX_CONFIRM); focus::open(focus::BREATH); break;
     default: open_soon(item.name, item.glyph); break;
 #else
     default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
