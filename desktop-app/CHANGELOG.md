@@ -1,6 +1,13 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.6.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.7.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.7.0] - 2026-12-06
+- **Trackpad y Puntero (`#27`, `pointer.rs`):** `PointerDriver` en macOS vía carga dinámica de `CoreGraphics`/`ApplicationServices` (`CGEvent`, `AXIsProcessTrusted` bajo demanda al activar la función), 6 parámetros persistidos (`air_speed`, `air_accel`, `pad_speed`, `pad_accel`, `scroll_speed`, `glide` + «Restaurar valores») y **voltear boca abajo para silenciar micrófono** (`@flip`) en llamadas.
+- **Capa de contexto por app (`#73`, `context.rs`):** observador liviano que lee únicamente el `bundleIdentifier` de la app al frente (nunca títulos ni contenido de ventanas) y envía `@face m=<modo>` al aparato según reglas editables (`Terminal`/`Cursor`/`VS Code` -> `agents`, `Spotify`/`Music` -> `media`, `Zoom`/`FaceTime` -> `call`).
+- **Barra de menú rica (aprobada):** menú en la barra de estado con accesos directos a **Abrir AI Buddy**, **Control remoto**, **Agentes y Patio**, **Aprobaciones (solo físico)**, **Mostrar / Ocultar Isla superior** y **Salir**.
+- **Isla superior en macOS / Dynamic Island / Notch (`island.rs`, `island.html/css/js`, aprobada):** ventana secundaria transparente centrada en el borde superior, activable/desactivable desde **Ajustes > General** (no-op automático fuera de macOS), con 5 estados (`idle`, `ears`, `allow` pegajoso con **únicamente** «En terminal» y nunca botón Permitir en el Mac, `low_battery` y `expanded` al pasar el cursor con `150 ms` abrir / `450 ms` cerrar).
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (`@ms`/`@tilt`/`@flip`/`@face` listos para firmware `>= 0.6.5`).
 
 ## [0.6.0] - 2026-12-06
 - **Flota de 16 agentes (incluida Meta Muse), sprites propios MIT y Patio (`#76`, `#77`, `agents.rs`, `sprites.js`):** nueva sección **Agentes y Patio** con la lista aprobada de 16 agentes (`Xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, **Meta Muse**, `Tu mascota`), 16 sprites pixel-art `12x12` 100 % originales MIT renderizados con píxeles nítidos en SVG (más carga opcional de overlay local `~/.aibuddy/sprites.json`), indicador vivo `idle`/`busy`/`wait` vía `@agent` y cuota local **Uso** (`#86`, `@usage`, sin enviar tokens al aparato).

@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.6.0) · Frontend Controller
+/* AI Buddy Desktop App (0.7.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -36,7 +36,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.6.0",
+      app_version: "0.7.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -149,6 +149,19 @@
       focus_dnd_mac: false,
       synced_with_device: false,
     },
+    pointer: {
+      settings: { enabled: false, flip_to_mute: true, air_speed: 1.0, air_accel: 0.4, pad_speed: 1.0, pad_accel: 0.35, scroll_speed: 1.0, glide: 0.3 },
+      accessibility_trusted: false,
+      mic_muted: false,
+      supported_os: true,
+    },
+    context: {
+      enabled: false,
+      frontmost_bundle: "",
+      active_mode: "idle",
+      rules: [],
+    },
+    islandEnabled: true,
     wizardSteps: {},
   };
 
@@ -730,6 +743,50 @@
       appsWrap.classList.add("hidden");
       appsWrap.innerHTML = "";
     }
+
+    /* 0.7.0 Pointer & Context Layer */
+    const P = appState.pointer;
+    const ps = P.settings || {};
+    $("ptrEnabledToggle").checked = !!ps.enabled;
+    $("ptrFlipToggle").checked = !!ps.flip_to_mute;
+    const axTag = $("ptrAxTag");
+    axTag.textContent = P.accessibility_trusted ? "Accesibilidad OK" : "Sin permiso";
+    axTag.className = "tag " + (P.accessibility_trusted ? "ok" : "warn");
+    $("ptrFlipSub").textContent = P.mic_muted
+      ? "Micrófono silenciado por volteo del aparato."
+      : "Silencia la entrada de audio del Mac al voltear el aparato en llamadas.";
+    $("ptrAirSpeed").value = String(ps.air_speed ?? 1.0);
+    $("ptrAirSpeedVal").textContent = Number(ps.air_speed ?? 1.0).toFixed(1);
+    $("ptrAirAccel").value = String(ps.air_accel ?? 0.4);
+    $("ptrAirAccelVal").textContent = Number(ps.air_accel ?? 0.4).toFixed(1);
+    $("ptrPadSpeed").value = String(ps.pad_speed ?? 1.0);
+    $("ptrPadSpeedVal").textContent = Number(ps.pad_speed ?? 1.0).toFixed(1);
+    $("ptrPadAccel").value = String(ps.pad_accel ?? 0.35);
+    $("ptrPadAccelVal").textContent = Number(ps.pad_accel ?? 0.35).toFixed(2);
+    $("ptrScroll").value = String(ps.scroll_speed ?? 1.0);
+    $("ptrScrollVal").textContent = Number(ps.scroll_speed ?? 1.0).toFixed(1);
+    $("ptrGlide").value = String(ps.glide ?? 0.3);
+    $("ptrGlideVal").textContent = Number(ps.glide ?? 0.3).toFixed(2);
+
+    const CX = appState.context;
+    $("ctxEnabledToggle").checked = !!CX.enabled;
+    $("ctxModeTag").textContent = CX.active_mode || "idle";
+    $("ctxModeTag").className = "tag " + (CX.enabled ? "accent" : "");
+    $("ctxStatusSub").textContent = CX.frontmost_bundle
+      ? "App al frente (bundle ID): " + CX.frontmost_bundle + " · cero títulos capturados."
+      : "Solo lee el bundle ID de la app activa (nunca títulos ni contenido de ventanas).";
+    const ctxWrap = $("ctxRulesWrap");
+    ctxWrap.innerHTML = "";
+    for (const r of CX.rules || []) {
+      const span = document.createElement("span");
+      span.className = "tag";
+      span.textContent = r.label + " -> " + r.face_mode;
+      span.title = r.bundle_id;
+      ctxWrap.appendChild(span);
+    }
+
+    const islToggle = $("setIslandToggle");
+    if (islToggle) islToggle.checked = !!appState.islandEnabled;
   }
 
   /* ---- Render: Aprobaciones ---- */
@@ -1013,6 +1070,19 @@
       Object.assign(appState.deviceCfg, cfg);
       renderDeviceCfgSection();
     } catch (_) {}
+    try {
+      const ptr = await invoke("pointer_get");
+      Object.assign(appState.pointer, ptr);
+    } catch (_) {}
+    try {
+      const ctx = await invoke("context_get");
+      Object.assign(appState.context, ctx);
+    } catch (_) {}
+    try {
+      const isl = await invoke("island_get");
+      appState.islandEnabled = !!isl.enabled;
+    } catch (_) {}
+    renderMacControlsView();
   }
 
   async function pushDeviceCfgPatch(partial) {
@@ -1239,6 +1309,54 @@
     };
     $("mcAppSwitcherToggle").addEventListener("change", saveMacPrefs);
     $("mcApplyVirtualToggle").addEventListener("change", saveMacPrefs);
+
+    /* Pointer (#27), Context Layer (#73) & Island toggle (0.7.0) */
+    const savePointerSettings = async () => {
+      if (!invoke) return;
+      const settings = {
+        enabled: $("ptrEnabledToggle").checked,
+        flip_to_mute: $("ptrFlipToggle").checked,
+        air_speed: Number($("ptrAirSpeed").value),
+        air_accel: Number($("ptrAirAccel").value),
+        pad_speed: Number($("ptrPadSpeed").value),
+        pad_accel: Number($("ptrPadAccel").value),
+        scroll_speed: Number($("ptrScroll").value),
+        glide: Number($("ptrGlide").value),
+      };
+      try {
+        const snap = await invoke("pointer_set", { settings });
+        Object.assign(appState.pointer, snap);
+        renderMacControlsView();
+      } catch (_) {}
+    };
+    ["ptrEnabledToggle", "ptrFlipToggle", "ptrAirSpeed", "ptrAirAccel", "ptrPadSpeed", "ptrPadAccel", "ptrScroll", "ptrGlide"].forEach((id) => {
+      $(id).addEventListener("change", savePointerSettings);
+    });
+    $("btnPtrReset").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        const snap = await invoke("pointer_reset");
+        Object.assign(appState.pointer, snap);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    $("btnPtrAx").addEventListener("click", () => invoke && invoke("pointer_open_accessibility"));
+    $("ctxEnabledToggle").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      try {
+        const snap = await invoke("context_set_enabled", { enabled: e.target.checked });
+        Object.assign(appState.context, snap);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    $("setIslandToggle").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      try {
+        const prefs = await invoke("island_set_enabled", { enabled: e.target.checked });
+        appState.islandEnabled = !!prefs.enabled;
+        renderMacControlsView();
+      } catch (_) {}
+    });
 
     /* Device remote settings, Alarm & Focus (0.6.0) */
     $("devCfgBright").addEventListener("change", (e) => pushDeviceCfgPatch({ brightness: Number(e.target.value) }));
@@ -1599,6 +1717,31 @@
       if (!payload) return;
       Object.assign(appState.deviceCfg, payload);
       renderDeviceCfgSection();
+    });
+
+    listen("pointer", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.pointer, payload);
+      renderMacControlsView();
+    });
+
+    listen("context", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.context, payload);
+      renderMacControlsView();
+    });
+
+    listen("island_prefs", ({ payload }) => {
+      if (!payload) return;
+      appState.islandEnabled = !!payload.enabled;
+      renderMacControlsView();
+    });
+
+    listen("navigate_view", ({ payload }) => {
+      if (typeof payload === "string") {
+        appState.wizardDismissed = true;
+        setView(payload);
+      }
     });
 
     listen("approve", ({ payload }) => {

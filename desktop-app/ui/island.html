@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Buddy Island</title>
+  <link rel="stylesheet" href="island.css" />
+</head>
+<body>
+  <div class="island-root">
+    <div class="island-pill" id="islandPill" role="status" aria-live="polite">
+      <div class="island-top">
+        <div class="island-eyes" aria-hidden="true">
+          <span class="island-eye"></span>
+          <span class="island-eye"></span>
+        </div>
+        <div class="island-summary" id="islandSummary">AI Buddy</div>
+        <div class="island-badge" id="islandBadge">--</div>
+      </div>
+
+      <!-- Sticky Claude Code approval alert (NO Allow button on Mac; physical tap on device only) -->
+      <div class="island-allow hidden" id="islandAllowBox">
+        <div class="island-allow-title" id="islandAllowTitle">Permiso pendiente</div>
+        <div class="island-allow-foot">
+          <span class="island-hint">Toca el AI Buddy</span>
+          <button class="island-btn" id="btnIslandCancel" type="button">En terminal</button>
+        </div>
+      </div>
+
+      <!-- Hover expanded panel -->
+      <div class="island-expanded hidden" id="islandExpanded">
+        <div class="island-exp-meta" id="islandExpMeta">Sin conectar</div>
+        <div class="island-exp-actions">
+          <button class="island-btn primary" id="btnIslandOpen" type="button">Abrir</button>
+          <button class="island-btn" id="btnIslandRemote" type="button">Control</button>
+          <button class="island-btn" id="btnIslandAgents" type="button">Patio</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="island.js"></script>
+</body>
+</html>

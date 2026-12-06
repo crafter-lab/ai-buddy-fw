@@ -91,7 +91,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.6.0</div>
+        <div id="sidebarAppVer">AI Buddy v0.7.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -101,7 +101,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.6.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.7.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -470,15 +470,15 @@
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">0.7.0 Trackpad/Puntero, Contexto, Barra de menú e Isla</div>
-                <div class="row-sub">Puntero aéreo, reglas por app al frente, menú compacto y overlay superior en macOS.</div>
+                <div class="row-title">0.8.0 Tailscale, Entornos IA y Escuchar nativo en Rust</div>
+                <div class="row-sub">Estado de tailnet, catálogo de entornos IA y servidor HTTP/ABEC nativo sin sidecar Python.</div>
               </div>
               <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.6.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.7.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -602,6 +602,91 @@
             </div>
 
             <div class="apps-chip-wrap hidden" id="mcAppsWrap"></div>
+          </div>
+
+          <h2 class="section-heading">Trackpad y Puntero (#27)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Activar puntero y trackpad del aparato</div>
+                <div class="row-sub" id="ptrAxSub">Permiso de Accesibilidad solo se solicita al activar esta función.</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="ptrAxTag">Comprobando...</span>
+                <button class="btn" id="btnPtrAx" type="button">Accesibilidad</button>
+                <label class="switch">
+                  <input type="checkbox" id="ptrEnabledToggle" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Voltear boca abajo para silenciar micrófono</div>
+                <div class="row-sub" id="ptrFlipSub">Silencia la entrada de audio del Mac al voltear el aparato en llamadas.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="ptrFlipToggle" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Ajuste fino (6 parámetros)</div>
+                <div class="row-sub">Velocidad/aceleración en aire y plano, scroll e inercia.</div>
+              </div>
+              <button class="btn" id="btnPtrReset" type="button">Restaurar valores</button>
+            </div>
+
+            <div class="row">
+              <div class="row-stack"><div class="row-title">Aire: velocidad y aceleración</div></div>
+              <div class="row-actions">
+                <input class="sim-slider" id="ptrAirSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" aria-label="Velocidad aérea" />
+                <span class="mono status-text" id="ptrAirSpeedVal">1.0</span>
+                <input class="sim-slider" id="ptrAirAccel" type="range" min="0.0" max="2.0" step="0.1" value="0.4" aria-label="Aceleración aérea" />
+                <span class="mono status-text" id="ptrAirAccelVal">0.4</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack"><div class="row-title">Plano: velocidad y aceleración</div></div>
+              <div class="row-actions">
+                <input class="sim-slider" id="ptrPadSpeed" type="range" min="0.3" max="3.0" step="0.1" value="1.0" aria-label="Velocidad plano" />
+                <span class="mono status-text" id="ptrPadSpeedVal">1.0</span>
+                <input class="sim-slider" id="ptrPadAccel" type="range" min="0.0" max="2.0" step="0.05" value="0.35" aria-label="Aceleración plano" />
+                <span class="mono status-text" id="ptrPadAccelVal">0.35</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack"><div class="row-title">Scroll e inercia (glide)</div></div>
+              <div class="row-actions">
+                <input class="sim-slider" id="ptrScroll" type="range" min="0.3" max="3.0" step="0.1" value="1.0" aria-label="Velocidad scroll" />
+                <span class="mono status-text" id="ptrScrollVal">1.0</span>
+                <input class="sim-slider" id="ptrGlide" type="range" min="0.0" max="1.0" step="0.05" value="0.3" aria-label="Inercia glide" />
+                <span class="mono status-text" id="ptrGlideVal">0.30</span>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Capa de contexto por app (#73)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Cambiar modo del aparato según la app al frente</div>
+                <div class="row-sub" id="ctxStatusSub">Solo lee el bundle ID de la app activa (nunca títulos ni contenido de ventanas).</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="ctxModeTag">idle</span>
+                <label class="switch">
+                  <input type="checkbox" id="ctxEnabledToggle" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+            <div class="modules-wrap" id="ctxRulesWrap"></div>
           </div>
         </section>
 
@@ -822,10 +907,21 @@
 
             <div class="row">
               <div class="row-stack">
+                <div class="row-title">Isla superior en macOS (Notch / Dynamic Island)</div>
+                <div class="row-sub">Píldora discreta en el borde superior con estado, Focus y alertas de permiso (solo toque físico permite).</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setIslandToggle" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.6.0</span>
+              <span class="mono status-text" id="setAppVer">v0.7.0</span>
             </div>
 
             <div class="row">

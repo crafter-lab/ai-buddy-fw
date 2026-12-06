@@ -1,13 +1,16 @@
 mod agents;
 mod approve;
+mod context;
 mod control;
 mod device_cfg;
 mod hub;
+mod island;
 mod lan;
 mod link;
 mod mac_controls;
 mod notify;
 mod platform;
+mod pointer;
 mod qr_pair;
 mod sim;
 
@@ -21,9 +24,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(desktop)]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -551,6 +554,11 @@ pub fn run() {
     let mac_controls_state = mac_controls::new_state();
     let agents_state = agents::new_state();
     let device_cfg_state = device_cfg::new_state();
+    let pointer_state = pointer::new_state();
+    let context_state = context::new_state();
+    let context_for_setup = Arc::clone(&context_state);
+    let island_state = island::new_state();
+    let island_for_setup = Arc::clone(&island_state);
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -564,6 +572,9 @@ pub fn run() {
         .manage(mac_controls_state)
         .manage(agents_state)
         .manage(device_cfg_state)
+        .manage(pointer_state)
+        .manage(context_state)
+        .manage(island_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -611,6 +622,16 @@ pub fn run() {
             agents::pokepet_action,
             device_cfg::device_cfg_get,
             device_cfg::device_cfg_update,
+            pointer::pointer_get,
+            pointer::pointer_set,
+            pointer::pointer_reset,
+            pointer::pointer_open_accessibility,
+            context::context_get,
+            context::context_set_enabled,
+            context::context_save_rules,
+            island::island_get,
+            island::island_set_enabled,
+            island::island_open_main,
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,
@@ -632,29 +653,61 @@ pub fn run() {
                 vibrancy_for_setup.store(vib, Ordering::SeqCst);
             }
             link::start_supervisor(app.handle().clone(), Arc::clone(&link_for_setup), Arc::clone(&stopping_for_setup));
+            context::start_observer(
+                app.handle().clone(),
+                Arc::clone(&context_for_setup),
+                Arc::clone(&link_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
             approve::start_server(
                 app.handle().clone(),
                 Arc::clone(&link_for_setup),
                 Arc::clone(&approve_for_setup),
                 Arc::clone(&stopping_for_setup),
             );
+            if island_for_setup.enabled.load(Ordering::SeqCst) {
+                island::ensure_window(app.handle(), true);
+            }
             #[cfg(desktop)]
             {
                 // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).
                 let _ = app.autolaunch().enable();
 
-                let show_i = MenuItem::with_id(app, "show", "Abrir AI Buddy Hub", true, None::<&str>)?;
+                let status_i = MenuItem::with_id(app, "status_hdr", "AI Buddy · En espera", false, None::<&str>)?;
+                let sep1 = PredefinedMenuItem::separator(app)?;
+                let show_i = MenuItem::with_id(app, "show", "Abrir AI Buddy", true, None::<&str>)?;
+                let remote_i = MenuItem::with_id(app, "remote", "Control remoto", true, None::<&str>)?;
+                let agents_i = MenuItem::with_id(app, "agents", "Agentes y Patio", true, None::<&str>)?;
+                let approvals_i = MenuItem::with_id(app, "approvals", "Aprobaciones (solo físico)", true, None::<&str>)?;
+                let island_i = MenuItem::with_id(app, "toggle_island", "Mostrar / Ocultar Isla superior", true, None::<&str>)?;
+                let sep2 = PredefinedMenuItem::separator(app)?;
                 let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-                let _tray = TrayIconBuilder::new()
+                let menu = Menu::with_items(
+                    app,
+                    &[&status_i, &sep1, &show_i, &remote_i, &agents_i, &approvals_i, &island_i, &sep2, &quit_i],
+                )?;
+                let _tray = TrayIconBuilder::with_id("main-tray")
                     .icon(app.default_window_icon().cloned().unwrap())
                     .menu(&menu)
-                    .tooltip("AI Buddy Hub")
+                    .tooltip("AI Buddy")
                     .on_menu_event(|app, event| match event.id.as_ref() {
-                        "show" => {
+                        "show" | "remote" | "agents" | "approvals" => {
                             if let Some(w) = app.get_webview_window("main") {
                                 let _ = w.show();
                                 let _ = w.set_focus();
+                            }
+                            let target_view = match event.id.as_ref() {
+                                "remote" => "remote_control",
+                                "agents" => "agents",
+                                "approvals" => "approvals",
+                                _ => "device",
+                            };
+                            let _ = app.emit("navigate_view", target_view);
+                        }
+                        "toggle_island" => {
+                            if let Some(ist) = app.try_state::<island::IslandState>() {
+                                let next = !ist.enabled.load(Ordering::SeqCst);
+                                let _ = island::island_set_enabled(app.clone(), ist, next);
                             }
                         }
                         "quit" => {
