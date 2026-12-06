@@ -163,9 +163,11 @@ static void paint()
         lv_label_set_text_fmt(s_big, "%u", (unsigned)((left + 999) / 1000 / 60));
         fmt_mmss(b, sizeof b, left); lv_label_set_text(s_sub, b);
         lv_label_set_text(s_small, pause ? "" : tr(T_F_TAP_PAUSE));
-        if (pause) {
-            lv_label_set_text(s_go_lbl, tr(T_F_RESUME)); lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 318);
-            lv_label_set_text(s_go2_lbl, tr(T_F_END)); lv_obj_align(s_go2, LV_ALIGN_TOP_MID, 0, 378);
+        if (pause) {   /* keep both pills inside the ring (inner edge y 431 at the bottom, ~414 at x +-80) */
+            lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -44);
+            lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 36);
+            lv_label_set_text(s_go_lbl, tr(T_F_RESUME)); lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 298);
+            lv_label_set_text(s_go2_lbl, tr(T_F_END)); lv_obj_align(s_go2, LV_ALIGN_TOP_MID, 0, 356);
         }
     } else if (breath && (run || pause)) {
         const uint32_t e = elapsed(), left = e < s_total_ms ? s_total_ms - e : 0;
@@ -191,8 +193,9 @@ static void paint()
         lv_label_set_text(s_sub, pause ? tr(T_F_PAUSED) : tr(kPh[ph]));
         lv_obj_align(s_sub, LV_ALIGN_TOP_MID, 0, 396);
         if (pause) {
-            lv_label_set_text(s_go_lbl, tr(T_F_RESUME)); lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 318);
-            lv_label_set_text(s_go2_lbl, tr(T_F_END)); lv_obj_align(s_go2, LV_ALIGN_TOP_MID, 0, 378);
+            lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -44);
+            lv_label_set_text(s_go_lbl, tr(T_F_RESUME)); lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 298);
+            lv_label_set_text(s_go2_lbl, tr(T_F_END)); lv_obj_align(s_go2, LV_ALIGN_TOP_MID, 0, 356);
             lv_label_set_text(s_sub, "");
             lv_label_set_text(s_hd, tr(T_F_PAUSED)); lv_obj_set_style_text_color(s_hd, lv_color_hex(kAmber), 0);
         }
