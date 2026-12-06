@@ -30,6 +30,10 @@ pub struct SimSnapshot {
     pub active_ask: Option<VirtualAsk>,
     pub last_remote_key: String,
     pub last_remote_target: String,
+    pub brightness: u8,
+    pub volume: u8,
+    pub muted: bool,
+    pub last_ctl: String,
 }
 
 impl Default for SimSnapshot {
@@ -44,6 +48,10 @@ impl Default for SimSnapshot {
             active_ask: None,
             last_remote_key: String::new(),
             last_remote_target: String::new(),
+            brightness: 70,
+            volume: 55,
+            muted: false,
+            last_ctl: String::new(),
         }
     }
 }
@@ -52,6 +60,8 @@ pub enum SimCmd {
     NetLine(String),
     Answer(bool),
     SetBattery(u8, bool),
+    Dial(String, u8),
+    SetMute(bool),
     DisconnectLink,
     ReconnectLink,
     Stop,
@@ -106,6 +116,42 @@ impl VirtualDevice {
             let p = pct.to_string();
             let c = if charging { "1" } else { "0" };
             let _ = self.link.send("bat", &[("p", &p), ("chg", c)]);
+        }
+        self.link.take_out()
+    }
+
+    pub fn send_dial(&mut self, kind: &str, val: u8) -> Vec<String> {
+        let v = val.min(100);
+        match kind {
+            "bright" => {
+                self.snap.brightness = v;
+                self.snap.last_ctl = format!("Brillo {v} %");
+            }
+            "vol" => {
+                self.snap.volume = v;
+                self.snap.last_ctl = format!("Volumen {v} %");
+            }
+            _ => {}
+        }
+        if self.snap.active_ask.is_none() && !self.dropped {
+            self.snap.screen = "dial".into();
+        }
+        if !self.dropped && self.link.session_up() {
+            let vs = v.to_string();
+            let _ = self.link.send("ctl", &[("k", kind), ("v", &vs)]);
+        }
+        self.link.take_out()
+    }
+
+    pub fn send_mute(&mut self, muted: bool) -> Vec<String> {
+        self.snap.muted = muted;
+        self.snap.last_ctl = if muted { "Silencio" } else { "Audio activo" }.into();
+        if self.snap.active_ask.is_none() && !self.dropped {
+            self.snap.screen = "dial".into();
+        }
+        if !self.dropped && self.link.session_up() {
+            let m = if muted { "1" } else { "0" };
+            let _ = self.link.send("ctl", &[("k", "mute"), ("v", m)]);
         }
         self.link.take_out()
     }
@@ -192,6 +238,16 @@ impl VirtualDevice {
                             self.snap.screen = "remote".into();
                         }
                         let _ = self.link.send("hid", &[("k", &k), ("ok", "1")]);
+                    } else if ty == "ctlstate" {
+                        if let Some(b) = kv.iter().find(|(a, _)| a == "b").and_then(|(_, v)| v.parse::<u8>().ok()) {
+                            self.snap.brightness = b.min(100);
+                        }
+                        if let Some(v) = kv.iter().find(|(a, _)| a == "v").and_then(|(_, v)| v.parse::<u8>().ok()) {
+                            self.snap.volume = v.min(100);
+                        }
+                        if let Some(m) = kv.iter().find(|(a, _)| a == "m").map(|(_, v)| v == "1") {
+                            self.snap.muted = m;
+                        }
                     }
                 }
                 _ => {}
@@ -247,6 +303,20 @@ where
                 }
                 Ok(SimCmd::SetBattery(pct, chg)) => {
                     let out = dev.set_battery(pct, chg);
+                    sync(&dev);
+                    for l in out {
+                        on_out_line(l);
+                    }
+                }
+                Ok(SimCmd::Dial(kind, val)) => {
+                    let out = dev.send_dial(&kind, val);
+                    sync(&dev);
+                    for l in out {
+                        on_out_line(l);
+                    }
+                }
+                Ok(SimCmd::SetMute(muted)) => {
+                    let out = dev.send_mute(muted);
                     sync(&dev);
                     for l in out {
                         on_out_line(l);
@@ -365,5 +435,23 @@ mod tests {
                 && kv.iter().any(|(k, v)| k == "id" && v == "t01")
                 && kv.iter().any(|(k, v)| k == "ok" && v == "1")
         )));
+
+        // DialKit: virtual device sends @ctl k=vol v=64 and receives @ctlstate back
+        let ctl_lines = dev.send_dial("vol", 64);
+        for l in ctl_lines {
+            mac.feed(format!("{l}\n").as_bytes());
+        }
+        let ctl_events = mac.take_events();
+        assert!(ctl_events.iter().any(|e| matches!(
+            e,
+            Event::Msg { ty, kv } if ty == "ctl"
+                && kv.iter().any(|(k, v)| k == "k" && v == "vol")
+                && kv.iter().any(|(k, v)| k == "v" && v == "64")
+        )));
+        mac.send("ctlstate", &[("b", "80"), ("v", "64"), ("m", "1")]).unwrap();
+        pump_pair(&mut mac, &mut dev);
+        assert_eq!(dev.snap.brightness, 80);
+        assert_eq!(dev.snap.volume, 64);
+        assert!(dev.snap.muted);
     }
 }

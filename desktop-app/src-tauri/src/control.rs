@@ -66,8 +66,8 @@ const DEFAULT_TARGETS: &[ControlTarget] = &[
         name: "Media del Mac",
         category: "computer",
         transport: "hub_link",
-        status: "planned",
-        note: "Reproducción y volumen vía Hub (DialKit #72)",
+        status: "ready",
+        note: "Reproducción y volumen nativos en el Mac vía Hub (DialKit #72)",
     },
 ];
 
@@ -142,7 +142,9 @@ mod tests {
         let picked = reg.select("android_tv").expect("android_tv should be selectable");
         assert_eq!(picked.id, "android_tv");
         assert_eq!(reg.selected_id(), "android_tv");
-        assert!(reg.select("mac_media").is_err(), "planned target should not be selectable yet");
+        let picked_mac = reg.select("mac_media").expect("mac_media should be selectable in 0.5.0");
+        assert_eq!(picked_mac.id, "mac_media");
+        assert_eq!(reg.selected_id(), "mac_media");
         assert!(reg.select("nonexistent").is_err());
     }
 }

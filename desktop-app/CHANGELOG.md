@@ -1,6 +1,12 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.4.2`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.5.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.5.0] - 2026-12-06
+- **Controles del Mac (DialKit `#72`, `mac_controls.rs`):** nueva sección **Controles del Mac** en la barra lateral con brillo de pantalla nativo vía `DisplayServices` (carga dinámica sin SDKs de pago ni binarios externos), volumen y silencio de macOS, reproducción multimedia (**Media del Mac** promovido de planificado a **Listo** en `Control remoto` con pistas en Apple Music / Spotify) y conmutador rápido opcional de apps visibles (solo nombres de apps, nunca títulos de ventanas). Protocolo bidireccional `@ctl` / `@ctlstate` probado extremo a extremo también en el simulador `ab-sim` embebido (aplicar el dial virtual al Mac es opt-in y viene apagado por defecto).
+- **Túnel LAN WebSocket autenticado (`#23`, `lan.rs`):** servidor WebSocket RFC 6455 limpio en Rust puro (`ws://<ip-lan>:7432`) que transporta las líneas firmadas `ab-link` (`hello`/`auth` + HMAC por secuencia) sobre Wi-Fi local, con interruptor de encendido/apagado desde **Controles del Mac**.
+- **Emparejado alternativo con código QR (`#26`, `qr_pair.rs`):** panel plegable en el Paso 1 del asistente para validar códigos `AB1:<dev_id>:<pk_64hex>:<code_32hex>` por entrada manual o cámara bajo demanda (`getUserMedia` + `BarcodeDetector`).
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (DialKit y LAN WS operan inmediatamente en modo Virtual y contra el Mac, listos para el lado firmware en `0.6.3`).
 
 ## [0.4.2] - 2026-12-06
 - **Simulador / Espejo `ab-sim` embebido con selector `Real | Virtual (ab-sim)` (`sim.rs`, `link.rs`, vista Dispositivo):**

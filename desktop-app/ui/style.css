@@ -1289,6 +1289,75 @@ html[data-vibrancy="true"] .sidebar {
   accent-color: var(--accent);
 }
 
+/* ---- 0.5.0 Mac Controls, LAN WS & QR Pairing ---- */
+.mc-slider {
+  width: 150px;
+  accent-color: var(--accent);
+}
+
+.mc-val {
+  min-width: 42px;
+  text-align: right;
+}
+
+.apps-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--sep);
+}
+
+.qr-box {
+  margin-top: var(--s3);
+  border: 1px solid var(--border-group);
+  border-radius: 8px;
+  background: var(--bg-inset);
+  padding: 8px 12px;
+}
+
+.qr-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-1);
+}
+
+.qr-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qr-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qr-input {
+  flex: 1;
+  min-width: 180px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--border-control);
+  background: var(--bg-group);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  user-select: text;
+}
+
+.qr-video {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
+  background: #000000;
+  object-fit: cover;
+}
+
 @media (max-width: 680px) {
   .mirror-stage {
     flex-direction: column;

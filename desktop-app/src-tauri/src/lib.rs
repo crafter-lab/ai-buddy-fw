@@ -1,9 +1,12 @@
 mod approve;
 mod control;
 mod hub;
+mod lan;
 mod link;
+mod mac_controls;
 mod notify;
 mod platform;
+mod qr_pair;
 mod sim;
 
 use hub::{HubRegistry, ModuleStatus};
@@ -543,6 +546,7 @@ pub fn run() {
     let approve_state = approve::new_state();
     let approve_for_setup = Arc::clone(&approve_state);
     let control_state = control::new_state();
+    let mac_controls_state = mac_controls::new_state();
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -553,6 +557,7 @@ pub fn run() {
         .manage(link_state)
         .manage(approve_state)
         .manage(control_state)
+        .manage(mac_controls_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -567,6 +572,10 @@ pub fn run() {
             link::sim_answer,
             link::sim_set_battery,
             link::sim_toggle_drop,
+            link::sim_dial,
+            link::sim_set_mute,
+            link::lan_status,
+            link::lan_set_enabled,
             link::link_connect_sim,
             link::link_connect_ble,
             link::link_reconnect_now,
@@ -582,6 +591,14 @@ pub fn run() {
             approve::approve_uninstall_hook,
             control::control_targets,
             control::control_select_target,
+            mac_controls::mac_controls_get,
+            mac_controls::mac_controls_set_brightness,
+            mac_controls::mac_controls_set_volume,
+            mac_controls::mac_controls_set_muted,
+            mac_controls::mac_controls_media,
+            mac_controls::mac_controls_set_prefs,
+            mac_controls::mac_controls_activate_app,
+            qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,
             notify::notify_test

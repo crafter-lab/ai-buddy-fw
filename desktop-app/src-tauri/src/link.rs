@@ -27,11 +27,15 @@ const OMI_SVC: Uuid = Uuid::from_u128(0x19b10000_e8f2_537e_4f6c_d104768a1214);
 enum Conn {
     Sim(TcpStream),
     Ble(String),
+    Lan(TcpStream),
     Virtual(std::sync::mpsc::Sender<crate::sim::SimCmd>),
 }
 pub struct LinkHub {
     link: Mutex<Link>,
     conn: Mutex<Option<Conn>>,
+    /// Authenticated LAN WebSocket tunnel toggle & listener state (#23, 0.5.0).
+    lan_enabled: Arc<AtomicBool>,
+    lan_listening: Arc<AtomicBool>,
     /// Stable Mac id loaded once at startup (reused by embedded virtual device without re-reading Keychain).
     mac_id_str: String,
     /// True while embedded `ab-sim` virtual mode is active (pauses real BLE supervisor and isolates real Keychain pairing).
@@ -186,6 +190,8 @@ pub fn new_state(stopping: Arc<AtomicBool>) -> LinkState {
     Arc::new(LinkHub {
         link: Mutex::new(link),
         conn: Mutex::new(None),
+        lan_enabled: Arc::new(AtomicBool::new(true)),
+        lan_listening: Arc::new(AtomicBool::new(false)),
         mac_id_str: mid,
         virtual_mode: AtomicBool::new(false),
         virtual_dropped: AtomicBool::new(false),
@@ -300,6 +306,7 @@ pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
     let via = match hub.conn.lock().unwrap().as_ref() {
         Some(Conn::Sim(_)) => "sim",
         Some(Conn::Ble(_)) => "ble",
+        Some(Conn::Lan(_)) => "lan",
         Some(Conn::Virtual(_)) => if vdrop { "" } else { "virtual" },
         None => "",
     };
@@ -374,6 +381,17 @@ pub fn send_msg(app: &AppHandle, hub: &LinkHub, ty: &str, kv: &[(&str, &str)]) -
     Ok(())
 }
 
+/// Pushes current Mac brightness/volume/mute state to the connected device (`@ctlstate`).
+pub fn push_ctlstate(app: &AppHandle, hub: &LinkHub, bright: u8, vol: u8, mute: bool) -> Result<(), String> {
+    if !session_is_up(hub) {
+        return Ok(());
+    }
+    let bs = bright.min(100).to_string();
+    let vs = vol.min(100).to_string();
+    let ms = if mute { "1" } else { "0" };
+    send_msg(app, hub, "ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)])
+}
+
 fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
     if lines.is_empty() {
         return;
@@ -384,6 +402,13 @@ fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
             for l in lines {
                 llog(&format!("tx {} ({} B) via sim", first_token(&l), l.len()));
                 let _ = s.write_all(format!("{l}\n").as_bytes());
+            }
+        }
+        Some(Conn::Lan(s)) => {
+            for l in lines {
+                llog(&format!("tx {} ({} B) via lan", first_token(&l), l.len()));
+                let frame = crate::lan::encode_ws_text_frame(l.as_bytes());
+                let _ = s.write_all(&frame);
             }
         }
         Some(Conn::Virtual(tx)) => {
@@ -488,6 +513,13 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                 hub.fail_streak.store(0, Ordering::SeqCst);
                 clear_error(hub);
                 llog("session: up (hello/auth ok)");
+                if let Some(mc) = app.try_state::<crate::mac_controls::MacControlsState>() {
+                    let view = crate::mac_controls::snapshot(&mc);
+                    let bs = view.brightness.unwrap_or(70).to_string();
+                    let vs = view.volume.to_string();
+                    let ms = if view.muted { "1" } else { "0" };
+                    let _ = hub.link.lock().unwrap().send("ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)]);
+                }
                 status_dirty = true;
                 json!({"kind": "session", "up": true})
             }
@@ -533,6 +565,17 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                         if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
                             crate::approve::on_answer(app, &st, id, ok);
                         }
+                    }
+                } else if ty == "ctl" {
+                    let k = kv.iter().find(|(a, _)| a == "k").map(|(_, v)| v.as_str()).unwrap_or("");
+                    let v = kv.iter().find(|(a, _)| a == "v").map(|(_, v)| v.as_str()).unwrap_or("");
+                    if let Some(mc) = app.try_state::<crate::mac_controls::MacControlsState>() {
+                        let from_virtual = hub.virtual_mode.load(Ordering::SeqCst);
+                        let (b, vol, m) = crate::mac_controls::apply_device_ctl(app, &mc, k, v, from_virtual);
+                        let bs = b.to_string();
+                        let vs = vol.to_string();
+                        let ms = if m { "1" } else { "0" };
+                        let _ = hub.link.lock().unwrap().send("ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)]);
                     }
                 }
                 json!({"kind": "msg", "ty": ty, "kv": kv})
@@ -845,6 +888,61 @@ pub fn sim_toggle_drop(hub: State<'_, LinkState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub fn sim_dial(hub: State<'_, LinkState>, kind: String, value: u8) -> Result<(), String> {
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        return Err("Cambia al modo Virtual (ab-sim) para probar el dial virtual.".into());
+    }
+    if kind != "bright" && kind != "vol" {
+        return Err("Tipo de dial inválido (usa 'bright' o 'vol').".into());
+    }
+    let g = hub.conn.lock().unwrap();
+    let Some(Conn::Virtual(tx)) = g.as_ref() else {
+        return Err("El simulador embebido no está conectado.".into());
+    };
+    tx.send(crate::sim::SimCmd::Dial(kind, value.min(100)))
+        .map_err(|_| "No pude enviar el dial al simulador embebido.".to_string())
+}
+
+#[tauri::command]
+pub fn sim_set_mute(hub: State<'_, LinkState>, muted: bool) -> Result<(), String> {
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        return Err("Cambia al modo Virtual (ab-sim) para probar silencio virtual.".into());
+    }
+    let g = hub.conn.lock().unwrap();
+    let Some(Conn::Virtual(tx)) = g.as_ref() else {
+        return Err("El simulador embebido no está conectado.".into());
+    };
+    tx.send(crate::sim::SimCmd::SetMute(muted))
+        .map_err(|_| "No pude enviar silencio al simulador embebido.".to_string())
+}
+
+#[tauri::command]
+pub fn lan_status(hub: State<'_, LinkState>) -> crate::lan::LanStatus {
+    let ip = crate::lan::detect_lan_ip();
+    let enabled = hub.lan_enabled.load(Ordering::SeqCst);
+    let listening = hub.lan_listening.load(Ordering::SeqCst);
+    crate::lan::LanStatus {
+        enabled,
+        listening,
+        port: crate::lan::LAN_WS_PORT,
+        url: format!("ws://{ip}:{}", crate::lan::LAN_WS_PORT),
+        local_ip: ip,
+    }
+}
+
+#[tauri::command]
+pub fn lan_set_enabled(hub: State<'_, LinkState>, enabled: bool) -> crate::lan::LanStatus {
+    hub.lan_enabled.store(enabled, Ordering::SeqCst);
+    if !enabled {
+        let mut g = hub.conn.lock().unwrap();
+        if matches!(g.as_ref(), Some(Conn::Lan(_))) {
+            *g = None;
+        }
+    }
+    lan_status(hub)
+}
+
+#[tauri::command]
 pub fn link_connect_sim(app: AppHandle, hub: State<LinkState>, port: u16) -> Result<(), String> {
     llog("connect sim: 127.0.0.1");
     hub.manual_disconnect.store(false, Ordering::SeqCst);
@@ -1112,6 +1210,38 @@ async fn secure_and_pair(app: AppHandle, hub: Arc<LinkHub>, addr: String, auto: 
 /// Starts the background auto-reconnect supervisor: if a pairing exists, there is no active connection
 /// and the user did not manually disconnect, quietly scans and reconnects every 5 s with backoff to 30 s.
 pub fn start_supervisor(app: AppHandle, hub: Arc<LinkHub>, stopping: Arc<AtomicBool>) {
+    // Authenticated LAN WebSocket listener (#23): accepts device Wi-Fi WS connections when not in Virtual mode.
+    let lan_hub = Arc::clone(&hub);
+    let lan_app = app.clone();
+    crate::lan::spawn_lan_ws_listener(
+        crate::lan::LAN_WS_PORT,
+        Arc::clone(&hub.lan_enabled),
+        Arc::clone(&hub.lan_listening),
+        Arc::clone(&stopping),
+        move |mut stream| {
+            if lan_hub.virtual_mode.load(Ordering::SeqCst) {
+                return;
+            }
+            let Ok(writer) = stream.try_clone() else { return };
+            *lan_hub.conn.lock().unwrap() = Some(Conn::Lan(writer));
+            on_connected(&lan_app, &lan_hub, "lan");
+            loop {
+                match crate::lan::read_ws_frame(&mut stream) {
+                    Ok(Some(text)) => {
+                        for line in text.lines() {
+                            if !line.trim().is_empty() {
+                                lan_hub.link.lock().unwrap().feed(format!("{line}\n").as_bytes());
+                                pump(&lan_app, &lan_hub);
+                            }
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            on_lost(&lan_app, &lan_hub);
+        },
+    );
+
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let mut backoff: u64 = 5;
@@ -1285,6 +1415,15 @@ pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String, targ
     }
     if let Ok(mut rt) = hub.last_remote_target.lock() {
         *rt = clean_target.clone().unwrap_or_else(|| "hy300".into());
+    }
+    if clean_target.as_deref() == Some("mac_media") {
+        let _ = crate::mac_controls::send_media_key_for_remote(&key);
+        if session_is_up(&hub) {
+            let _ = hub.link.lock().unwrap().send("rc", &[("k", &key), ("t", "mac_media")]);
+            pump(&app, &hub);
+        }
+        emit_status(&app, &hub);
+        return Ok(());
     }
     if let Some(ref tid) = clean_target {
         hub.link.lock().unwrap().send("rc", &[("k", &key), ("t", tid)]).map_err(|e| e.to_string())?;

@@ -31,6 +31,18 @@
           <span class="nav-label" id="navRemoteLabel">Control remoto</span>
         </button>
 
+        <button class="nav-item" data-view="mac_controls" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <line x1="4" y1="6" x2="16" y2="6" stroke-linecap="round" />
+            <circle cx="8" cy="6" r="1.8" fill="currentColor" />
+            <line x1="4" y1="10" x2="16" y2="10" stroke-linecap="round" />
+            <circle cx="13" cy="10" r="1.8" fill="currentColor" />
+            <line x1="4" y1="14" x2="16" y2="14" stroke-linecap="round" />
+            <circle cx="9.5" cy="14" r="1.8" fill="currentColor" />
+          </svg>
+          <span class="nav-label">Controles del Mac</span>
+        </button>
+
         <button class="nav-item" data-view="approvals" type="button">
           <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M10 2.5L16.5 5.2V9.8C16.5 13.7 13.7 16.6 10 17.8C6.3 16.6 3.5 13.7 3.5 9.8V5.2L10 2.5Z" stroke-linejoin="round" />
@@ -69,7 +81,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.4.2</div>
+        <div id="sidebarAppVer">AI Buddy v0.5.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -79,7 +91,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.2</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.5.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -140,6 +152,19 @@
               <div class="pin-callout">
                 En el aparato, abre <strong>Desktop &rsaquo; Emparejar Mac</strong> y déjalo abierto durante el proceso.
               </div>
+              <details class="qr-box" id="wizQrDetails">
+                <summary class="qr-summary">Alternativa rápida: emparejar con código QR (AB1)</summary>
+                <div class="qr-body">
+                  <div class="row-sub">Pega el payload AB1 mostrado por el aparato o usa la cámara si está disponible.</div>
+                  <div class="qr-controls">
+                    <input class="qr-input" id="wizQrInput" type="text" placeholder="AB1:dev_id:pk_64hex:code_32hex" autocomplete="off" aria-label="Código QR AB1" />
+                    <button class="btn" id="btnWizQrValidate" type="button">Validar QR</button>
+                    <button class="btn" id="btnWizQrCamera" type="button">Cámara</button>
+                  </div>
+                  <video class="qr-video hidden" id="wizQrVideo" playsinline muted></video>
+                  <div class="row-sub" id="wizQrStatus"></div>
+                </div>
+              </details>
               <div class="wizard-actions">
                 <button class="btn-link" id="btnWizSkip" type="button">Explorar sin emparejar</button>
                 <button class="btn btn-primary" id="btnWizStart" type="button">Empezar emparejado</button>
@@ -309,6 +334,16 @@
                         <button class="btn" id="btnSimDrop" type="button">Simular caída</button>
                       </div>
                     </div>
+
+                    <div class="sim-row">
+                      <span class="row-sub">DialKit virtual (<span class="mono" id="simDialState">B 70 % · V 55 %</span>)</span>
+                      <div class="row-actions">
+                        <button class="btn" id="btnSimBrightDown" type="button">Brillo -</button>
+                        <button class="btn" id="btnSimBrightUp" type="button">Brillo +</button>
+                        <button class="btn" id="btnSimVolDown" type="button">Vol -</button>
+                        <button class="btn" id="btnSimVolUp" type="button">Vol +</button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -364,15 +399,15 @@
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">0.5.0 Controles del Mac (DialKit) · 0.6.0 Agentes y PokePET</div>
-                <div class="row-sub">Brillo y volumen del Mac, túnel LAN, 16 agentes con sprites propios (incl. Meta Muse) y ajustes remotos.</div>
+                <div class="row-title">0.6.0 Agentes, Patio y PokePET · 0.7.0 Puntero, Menú e Isla</div>
+                <div class="row-sub">16 agentes con sprites propios (incl. Meta Muse), ajustes remotos del aparato, trackpad aéreo y overlay superior en macOS.</div>
               </div>
               <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.4.2 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.5.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -401,6 +436,101 @@
               <button class="remote-key" data-k="vol_up" type="button">Vol +</button>
             </div>
             <div class="remote-hint" id="remoteHint">Atajos activos en esta vista: flechas, Enter (OK), Esc (Atrás) y Espacio (Pausa).</div>
+          </div>
+        </section>
+
+        <!-- SECTION 2B: CONTROLES DEL MAC (0.5.0 DialKit #72 + LAN WS #23) -->
+        <section class="view hidden" id="view-mac_controls" aria-label="Controles del Mac">
+          <h2 class="section-heading">Pantalla y audio (DialKit)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Brillo de pantalla</div>
+                <div class="row-sub" id="mcBrightSub">Sincronizado con el dial del AI Buddy vía DisplayServices.</div>
+              </div>
+              <div class="row-actions">
+                <input class="mc-slider" id="mcBrightSlider" type="range" min="0" max="100" value="70" aria-label="Brillo del Mac" />
+                <span class="mono status-text mc-val" id="mcBrightVal">--</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Volumen del sistema</div>
+                <div class="row-sub">Ajuste nativo del Mac compartido en tiempo real con el aparato.</div>
+              </div>
+              <div class="row-actions">
+                <input class="mc-slider" id="mcVolSlider" type="range" min="0" max="100" value="50" aria-label="Volumen del Mac" />
+                <span class="mono status-text mc-val" id="mcVolVal">--</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Silenciar audio del Mac</div>
+                <div class="row-sub">Alterna el silencio global de salida.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="mcMuteToggle" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Reproducción (Media del Mac)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title" id="mcNowPlayingTitle">Sin reproducción activa</div>
+                <div class="row-sub" id="mcNowPlayingSub">Abre Apple Music o Spotify para controlar pistas desde aquí o desde el aparato.</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="btnMcPrev" type="button">Anterior</button>
+                <button class="btn btn-primary" id="btnMcPlayPause" type="button">Pausa / Play</button>
+                <button class="btn" id="btnMcNext" type="button">Siguiente</button>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Túnel LAN y opciones</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Túnel WebSocket LAN autenticado</div>
+                <div class="row-sub mono" id="mcLanUrl">ws://127.0.0.1:7432</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="mcLanTag">Comprobando...</span>
+                <label class="switch">
+                  <input type="checkbox" id="mcLanToggle" checked />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Aplicar dial del simulador al Mac</div>
+                <div class="row-sub">Si lo activas, los botones de brillo y volumen del modo Virtual ajustarán este Mac.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="mcApplyVirtualToggle" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Conmutador rápido de apps</div>
+                <div class="row-sub">Solo lee nombres de apps visibles (nunca títulos de ventanas).</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="mcAppSwitcherToggle" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="apps-chip-wrap hidden" id="mcAppsWrap"></div>
           </div>
         </section>
 
@@ -560,7 +690,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.4.2</span>
+              <span class="mono status-text" id="setAppVer">v0.5.0</span>
             </div>
 
             <div class="row">

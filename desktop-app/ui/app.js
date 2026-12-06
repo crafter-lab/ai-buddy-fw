@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.4.2) · Frontend Controller
+/* AI Buddy Desktop App (0.5.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -12,6 +12,7 @@
     wizard: "Configurar AI Buddy",
     device: "Dispositivo",
     remote_control: "Control remoto",
+    mac_controls: "Controles del Mac",
     approvals: "Aprobaciones",
     listen: "Escuchar",
     notifications: "Notificaciones",
@@ -34,7 +35,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.4.2",
+      app_version: "0.5.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -100,6 +101,27 @@
       link_lost: true,
       low_battery: true,
       needs_repair: true,
+    },
+    macControls: {
+      supported_os: true,
+      brightness: null,
+      brightness_supported: false,
+      volume: 50,
+      muted: false,
+      now_playing_title: "",
+      now_playing_artist: "",
+      now_playing_app: "",
+      now_playing_playing: false,
+      app_switcher_enabled: false,
+      apply_virtual_to_host: false,
+      running_apps: [],
+    },
+    lan: {
+      enabled: true,
+      listening: false,
+      port: 7432,
+      local_ip: "127.0.0.1",
+      url: "ws://127.0.0.1:7432",
     },
     wizardSteps: {},
   };
@@ -334,7 +356,11 @@
     if (L.state === "connected") {
       heroText = isVirtual
         ? "Simulador embebido activo en memoria · clave real intacta"
-        : (L.via === "sim" ? "Conectado al simulador local" : "Conectado por Bluetooth") + " · reconexión automática activa";
+        : (L.via === "sim"
+            ? "Conectado al simulador local"
+            : L.via === "lan"
+              ? "Conectado por túnel LAN WebSocket"
+              : "Conectado por Bluetooth") + " · reconexión automática activa";
     } else if (L.state === "searching") {
       heroText = "Buscando tu AI Buddy por Bluetooth...";
     } else if (L.state === "reconnecting") {
@@ -475,6 +501,16 @@
       $("simBatVal").textContent = batVal + " %";
       $("btnSimCharge").textContent = sim.charging ? "USB-C: Sí" : "USB-C: No";
       $("btnSimDrop").textContent = L.virtual_dropped ? "Reconectar virtual" : "Simular caída";
+      const dialEl = $("simDialState");
+      if (dialEl) {
+        const b = typeof sim.brightness === "number" ? sim.brightness : 70;
+        const v = typeof sim.volume === "number" ? sim.volume : 55;
+        dialEl.textContent = "B " + b + " % · V " + v + " %";
+      }
+      ["btnSimBrightDown", "btnSimBrightUp", "btnSimVolDown", "btnSimVolUp"].forEach((id) => {
+        const el = $(id);
+        if (el) el.disabled = !L.up;
+      });
     }
 
     const attemptsEl = $("wizSasAttempts");
@@ -518,13 +554,77 @@
       }
     }
 
-    const enabled = !!appState.link.up;
+    const isMacMedia = appState.control.selected_id === "mac_media";
+    const enabled = !!appState.link.up || isMacMedia;
     document.querySelectorAll("#remotePad .remote-key").forEach((b) => {
       b.disabled = !enabled;
     });
-    $("remoteHint").textContent = enabled
-      ? "Atajos activos en esta vista: flechas, Enter (OK), Esc (Atrás) y Espacio (Pausa)."
-      : "Conecta el AI Buddy para enviar teclas al dispositivo destino seleccionado.";
+    $("remoteHint").textContent = isMacMedia
+      ? "Media del Mac activo: volumen, silencio, pausa y pista funcionan directo en este Mac."
+      : enabled
+        ? "Atajos activos en esta vista: flechas, Enter (OK), Esc (Atrás) y Espacio (Pausa)."
+        : "Conecta el AI Buddy para enviar teclas al dispositivo destino seleccionado.";
+  }
+
+  /* ---- Render: Controles del Mac (0.5.0) ---- */
+  function renderMacControlsView() {
+    const M = appState.macControls;
+    const Lan = appState.lan;
+
+    const bSlider = $("mcBrightSlider");
+    const bVal = $("mcBrightVal");
+    if (M.brightness_supported && typeof M.brightness === "number") {
+      bSlider.disabled = false;
+      bSlider.value = String(M.brightness);
+      bVal.textContent = M.brightness + " %";
+      $("mcBrightSub").textContent = "Sincronizado con el dial del AI Buddy vía DisplayServices.";
+    } else {
+      bSlider.disabled = true;
+      bVal.textContent = "n/d";
+      $("mcBrightSub").textContent = "Este monitor no expone brillo integrado (o SO sin DisplayServices).";
+    }
+
+    $("mcVolSlider").value = String(M.volume ?? 50);
+    $("mcVolVal").textContent = (M.volume ?? 50) + " %";
+    $("mcMuteToggle").checked = !!M.muted;
+
+    if (M.now_playing_title) {
+      $("mcNowPlayingTitle").textContent = M.now_playing_title;
+      const status = M.now_playing_playing ? "Reproduciendo" : "En pausa";
+      const artist = M.now_playing_artist ? " · " + M.now_playing_artist : "";
+      $("mcNowPlayingSub").textContent = (M.now_playing_app || "Reproductor") + " · " + status + artist;
+    } else {
+      $("mcNowPlayingTitle").textContent = "Sin reproducción activa";
+      $("mcNowPlayingSub").textContent = "Abre Apple Music o Spotify para controlar pistas desde aquí o desde el aparato.";
+    }
+
+    $("mcLanUrl").textContent = Lan.url || "ws://127.0.0.1:7432";
+    const lanTag = $("mcLanTag");
+    lanTag.textContent = !Lan.enabled ? "Pausado" : Lan.listening ? "Escuchando" : "Sin red";
+    lanTag.className = "tag " + (!Lan.enabled ? "" : Lan.listening ? "ok" : "warn");
+    $("mcLanToggle").checked = !!Lan.enabled;
+
+    $("mcApplyVirtualToggle").checked = !!M.apply_virtual_to_host;
+    $("mcAppSwitcherToggle").checked = !!M.app_switcher_enabled;
+
+    const appsWrap = $("mcAppsWrap");
+    if (M.app_switcher_enabled && Array.isArray(M.running_apps) && M.running_apps.length) {
+      appsWrap.classList.remove("hidden");
+      appsWrap.innerHTML = "";
+      for (const name of M.running_apps) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn";
+        btn.textContent = name;
+        btn.addEventListener("click", () => {
+          invoke && invoke("mac_controls_activate_app", { name }).catch(() => {});
+        });
+        appsWrap.appendChild(btn);
+      }
+    } else {
+      appsWrap.classList.add("hidden");
+      appsWrap.innerHTML = "";
+    }
   }
 
   /* ---- Render: Aprobaciones ---- */
@@ -711,6 +811,7 @@
     renderBanner();
     renderDeviceView();
     renderControlView();
+    renderMacControlsView();
     renderApprovalsView();
     renderListenView();
     renderNotificationsView();
@@ -780,6 +881,17 @@
       const prefs = await invoke("notify_prefs_get");
       Object.assign(appState.notifyPrefs, prefs);
       renderNotificationsView();
+    } catch (_) {}
+  }
+
+  async function refreshMacControls() {
+    if (!invoke) return;
+    try {
+      const mc = await invoke("mac_controls_get");
+      Object.assign(appState.macControls, mc);
+      const lan = await invoke("lan_status");
+      Object.assign(appState.lan, lan);
+      renderMacControlsView();
     } catch (_) {}
   }
 
@@ -913,6 +1025,150 @@
       } catch (_) {}
     });
 
+    /* Virtual DialKit test buttons (0.5.0) */
+    const bumpVirtualDial = async (kind, delta) => {
+      if (!invoke) return;
+      const sim = appState.link.sim || {};
+      const cur = kind === "bright" ? (sim.brightness ?? 70) : (sim.volume ?? 55);
+      const next = Math.max(0, Math.min(100, cur + delta));
+      try {
+        await invoke("sim_dial", { kind, value: next });
+      } catch (_) {}
+    };
+    $("btnSimBrightDown").addEventListener("click", () => bumpVirtualDial("bright", -10));
+    $("btnSimBrightUp").addEventListener("click", () => bumpVirtualDial("bright", 10));
+    $("btnSimVolDown").addEventListener("click", () => bumpVirtualDial("vol", -10));
+    $("btnSimVolUp").addEventListener("click", () => bumpVirtualDial("vol", 10));
+
+    /* Controles del Mac (0.5.0) */
+    $("mcBrightSlider").addEventListener("input", async (e) => {
+      const value = Number(e.target.value);
+      $("mcBrightVal").textContent = value + " %";
+      if (!invoke) return;
+      try {
+        const view = await invoke("mac_controls_set_brightness", { value });
+        Object.assign(appState.macControls, view);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    $("mcVolSlider").addEventListener("input", async (e) => {
+      const value = Number(e.target.value);
+      $("mcVolVal").textContent = value + " %";
+      if (!invoke) return;
+      try {
+        const view = await invoke("mac_controls_set_volume", { value });
+        Object.assign(appState.macControls, view);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    $("mcMuteToggle").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      try {
+        const view = await invoke("mac_controls_set_muted", { muted: e.target.checked });
+        Object.assign(appState.macControls, view);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    const sendMacMedia = async (action) => {
+      if (!invoke) return;
+      try {
+        const res = await invoke("mac_controls_media", { action });
+        if (res && res.state) {
+          Object.assign(appState.macControls, res.state);
+          renderMacControlsView();
+        }
+        if (res && res.note && !appState.macControls.now_playing_title) {
+          $("mcNowPlayingSub").textContent = res.note;
+        }
+      } catch (_) {}
+    };
+    $("btnMcPrev").addEventListener("click", () => sendMacMedia("prev"));
+    $("btnMcPlayPause").addEventListener("click", () => sendMacMedia("play_pause"));
+    $("btnMcNext").addEventListener("click", () => sendMacMedia("next"));
+
+    $("mcLanToggle").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      try {
+        const st = await invoke("lan_set_enabled", { enabled: e.target.checked });
+        Object.assign(appState.lan, st);
+        renderMacControlsView();
+      } catch (_) {}
+    });
+    const saveMacPrefs = async () => {
+      if (!invoke) return;
+      try {
+        const view = await invoke("mac_controls_set_prefs", {
+          appSwitcherEnabled: $("mcAppSwitcherToggle").checked,
+          applyVirtualToHost: $("mcApplyVirtualToggle").checked,
+        });
+        Object.assign(appState.macControls, view);
+        renderMacControlsView();
+      } catch (_) {}
+    };
+    $("mcAppSwitcherToggle").addEventListener("change", saveMacPrefs);
+    $("mcApplyVirtualToggle").addEventListener("change", saveMacPrefs);
+
+    /* QR Pairing validation & optional camera scan (0.5.0, #26) */
+    let qrStream = null;
+    const stopQrCam = () => {
+      if (qrStream) {
+        qrStream.getTracks().forEach((t) => t.stop());
+        qrStream = null;
+      }
+      $("wizQrVideo").classList.add("hidden");
+    };
+    const validateQrText = async (payload) => {
+      if (!invoke) return;
+      try {
+        const info = await invoke("qr_validate_payload", { payload });
+        $("wizQrStatus").textContent =
+          "QR AB1 válido (" + info.device_id + " · pk " + info.peer_pk_prefix + "). Pulsa Empezar emparejado para completar el vínculo.";
+      } catch (err) {
+        $("wizQrStatus").textContent = String(err);
+      }
+    };
+    $("btnWizQrValidate").addEventListener("click", () => validateQrText($("wizQrInput").value));
+    $("btnWizQrCamera").addEventListener("click", async () => {
+      if (qrStream) {
+        stopQrCam();
+        $("wizQrStatus").textContent = "Cámara detenida.";
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        $("wizQrStatus").textContent = "Cámara no disponible en esta vista; pega el código AB1 manualmente.";
+        return;
+      }
+      try {
+        qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        const vid = $("wizQrVideo");
+        vid.srcObject = qrStream;
+        vid.classList.remove("hidden");
+        await vid.play();
+        if (typeof window.BarcodeDetector === "function") {
+          const det = new window.BarcodeDetector({ formats: ["qr_code"] });
+          $("wizQrStatus").textContent = "Apunta la cámara al QR de tu AI Buddy...";
+          const tick = async () => {
+            if (!qrStream) return;
+            try {
+              const codes = await det.detect(vid);
+              if (codes && codes.length && codes[0].rawValue) {
+                $("wizQrInput").value = codes[0].rawValue;
+                stopQrCam();
+                validateQrText(codes[0].rawValue);
+                return;
+              }
+            } catch (_) {}
+            setTimeout(tick, 350);
+          };
+          tick();
+        } else {
+          $("wizQrStatus").textContent = "Cámara abierta; si tu sistema no tiene BarcodeDetector, pega el código AB1 arriba.";
+        }
+      } catch (_) {
+        $("wizQrStatus").textContent = "Permiso de cámara denegado o cámara ocupada. Puedes usar el código manual o el método de 3 números.";
+      }
+    });
+
     /* Autostart toggles */
     ["devAutostart", "setAutostart", "wizAutostart"].forEach((id) => {
       $(id).addEventListener("change", (e) => setAutostart(e.target.checked));
@@ -951,7 +1207,8 @@
     /* Control remoto keys & keyboard shortcuts */
     document.querySelectorAll("#remotePad .remote-key").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (!invoke || !appState.link.up) return;
+        const allowNow = appState.link.up || appState.control.selected_id === "mac_media";
+        if (!invoke || !allowNow) return;
         invoke("link_send_remote", {
           key: btn.dataset.k,
           target: appState.control.selected_id,
@@ -960,7 +1217,8 @@
     });
 
     window.addEventListener("keydown", (e) => {
-      if (appState.currentView !== "remote_control" || !appState.link.up || !invoke) return;
+      const allowNow = appState.link.up || appState.control.selected_id === "mac_media";
+      if (appState.currentView !== "remote_control" || !allowNow || !invoke) return;
       if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
       const map = {
         ArrowUp: "up",
@@ -1143,6 +1401,12 @@
       renderMirrorCard();
     });
 
+    listen("mac_controls", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.macControls, payload);
+      renderMacControlsView();
+    });
+
     listen("approve", ({ payload }) => {
       if (!payload) return;
       appState.approve.pending = payload.pending || null;
@@ -1165,6 +1429,8 @@
   refreshApprove();
   loadControlTargets();
   loadNotifyPrefs();
+  refreshMacControls();
   setInterval(refreshSnapshot, 4000);
   setInterval(refreshApprove, 5000);
+  setInterval(refreshMacControls, 6000);
 })();
