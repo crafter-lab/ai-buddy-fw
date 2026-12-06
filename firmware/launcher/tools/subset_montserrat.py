@@ -73,7 +73,8 @@ def parse(text):
     s1, g1 = int(cm[1][0]), int(cm[1][2])
     _, j, k = block(text, cm[1][3] + '[] = {')
     lst = ints(text[j:k])
-    assert len(lst) == int(cm[1][4])
+    assert len(lst) == int(cm[1][4]) and lst == sorted(set(lst))
+    assert all(0 <= offset < int(cm[1][1]) for offset in lst)
     for i, ofs in enumerate(lst):
         cmap[s1 + ofs] = g1 + i
     f['cmap'] = cmap
@@ -92,6 +93,14 @@ def parse(text):
 def glyph_bytes(f, gid):
     idx, _, w, h, _, _ = f['dsc'][gid]
     return f['bitmap'][idx: idx + (w * h * f['bpp'] + 7) // 8]
+
+
+def alpha_mask(font, gid):
+    """LVGL plain 4-bpp pixels are continuous high/low nibbles, including across rows."""
+    _, _, width, height, _, _ = font['dsc'][gid]
+    data = glyph_bytes(font, gid)
+    assert len(data) == (width * height + 1) // 2
+    return bytes(value * 17 for byte in data for value in (byte >> 4, byte & 15))[:width * height]
 
 
 def fmt_list(vals, per=8):
@@ -155,6 +164,7 @@ def verify(old_text, new_text, keep):
         go, gn = o['cmap'][c], n['cmap'][c]
         assert o['dsc'][go][1:] == n['dsc'][gn][1:], f'metrics differ at U+{c:04X}'
         assert glyph_bytes(o, go) == glyph_bytes(n, gn), f'bitmap differs at U+{c:04X}'
+        assert alpha_mask(o, go) == alpha_mask(n, gn), f'alpha mask differs at U+{c:04X}'
         assert (o['left'][go], o['right'][go]) == (n['left'][gn], n['right'][gn]), f'kern class differs at U+{c:04X}'
     # every retained ordered pair (and next = 0) resolves to the same class-pair value
     rc = o['cnt'][1]
@@ -190,7 +200,7 @@ def main():
             assert generate(old, size)[0] == new        # deterministic
         nb, ob, pairs = verify(old, dst.read_text(), keep)
         print(f'{name}: {len(keep)} glyphs (was {len(parse(old)["cmap"])}), bitmap {ob} -> {nb} B, '
-              f'{pairs} kerning pairs checked, OK')
+              f'alpha masks and {pairs} kerning pairs checked, OK')
 
 
 if __name__ == '__main__':
