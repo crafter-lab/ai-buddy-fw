@@ -12,6 +12,9 @@ void open(int mode);
 void hide();
 bool visible();
 int  mode();                  /* 0.5.9-b: FOCUS or BREATH, the one last opened */
+/* 0.5.9-c: the Temporizador view of the lock screen (sheet 04): st 0 idle, 1 running, 2 paused, 3 done; returns true while a session exists */
+bool quick_info(int *st, uint32_t *left_ms, uint32_t *total_ms);
+void quick_toggle();          /* idle: start the set time, running / paused: pause / resume, done: back to idle */
 void on_boot();               /* BOOT short while visible */
 void on_gesture(int dx, int dy, int dt_ms);
 /* QEMU scenario helpers */

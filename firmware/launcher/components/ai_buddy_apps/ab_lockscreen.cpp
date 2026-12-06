@@ -25,9 +25,11 @@
 #include "ab_energy.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
+LV_FONT_DECLARE(ab_font_digits_64)
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
+LV_FONT_DECLARE(ab_font_hanken_30)
 
 namespace ai_buddy::lock {
 
@@ -42,6 +44,12 @@ static lv_timer_t *s_timer, *s_unlock_tm;
 static int s_cur;
 static bool s_locked;
 static bool s_aod_view;   /* 0.5.7: side-button cycle step "AOD" (digital clock, always-on look) without touching the saved setting */
+/* 0.5.9-c (sheet 04 "Ciclo de boton lateral en LOCK"): while locked each short PWR press goes Reloj -> Cara -> Temporizador -> Dados -> Reloj.
+ * Temporizador shows the Focus session (tap = start / pause / resume); Dados rolls two dice on a tap. Swipes still move between the lock screens. */
+static constexpr int kCycN = 4, kViewTimer = sys::LOCK_COUNT, kViewDice = sys::LOCK_COUNT + 1;
+static int s_cyc = -1;                                  /* cycle step 0..3, -1 = not cycling (swipe navigation) */
+static lv_obj_t *s_cyc_lbl, *s_cara_t, *s_cara_d, *s_cara_eye[2], *s_tmr, *s_tmr_ring, *s_tmr_hd, *s_tmr_big, *s_tmr_hint, *s_dice, *s_dice_sum, *s_dice_hd, *s_dice_hint, *s_pip[2][9];
+static int s_dv[2] = {5, 3}, s_tmr_pct = 100; static uint32_t s_tmr_col = 0x34D399;
 static lv_point_t s_p0;
 static uint32_t s_t0;
 
@@ -108,7 +116,7 @@ static void push_time()
     struct tm t = {};
     localtime_r(&now, &t);
 #ifdef AB_QEMU
-    if (s_sim_hms >= 0) { t.tm_hour = s_sim_hms / 3600; t.tm_min = (s_sim_hms / 60) % 60; t.tm_sec = s_sim_hms % 60; t.tm_mon = 11; t.tm_mday = 3; t.tm_year = 126; }
+    if (s_sim_hms >= 0) { t.tm_hour = s_sim_hms / 3600; t.tm_min = (s_sim_hms / 60) % 60; t.tm_sec = s_sim_hms % 60; t.tm_mon = 11; t.tm_mday = 3; t.tm_year = 126; t.tm_wday = 4; }
     const bool synced = s_sim_hms >= 0 || sys::time_synced();
 #else
     const bool synced = sys::time_synced();          /* no fake time before SNTP / a 2026+ RTC */
@@ -117,6 +125,13 @@ static void push_time()
     ab_lockface_set_time_valid(valid);
     if (valid) { ab_lockface_set_time(t.tm_hour, t.tm_min, t.tm_sec); }
     if (synced) { ab_lockface_set_date(t.tm_mon + 1, t.tm_mday); } else { ab_lockface_set_date(0, 0); }
+    if (s_cara_t && !lv_obj_has_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN)) {   /* Cara in the cycle shows the time too (sheet 04) */
+        static const char *const kDEs[] = {"dom", "lun", "mar", "mi\xC3\xA9", "jue", "vie", "s\xC3\xA1" "b"}, *const kDEn[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        static const char *const kMEs[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}, *const kMEn[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        const bool en = language() == LANG_EN;
+        if (valid) { lv_label_set_text_fmt(s_cara_t, "%02d:%02d", t.tm_hour, t.tm_min); } else { lv_label_set_text(s_cara_t, "--:--"); }
+        if (synced) { lv_label_set_text_fmt(s_cara_d, "%s %d %s", (en ? kDEn : kDEs)[t.tm_wday % 7], t.tm_mday, (en ? kMEn : kMEs)[t.tm_mon % 12]); } else { lv_label_set_text(s_cara_d, ""); }
+    }
     int wk, wt;
     if (sys::weather(wk, wt)) { ab_lockface_set_weather((ab_weather_t)wk, wt); }
 }
@@ -124,15 +139,34 @@ static void push_time()
 static void paint_dots()
 {
     const bool aod = sys::lock_aod() || s_aod_view;
+    const int hi = s_cyc >= 0 ? s_cyc : s_cur;   /* the four dots are the four cycle steps while cycling */
     for (int i = 0; i < kScreens; i++) {
-        if (s_dots[i]) { lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == s_cur ? (aod ? 0x707070 : 0xFFFFFF) : 0x3A3A3A), 0); }
+        if (s_dots[i]) { lv_obj_set_style_bg_color(s_dots[i], lv_color_hex(i == hi ? (aod ? 0x707070 : 0xFFFFFF) : 0x3A3A3A), 0); }
     }
 }
 
+static void paint_timer();
+static void paint_dice();
+static void roll_dice();
+static void paint_cyc()
+{
+    if (!s_cyc_lbl) { return; }
+    static const int kName[kCycN] = {T_LK_N_CLOCK, T_LK_N_FACE, T_LK_N_TIMER, T_LK_N_DICE};
+    if (s_cyc < 0) { lv_obj_add_flag(s_cyc_lbl, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_label_set_text_fmt(s_cyc_lbl, tr(T_LK_CYC_FMT), s_cyc + 1, tr(kName[s_cyc]));
+    lv_obj_set_style_text_color(s_cyc_lbl, lv_color_hex(s_cyc >= 2 ? 0xF59E0B : sys::accent()), 0);   /* sheet: the two proposed steps are amber */
+    lv_obj_align(s_cyc_lbl, LV_ALIGN_TOP_MID, 0, s_cyc == 2 ? 326 : 376);   /* inside the timer ring, like the sheet */
+    lv_obj_remove_flag(s_cyc_lbl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_cyc_lbl);
+}
 static void apply_screen(int idx)
 {
     if (!s_root) { return; }
-    s_cur = ((idx % kScreens) + kScreens) % kScreens;
+    const bool special = idx == kViewTimer || idx == kViewDice;
+    s_cur = special ? idx : ((idx % kScreens) + kScreens) % kScreens;
+    lv_obj_add_flag(s_tmr, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_dice, LV_OBJ_FLAG_HIDDEN);
+    if (s_cur != sys::LOCK_FACE) { lv_obj_add_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_d, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_eye[0], LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_eye[1], LV_OBJ_FLAG_HIDDEN); }
     ab_lockface_set_accent(sys::accent());
     {
         const int fs = sys::face_style();   /* skins beyond the roster (or the pet slot itself) fall back to v4 */
@@ -143,7 +177,13 @@ static void apply_screen(int idx)
     if (s_cur != sys::LOCK_DIGITAL) { s_aod_view = false; }
     const bool aod = sys::lock_aod() || s_aod_view;
     const bool sec = sys::clock_seconds();
-    if (s_cur == sys::LOCK_USAGE) {
+    if (special) {
+        ab_lockface_set_view(AB_LOCK_CLOCK);             /* releases the face */
+        lv_obj_add_flag(s_lf, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_uso, LV_OBJ_FLAG_HIDDEN);
+        if (s_cur == kViewTimer) { lv_obj_remove_flag(s_tmr, LV_OBJ_FLAG_HIDDEN); paint_timer(); }
+        else { lv_obj_remove_flag(s_dice, LV_OBJ_FLAG_HIDDEN); paint_dice(); }
+    } else if (s_cur == sys::LOCK_USAGE) {
         ab_lockface_set_view(AB_LOCK_CLOCK);             /* releases the face */
         lv_obj_add_flag(s_lf, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_uso, LV_OBJ_FLAG_HIDDEN);
@@ -154,6 +194,11 @@ static void apply_screen(int idx)
         if (s_cur == sys::LOCK_FACE) {
             ab_lockface_set_mood(aod ? AB_MOOD_TIRED : (ab_escuchar_recording() ? AB_MOOD_FOCUSED : AB_MOOD_SOFT));
             ab_lockface_set_view(AB_LOCK_FACE);
+            const bool cyc_face = s_cyc >= 0;   /* sheet 04 "2/4 Cara": small static eyes above the time + date (own pills, the live face is hidden) */
+            if (cyc_face) { lv_obj_add_flag(s_lf, LV_OBJ_FLAG_HIDDEN); }
+            for (int i = 0; i < 2; i++) { if (cyc_face) { lv_obj_remove_flag(s_cara_eye[i], LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_cara_eye[i], LV_OBJ_FLAG_HIDDEN); } }
+            if (cyc_face) { lv_obj_remove_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_cara_d, LV_OBJ_FLAG_HIDDEN); }
+            else { lv_obj_add_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_d, LV_OBJ_FLAG_HIDDEN); }
         } else {
             ab_lockface_set_clock_style(s_cur == sys::LOCK_DIGITAL ? AB_CLOCK_DIGITAL : AB_CLOCK_ANALOG, sec, aod);
             ab_lockface_set_view(AB_LOCK_CLOCK);
@@ -161,7 +206,144 @@ static void apply_screen(int idx)
         push_time();
     }
     paint_dots();
-    ESP_UTILS_LOGI("lock screen %d (0 cara, 1 analogico, 2 digital, 3 uso) seconds=%d aod=%d", s_cur, sec, aod);
+    paint_cyc();
+    ESP_UTILS_LOGI("lock screen %d (0 cara, 1 analogico, 2 digital, 3 uso, 4 temporizador, 5 dados) seconds=%d aod=%d", s_cur, sec, aod);
+}
+
+static void draw_timer_ring(lv_event_t *e)   /* dark track + the remaining part of the session from 12 o'clock, clockwise */
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_draw_arc_dsc_t d; lv_draw_arc_dsc_init(&d);
+    d.center.x = 233; d.center.y = 233; d.radius = 165; d.width = 11; d.rounded = 1;
+    d.start_angle = 0; d.end_angle = 360; d.color = lv_color_hex(0x262626);
+    lv_draw_arc(layer, &d);
+    if (s_tmr_pct > 0) {
+        d.start_angle = 270; d.end_angle = 270 + (int32_t)(s_tmr_pct * 3.6f); if (d.end_angle >= 630) { d.end_angle = 629; }
+        d.color = lv_color_hex(s_tmr_col);
+        lv_draw_arc(layer, &d);
+    }
+}
+static void paint_timer()
+{
+    int st = 0; uint32_t left = 0, total = 0;
+    focus::quick_info(&st, &left, &total);
+    lv_label_set_text(s_tmr_hd, tr(T_LK_TMR_HD));
+    s_tmr_pct = (st == 0 || total == 0) ? 100 : (int)(100ull * left / total);
+    s_tmr_col = st == 2 ? 0xF59E0B : sys::accent();
+    const uint32_t sec = (left + 999) / 1000;
+    lv_label_set_text_fmt(s_tmr_big, "%02u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
+    lv_obj_set_style_text_color(s_tmr_big, lv_color_hex(st == 2 ? 0xD1D5DB : 0xFFFFFF), 0);
+    lv_label_set_text(s_tmr_hint, tr(st == 0 ? T_LK_TMR_START : st == 2 ? T_LK_TMR_RESUME : st == 3 ? T_LK_TMR_NEW : T_LK_TMR_PAUSE));
+    lv_obj_align(s_tmr_big, LV_ALIGN_CENTER, 0, -8);
+    lv_obj_align(s_tmr_hint, LV_ALIGN_CENTER, 0, 52);
+    lv_obj_invalidate(s_tmr_ring);
+}
+static void paint_dice()
+{
+    /* pip bits of the 3x3 grid: 0 1 2 / 3 4 5 / 6 7 8 */
+    static const uint16_t kM[7] = {0, 1 << 4, (1 << 0) | (1 << 8), (1 << 0) | (1 << 4) | (1 << 8), (1 << 0) | (1 << 2) | (1 << 6) | (1 << 8),
+                                   (1 << 0) | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 8), (1 << 0) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 8)};
+    for (int d = 0; d < 2; d++) {
+        for (int i = 0; i < 9; i++) {
+            if (kM[s_dv[d]] & (1 << i)) { lv_obj_remove_flag(s_pip[d][i], LV_OBJ_FLAG_HIDDEN); lv_obj_set_style_bg_color(s_pip[d][i], lv_color_hex(sys::accent()), 0); }
+            else { lv_obj_add_flag(s_pip[d][i], LV_OBJ_FLAG_HIDDEN); }
+        }
+    }
+    lv_label_set_text(s_dice_hd, tr(T_LK_DICE_HD));
+    lv_label_set_text(s_dice_hint, tr(T_LK_DICE_HINT));
+    lv_label_set_text_fmt(s_dice_sum, "%d + %d = %d", s_dv[0], s_dv[1], s_dv[0] + s_dv[1]);
+}
+static void roll_dice()
+{
+    s_dv[0] = 1 + (int)(lv_rand(0, 5)); s_dv[1] = 1 + (int)(lv_rand(0, 5));
+    ESP_UTILS_LOGI("lock: dice %d + %d", s_dv[0], s_dv[1]);
+    ab_sfx_play(AB_SFX_TICK);
+    paint_dice();
+}
+static lv_obj_t *cl_label(lv_obj_t *p, const lv_font_t *f, uint32_t c)
+{
+    lv_obj_t *l = lv_label_create(p);
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(c), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+static lv_obj_t *cl_view(lv_obj_t *p)
+{
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, 466, 466);
+    lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    return o;
+}
+static void build_cycle_views()
+{
+    s_cara_t = cl_label(s_root, &ab_font_digits_64, 0xFFFFFF);
+    lv_obj_align(s_cara_t, LV_ALIGN_CENTER, 0, 29);
+    lv_obj_add_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *e = lv_obj_create(s_root);
+        lv_obj_remove_style_all(e);
+        lv_obj_set_size(e, 34, 78);
+        lv_obj_set_pos(e, 233 + (i ? 20 : -54), 108);
+        lv_obj_set_style_radius(e, 17, 0);
+        lv_obj_set_style_bg_color(e, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(e, LV_OPA_COVER, 0);
+        lv_obj_set_style_shadow_width(e, 26, 0);
+        lv_obj_set_style_shadow_color(e, lv_color_white(), 0);
+        lv_obj_set_style_shadow_opa(e, LV_OPA_30, 0);
+        lv_obj_remove_flag(e, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(e, LV_OBJ_FLAG_HIDDEN);
+        s_cara_eye[i] = e;
+    }
+    s_cara_d = cl_label(s_root, &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_align(s_cara_d, LV_ALIGN_CENTER, 0, 85);
+    lv_obj_add_flag(s_cara_d, LV_OBJ_FLAG_HIDDEN);
+    /* Temporizador */
+    s_tmr = cl_view(s_root);
+    s_tmr_ring = cl_view(s_tmr); lv_obj_remove_flag(s_tmr_ring, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(s_tmr_ring, draw_timer_ring, LV_EVENT_DRAW_MAIN_END, nullptr);
+    s_tmr_hd = cl_label(s_tmr, &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_set_style_text_letter_space(s_tmr_hd, 2, 0);
+    lv_obj_align(s_tmr_hd, LV_ALIGN_TOP_MID, 0, 150);
+    s_tmr_big = cl_label(s_tmr, &ab_font_digits_64, 0xFFFFFF);
+    s_tmr_hint = cl_label(s_tmr, &ab_font_hanken_14, 0x9CA3AF);
+    /* Dados */
+    s_dice = cl_view(s_root);
+    s_dice_hd = cl_label(s_dice, &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_set_style_text_letter_space(s_dice_hd, 2, 0);
+    lv_obj_align(s_dice_hd, LV_ALIGN_TOP_MID, 0, 136);
+    for (int d = 0; d < 2; d++) {
+        lv_obj_t *die = lv_obj_create(s_dice);
+        lv_obj_remove_style_all(die);
+        lv_obj_set_size(die, 84, 84);
+        lv_obj_set_pos(die, 233 + (d ? 14 : -98), 176);
+        lv_obj_set_style_radius(die, 18, 0);
+        lv_obj_set_style_bg_color(die, lv_color_hex(0x151B24), 0);
+        lv_obj_set_style_bg_opa(die, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(die, 2, 0);
+        lv_obj_set_style_border_color(die, lv_color_hex(0x4A5666), 0);
+        lv_obj_remove_flag(die, LV_OBJ_FLAG_CLICKABLE);
+        for (int i = 0; i < 9; i++) {
+            lv_obj_t *pip = lv_obj_create(die);
+            lv_obj_remove_style_all(pip);
+            lv_obj_set_size(pip, 13, 13);
+            lv_obj_set_pos(pip, 14 + (i % 3) * 20 - 1, 14 + (i / 3) * 20 - 1);
+            lv_obj_set_style_radius(pip, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(pip, LV_OPA_COVER, 0);
+            lv_obj_remove_flag(pip, LV_OBJ_FLAG_CLICKABLE);
+            s_pip[d][i] = pip;
+        }
+    }
+    s_dice_sum = cl_label(s_dice, &ab_font_hanken_30, 0xFFFFFF);
+    lv_obj_align(s_dice_sum, LV_ALIGN_TOP_MID, 0, 282);
+    s_dice_hint = cl_label(s_dice, &ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_align(s_dice_hint, LV_ALIGN_TOP_MID, 0, 326);
+    s_cyc_lbl = cl_label(s_root, &ab_font_hanken_14, 0x34D399);
+    lv_obj_align(s_cyc_lbl, LV_ALIGN_TOP_MID, 0, 376);
+    lv_obj_add_flag(s_cyc_lbl, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void tick_cb(lv_timer_t *)
@@ -170,6 +352,7 @@ static void tick_cb(lv_timer_t *)
         if (lv_display_get_inactive_time(nullptr) >= kAutoLockMs) { ESP_UTILS_LOGI("idle %u s -> lock", (unsigned)(kAutoLockMs / 1000)); show(); }
         return;
     }
+    if (s_cur == kViewTimer) { paint_timer(); }
     if (s_cur != sys::LOCK_USAGE) { push_time(); }
 }
 
@@ -205,9 +388,12 @@ void on_gesture(int dx, int dy, int dt_ms)
         unlock();
     } else if (ax >= kSwipeMin && ax > ay) {
         s_aod_view = false;
-        apply_screen(s_cur + (dx < 0 ? 1 : -1));
+        s_cyc = -1;
+        apply_screen(s_cur >= kScreens ? (int)sys::LOCK_ANALOG : s_cur + (dx < 0 ? 1 : -1));
     } else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) {
-        if (s_cur == sys::LOCK_FACE) {   /* the face reacts, then the lock opens */
+        if (s_cur == kViewDice) { roll_dice(); }
+        else if (s_cur == kViewTimer) { focus::quick_toggle(); paint_timer(); ab_sfx_play(AB_SFX_TICK); }
+        else if (s_cur == sys::LOCK_FACE) {   /* the face reacts, then the lock opens */
             ESP_UTILS_LOGI("lock: tap on face -> smile, unlock");
             ab_lockface_play(AB_ANIM_JOY_HOP);
             if (!s_unlock_tm) {
@@ -226,6 +412,7 @@ void show()
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
     s_locked = true;
     s_aod_view = false;
+    s_cyc = -1;
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     apply_screen(sys::lock_default());
@@ -271,10 +458,12 @@ void on_pwr_short()
     desk::hide();
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
     if (s_locked) {
-        if (s_cur == sys::LOCK_ANALOG) { s_aod_view = false; apply_screen(sys::LOCK_DIGITAL); }
-        else if (s_cur == sys::LOCK_DIGITAL && !s_aod_view && !sys::lock_aod()) { s_aod_view = true; apply_screen(sys::LOCK_DIGITAL); }
-        else { s_aod_view = false; apply_screen(sys::LOCK_ANALOG); }
-        ESP_UTILS_LOGI("PWR short press -> clock cycle: %s", s_cur == sys::LOCK_ANALOG ? "analog" : s_aod_view ? "aod" : "digital");
+        const int base = s_cyc >= 0 ? s_cyc : (s_cur == sys::LOCK_FACE ? 1 : s_cur == kViewTimer ? 2 : s_cur == kViewDice ? 3 : 0);
+        s_cyc = (base + 1) % kCycN;
+        s_aod_view = false;
+        static const int kScr[kCycN] = {-1, sys::LOCK_FACE, kViewTimer, kViewDice};
+        apply_screen(s_cyc == 0 ? (sys::lock_default() == sys::LOCK_DIGITAL ? (int)sys::LOCK_DIGITAL : (int)sys::LOCK_ANALOG) : kScr[s_cyc]);
+        ESP_UTILS_LOGI("PWR short press -> cycle %d/4: %s", s_cyc + 1, s_cyc == 0 ? "reloj" : s_cyc == 1 ? "cara" : s_cyc == 2 ? "temporizador" : "dados");
         ab_sfx_play(AB_SFX_TICK);
     } else {
         ESP_UTILS_LOGI("PWR short press -> lock screen");
@@ -284,6 +473,7 @@ void on_pwr_short()
 }
 #ifdef AB_QEMU
 void sim_time(int h, int m, int s) { s_sim_hms = h * 3600 + m * 60 + s; push_time(); }
+void sim_dice(int a, int b) { s_dv[0] = a; s_dv[1] = b; if (s_cur == kViewDice) { paint_dice(); } }
 #endif
 void on_pwr_long()
 {
@@ -342,6 +532,7 @@ void init(esp_brookesia::systems::phone::Phone *phone)
         lv_obj_align(d, LV_ALIGN_BOTTOM_MID, (i * 2 - (kScreens - 1)) * 9, -24);
         s_dots[i] = d;
     }
+    build_cycle_views();
     s_timer = lv_timer_create(tick_cb, 1000, nullptr);
     power::init();
     ab_pwr_sense_start([]() { on_pwr_short(); });

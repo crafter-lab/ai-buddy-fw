@@ -113,6 +113,8 @@ static ab_mood_t s_base = AB_MOOD_SOFT;
 static int s_ulx, s_uly;                       /* user look offset */
 static ab_clock_style_t s_style = AB_CLOCK_ANALOG;
 static bool s_show_sec, s_aod;
+static uint32_t s_accent = 0x2EE6A6;
+
 static int s_hh = 10, s_mm = 9, s_ss;
 static bool s_time_ok;                         /* false: placeholder instead of a time */
 static uint32_t s_last_tick;
@@ -161,19 +163,22 @@ static lv_obj_t *mk_circle(lv_obj_t *p, int cx, int cy, int r, uint32_t color)
     return o;
 }
 
+/* 0.5.9-c: dial proportions from the v6 sheet 04 (frozen look): 60 ticks (12 bold), white hour and minute hands with a short tail,
+ * accent second hand with a tail, small centre pivot. Sheet radii scaled to the 466 px panel (x1.3). */
 static void build_analog(lv_obj_t *p)
 {
-    static lv_point_precise_t ticks[12][2];
-    const float r = C - 18;
-    for (int i = 0; i < 12; i++) {
-        float a = (i * 30 - 90) * 3.14159265f / 180.0f;
-        ticks[i][0].x = C + (r - 26) * cosf(a); ticks[i][0].y = C + (r - 26) * sinf(a);
-        ticks[i][1].x = C + r * cosf(a);        ticks[i][1].y = C + r * sinf(a);
-        mk_line(p, (i % 3 == 0) ? 5 : 3, lv_color_white(), ticks[i]);
+    static lv_point_precise_t ticks[60][2];
+    const float r = C - 48;
+    for (int i = 0; i < 60; i++) {
+        const bool hr = (i % 5) == 0;
+        const float a = (i * 6 - 90) * 3.14159265f / 180.0f, r0 = hr ? r - 28 : r - 10;
+        ticks[i][0].x = C + r0 * cosf(a); ticks[i][0].y = C + r0 * sinf(a);
+        ticks[i][1].x = C + r * cosf(a);  ticks[i][1].y = C + r * sinf(a);
+        mk_line(p, hr ? 6 : 2, hr ? lv_color_white() : lv_color_hex(0x6B7280), ticks[i]);
     }
     s_hour = mk_line(p, 9, lv_color_white(), s_pts[0]);
     s_min  = mk_line(p, 6, lv_color_white(), s_pts[1]);
-    s_sec  = mk_line(p, 2, lv_color_hex(0xC8C8C8), s_pts[2]);
+    s_sec  = mk_line(p, 3, lv_color_hex(0x2EE6A6), s_pts[2]);
     mk_circle(p, C, C, 9, 0xFFFFFF);
 }
 
@@ -293,9 +298,10 @@ static void apply_analog(void)
         return;
     }
     lv_obj_remove_flag(s_hour, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_min, LV_OBJ_FLAG_HIDDEN);
-    set_hand(s_hour, s_pts[0], (s_hh % 12) * 30.0f + s_mm * 0.5f, 112, 18);
-    set_hand(s_min, s_pts[1], s_mm * 6.0f, 170, 18);
-    set_hand(s_sec, s_pts[2], s_ss * 6.0f, 182, 30);
+    set_hand(s_hour, s_pts[0], (s_hh % 12) * 30.0f + s_mm * 0.5f, 96, 22);
+    set_hand(s_min, s_pts[1], s_mm * 6.0f, 146, 22);
+    lv_obj_set_style_line_color(s_sec, lv_color_hex(s_accent), 0);
+    set_hand(s_sec, s_pts[2], s_ss * 6.0f, 152, 30);
     if (s_show_sec && !s_aod) { lv_obj_remove_flag(s_sec, LV_OBJ_FLAG_HIDDEN); }
     else { lv_obj_add_flag(s_sec, LV_OBJ_FLAG_HIDDEN); }
 }
@@ -364,7 +370,6 @@ static ab_face_style_t s_fstyle = AB_STYLE_V4;
 static int s_skin = -1;                 /* pet index of AB_STYLE_SKIN */
 static const ab_face_backend_t *s_be;   /* optional replacement for the built-in eye canvas (private art, see ab_face_backend.h) */
 void ab_lockface_set_backend(const ab_face_backend_t *be) { s_be = be; }
-static uint32_t s_accent = 0x2EE6A6;
 void ab_lockface_set_accent(uint32_t rgb) { s_accent = rgb; if (s_is_pet && s_canvas) { ab_petface_set_accent(s_canvas, rgb); } }
 uint32_t ab_lockface_accent(void) { return s_accent; }
 

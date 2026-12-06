@@ -1,6 +1,7 @@
 /* Música: round player screen on lv_layer_sys. Tap ⏮ ⏯ ⏭, swipe left/right = previous/next, swipe down = close (keeps playing). */
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include "lvgl.h"
 #include "esp_lib_utils.h"
 #include "ab_music.h"
@@ -9,6 +10,8 @@
 #include "ab_i18n.hpp"
 #include "ab_xz.h"
 
+LV_FONT_DECLARE(ab_font_digits_64)
+LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
 LV_FONT_DECLARE(ab_font_hanken_30)
@@ -21,6 +24,10 @@ static lv_obj_t *s_root, *s_arc, *s_title, *s_by, *s_time, *s_play_lbl, *s_play,
 static lv_timer_t *s_poll, *s_vol_save;
 static uint32_t s_vol_shown_at;   /* 0.5.7: volume readout in the message line for 1.5 s after - / + */
 static lv_point_t s_p0; static uint32_t s_t0; static bool s_drag;
+/* 0.5.9-c, sheet 07 "Volumen": a bezel turn (24 degrees = 5 %) shows a tick ring with the level for 1.5 s */
+static lv_obj_t *s_vol, *s_vol_ticks, *s_vol_num, *s_vol_pct, *s_vol_hd, *s_vol_sub, *s_vol_lim;
+static float s_ang_last, s_ang_acc, s_ang_total; static bool s_bezel, s_bezel_moved;
+static constexpr int kStepDeg = 24, kBezelMin = 150, kTicks = 45;
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 
@@ -38,9 +45,14 @@ static void refresh()
     lv_bar_set_value(s_arc, len ? (int)(1000LL * pos / len) : 0, LV_ANIM_OFF);
     lv_label_set_text(s_play_lbl, on ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     const int e = ab_music_error();
-    if (s_vol_shown_at && lv_tick_elaps(s_vol_shown_at) < 1500) {
-        lv_label_set_text_fmt(s_msg, tr(T_M_VOLUME_FMT), ab_xz_volume());
-        lv_obj_set_style_text_color(s_msg, lv_color_hex(sys::accent()), 0);
+    const bool vol_on = s_vol_shown_at && lv_tick_elaps(s_vol_shown_at) < 1500;
+    if (vol_on) {
+        lv_label_set_text_fmt(s_vol_num, "%d", ab_xz_volume());
+        lv_obj_remove_flag(s_vol, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_invalidate(s_vol_ticks);
+    } else { lv_obj_add_flag(s_vol, LV_OBJ_FLAG_HIDDEN); }
+    if (vol_on) {
+        lv_label_set_text(s_msg, "");
     } else if (ab_music_voice_paused()) {   /* 0.5.7: xiaozhi has the speaker; the tune resumes by itself afterwards */
         lv_label_set_text(s_msg, tr(T_M_VOICE_PAUSE));
         lv_obj_set_style_text_color(s_msg, lv_color_hex(0xFCD34D), 0);
@@ -91,24 +103,60 @@ void volume_step(int dir)
     }
     if (visible()) { refresh(); }
 }
-static lv_obj_t *small_btn(int cx, int cy, const char *txt, int dir)
+static void draw_vol_ticks(lv_event_t *e)   /* 45 ticks over 270 degrees from 7:30 o'clock, the level lit in the accent */
 {
-    lv_obj_t *b = lv_obj_create(s_root);
-    lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, 48, 48);
-    lv_obj_set_pos(b, cx - 24, cy - 24);
-    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_20, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(b, 8);
-    lv_obj_add_event_cb(b, [](lv_event_t *e) { volume_step((int)(intptr_t)lv_event_get_user_data(e)); }, LV_EVENT_CLICKED, (void *)(intptr_t)dir);
-    lv_obj_t *l = lv_label_create(b);
-    lv_label_set_text(l, txt);
-    lv_obj_set_style_text_font(l, &ab_font_hanken_22, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_center(l);
-    return b;
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l);
+    l.width = 4; l.round_start = 1; l.round_end = 1;
+    const int lit = ab_xz_volume() * kTicks / 100;
+    for (int i = 0; i < kTicks; i++) {
+        const int32_t ang = 135 + i * 6;
+        const int32_t sn = lv_trigo_sin(ang), cs = lv_trigo_cos(ang);
+        const int r1 = (i == lit - 1) ? 188 : 196, r2 = 212;
+        l.p1.x = 233 + (cs * r1 >> LV_TRIGO_SHIFT); l.p1.y = 233 + (sn * r1 >> LV_TRIGO_SHIFT);
+        l.p2.x = 233 + (cs * r2 >> LV_TRIGO_SHIFT); l.p2.y = 233 + (sn * r2 >> LV_TRIGO_SHIFT);
+        l.color = lv_color_hex(i < lit ? sys::accent() : 0x333333);
+        lv_draw_line(layer, &l);
+    }
+}
+static lv_obj_t *vlabel(const lv_font_t *f, uint32_t col)
+{
+    lv_obj_t *l = lv_label_create(s_vol);
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(col), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    return l;
+}
+static void build_vol()
+{
+    s_vol = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_vol);
+    lv_obj_set_size(s_vol, 466, 466);
+    lv_obj_set_style_bg_color(s_vol, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_vol, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_vol, LV_OBJ_FLAG_CLICKABLE);
+    s_vol_ticks = lv_obj_create(s_vol);
+    lv_obj_remove_style_all(s_vol_ticks);
+    lv_obj_set_size(s_vol_ticks, 466, 466);
+    lv_obj_remove_flag(s_vol_ticks, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_vol_ticks, draw_vol_ticks, LV_EVENT_DRAW_MAIN_END, nullptr);
+    s_vol_hd = vlabel(&ab_font_hanken_14, 0x9CA3AF);
+    lv_obj_set_style_text_letter_space(s_vol_hd, 2, 0);
+    lv_label_set_text(s_vol_hd, tr(T_M_VOL_HD));
+    lv_obj_align(s_vol_hd, LV_ALIGN_TOP_MID, 0, 150);
+    s_vol_num = vlabel(&ab_font_digits_64, 0xFFFFFF);
+    lv_label_set_text(s_vol_num, "70");
+    lv_obj_align(s_vol_num, LV_ALIGN_CENTER, -22, -6);
+    s_vol_pct = vlabel(&ab_font_hanken_30, 0xFFFFFF);
+    lv_label_set_text(s_vol_pct, "%");
+    lv_obj_align_to(s_vol_pct, s_vol_num, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -8);
+    s_vol_sub = vlabel(&ab_font_hanken_14, 0x9CA3AF);
+    lv_label_set_text(s_vol_sub, tr(T_M_VOL_SUB));
+    lv_obj_align(s_vol_sub, LV_ALIGN_CENTER, 0, 52);
+    s_vol_lim = vlabel(&ab_font_hanken_14, 0x6B7280);
+    lv_label_set_text(s_vol_lim, tr(T_M_VOL_LIM));
+    lv_obj_align(s_vol_lim, LV_ALIGN_CENTER, 0, 104);
+    lv_obj_add_flag(s_vol, LV_OBJ_FLAG_HIDDEN);
 }
 
 void hide()
@@ -127,14 +175,33 @@ void on_gesture(int dx, int dy, int dt_ms)
     else if (ax >= kSwipeMin && ax > ay) { ab_music_next(dx < 0 ? 1 : -1); refresh(); }
 }
 
+static float angle_of(const lv_point_t &p) { return atan2f((float)(p.y - 233), (float)(p.x - 233)) * 180.0f / 3.14159265f; }
+static void bezel_track(const lv_point_t &p)
+{
+    const float a = angle_of(p);
+    float d = a - s_ang_last;
+    if (d > 180) { d -= 360; } else if (d < -180) { d += 360; }
+    s_ang_last = a; s_ang_acc += d; s_ang_total += d;
+    while (s_ang_acc >= kStepDeg) { s_ang_acc -= kStepDeg; s_bezel_moved = true; volume_step(+1); }    /* clockwise = louder */
+    while (s_ang_acc <= -kStepDeg) { s_ang_acc += kStepDeg; s_bezel_moved = true; volume_step(-1); }
+}
 static void on_input(lv_event_t *e)
 {
     lv_indev_t *in = lv_indev_active();
     if (!in) { return; }
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) { lv_indev_get_point(in, &s_p0); s_t0 = lv_tick_get(); s_drag = true; return; }
-    if (!s_drag) { return; }
-    s_drag = false;
     lv_point_t p; lv_indev_get_point(in, &p);
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        s_p0 = p; s_t0 = lv_tick_get(); s_drag = true;
+        const int rx = p.x - 233, ry = p.y - 233;
+        s_bezel = (rx * rx + ry * ry) >= kBezelMin * kBezelMin;
+        s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
+        return;
+    }
+    if (!s_drag) { return; }
+    if (code == LV_EVENT_PRESSING) { if (s_bezel) { bezel_track(p); } return; }
+    s_drag = false;
+    if (s_bezel) { bezel_track(p); if (s_bezel_moved) { return; } }   /* a turn is not a swipe; a straight swipe from the rim still is */
     on_gesture(p.x - s_p0.x, p.y - s_p0.y, (int)lv_tick_elaps(s_t0));
 }
 
@@ -148,6 +215,7 @@ void init()
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSING, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
 
     s_arc = lv_bar_create(s_root);   /* progress (LV_USE_ARC is off to keep the image small) */
@@ -195,8 +263,6 @@ void init()
         lv_obj_set_pos(s_bars[b], 233 - 34 + b * 14, 318);
     }
 
-    small_btn(150, 306, "-", -1);   /* 0.5.7: volume, flanking the level bars */
-    small_btn(316, 306, "+", 1);
 
     s_time = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_time, &ab_font_hanken_16, 0);
@@ -209,6 +275,7 @@ void init()
     lv_obj_align(s_msg, LV_ALIGN_TOP_MID, 0, 378);
     lv_label_set_text(s_msg, "");
 
+    build_vol();
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_poll = lv_timer_create([](lv_timer_t *) { if (visible()) { refresh(); } }, 200, nullptr);
 }

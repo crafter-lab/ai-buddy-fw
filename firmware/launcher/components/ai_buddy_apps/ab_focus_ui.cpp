@@ -1,6 +1,7 @@
 /* ai-buddy 0.5.7: Focus + Respiración (see ab_focus_ui.hpp). Project code. */
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include "lvgl.h"
 #ifdef ESP_UTILS_LOG_TAG
 #   undef ESP_UTILS_LOG_TAG
@@ -16,6 +17,8 @@ LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
 LV_FONT_DECLARE(ab_font_hanken_30)
 LV_FONT_DECLARE(ab_font_digits_150)
+LV_FONT_DECLARE(ab_font_digits_64)
+LV_FONT_DECLARE(ab_font_hanken_14)
 
 namespace ai_buddy::focus {
 
@@ -23,7 +26,7 @@ enum St : int { SET, PREP, RUN, PAUSE, DONE };
 struct Pattern { int name; uint8_t ph[4]; };   /* seconds: inhale, hold, exhale, hold */
 static const Pattern kPat[] = { {T_F_P478, {4, 7, 8, 0}}, {T_F_PBOX, {4, 4, 4, 4}}, {T_F_PCOH, {5, 0, 5, 0}} };
 static constexpr int kPatN = 3;
-static constexpr int kSwipeMin = 70, kTapMax = 20;
+static constexpr int kSwipeMin = 70, kTapMax = 20, kStepDeg = 24, kBezelMin = 150;
 static constexpr uint32_t kAmber = 0xF59E0B, kText = 0xF5F5F7, kDim = 0x9CA3AF, kTrack = 0x262626;
 static constexpr int kR0 = 64, kR1 = 146;      /* breathing circle radius range */
 
@@ -33,6 +36,9 @@ static int s_mode = FOCUS, s_st = SET, s_min_focus = 25, s_min_breath = 3, s_pat
 static uint32_t s_acc_ms, s_since, s_total_ms;
 static float s_frac = -1.0f; static uint32_t s_ring_col; static bool s_ticks;
 static lv_point_t s_p0; static bool s_drag;
+static lv_obj_t *s_foot;                       /* 0.5.9-c: footer line of the sheet-05 screens */
+static bool s_wave;                            /* 0.5.9-c: draw the "aviso sonoro" mark on the completed screen */
+static float s_ang_last, s_ang_acc, s_ang_total; static bool s_bezel, s_bezel_moved, s_hold_done; static uint32_t s_t0;
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 int mode() { return s_mode; }
@@ -55,6 +61,16 @@ static void draw_ring(lv_event_t *e)
             lv_draw_line(layer, &l);
         }
         return;
+    }
+    if (s_wave) {   /* sheet 05 "Aviso sonoro": a dot with two arcs on each side, accent */
+        lv_draw_arc_dsc_t w; lv_draw_arc_dsc_init(&w);
+        w.center.x = 233; w.center.y = 112; w.color = lv_color_hex(sys::accent()); w.rounded = 1;
+        w.radius = 4; w.width = 8; w.start_angle = 0; w.end_angle = 360; lv_draw_arc(layer, &w);
+        for (int k = 0; k < 2; k++) {
+            w.radius = 16 + 11 * k; w.width = 3;
+            w.start_angle = 330; w.end_angle = 30; lv_draw_arc(layer, &w);
+            w.start_angle = 150; w.end_angle = 210; lv_draw_arc(layer, &w);
+        }
     }
     if (s_frac < 0.0f) { return; }
     lv_draw_arc_dsc_t d; lv_draw_arc_dsc_init(&d);
@@ -123,8 +139,18 @@ static void paint()
     char b[48];
     const bool set = s_st == SET, run = s_st == RUN, pause = s_st == PAUSE, done = s_st == DONE;
     const bool breath = s_mode == BREATH;
-    show(s_minus, set); show(s_plus, set);
-    show(s_go, set || pause || done); show(s_go2, pause);
+    const bool fc = !breath;   /* 0.5.9-c: the Focus screens follow vision sheet 05 (no pills: bezel, tap, hold) */
+    show(s_minus, set && breath); show(s_plus, set && breath);
+    show(s_go, breath && (set || pause || done)); show(s_go2, breath && pause);
+    show(s_foot, fc && done);
+    s_wave = fc && done;
+    lv_obj_set_style_text_font(s_big, fc ? &ab_font_digits_64 : &ab_font_digits_150, 0);
+    lv_obj_set_style_text_color(s_big, lv_color_hex(fc && pause ? 0xD1D5DB : kText), 0);
+    lv_obj_set_style_text_font(s_sub, &ab_font_hanken_30, 0);
+    lv_obj_set_style_text_color(s_sub, lv_color_hex(kText), 0);
+    lv_obj_set_style_text_font(s_small, fc ? &ab_font_hanken_14 : &ab_font_hanken_16, 0);
+    lv_obj_set_style_text_color(s_small, lv_color_hex(kDim), 0);
+    lv_obj_set_style_text_letter_space(s_hd, fc ? 2 : 0, 0);
     show(s_chip, set && breath);
     show(s_circle, breath && (run || pause));
     s_ticks = set && !breath;
@@ -138,9 +164,15 @@ static void paint()
         lv_label_set_text(s_go_lbl, tr(T_F_START));
         lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 340);
         if (!breath) {
-            lv_label_set_text(s_hd, tr(T_R_FOCUS));
-            lv_label_set_text_fmt(s_big, "%d", s_min_focus);
-            lv_label_set_text(s_sub, tr(T_F_MIN));
+            lv_label_set_text(s_hd, tr(T_F_ADJ_HD));
+            lv_label_set_text_fmt(s_big, "%d:00", s_min_focus);
+            lv_label_set_text(s_sub, tr(T_F_RANGE));
+            lv_obj_set_style_text_font(s_sub, &ab_font_hanken_16, 0);
+            lv_obj_set_style_text_color(s_sub, lv_color_hex(sys::accent()), 0);
+            lv_label_set_text(s_small, tr(T_F_ADJ_HINT));
+            lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -14);
+            lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 44);
+            lv_obj_align(s_small, LV_ALIGN_CENTER, 0, 74);
         } else {
             lv_label_set_text(s_hd, tr(T_R_BREATH));
             lv_label_set_text(s_chip_lbl, tr(kPat[s_pat].name));
@@ -159,17 +191,23 @@ static void paint()
         const uint32_t e = elapsed(), left = e < s_total_ms ? s_total_ms - e : 0;
         s_frac = s_total_ms ? (float)left / (float)s_total_ms : 0.0f;
         s_ring_col = pause ? kAmber : sys::accent();
-        lv_label_set_text(s_hd, tr(pause ? T_F_PAUSED : T_F_FOCUSING));
-        if (pause) { lv_obj_set_style_text_color(s_hd, lv_color_hex(kAmber), 0); }
-        lv_label_set_text_fmt(s_big, "%u", (unsigned)((left + 999) / 1000 / 60));
-        fmt_mmss(b, sizeof b, left); lv_label_set_text(s_sub, b);
-        lv_label_set_text(s_small, pause ? "" : tr(T_F_TAP_PAUSE));
-        if (pause) {   /* keep both pills inside the ring (inner edge y 431 at the bottom, ~414 at x +-80) */
-            lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -44);
-            lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 36);
-            lv_label_set_text(s_go_lbl, tr(T_F_RESUME)); lv_obj_align(s_go, LV_ALIGN_TOP_MID, 0, 298);
-            lv_label_set_text(s_go2_lbl, tr(T_F_END)); lv_obj_align(s_go2, LV_ALIGN_TOP_MID, 0, 356);
+        lv_label_set_text(s_hd, tr(pause ? T_F_PAUSED_HD : T_F_FOCUS_HD));
+        lv_obj_set_style_text_color(s_hd, lv_color_hex(pause ? kAmber : sys::accent()), 0);
+        fmt_mmss(b, sizeof b, left); lv_label_set_text(s_big, b);
+        lv_obj_set_style_text_font(s_sub, &ab_font_hanken_14, 0);
+        if (!pause) {
+            char t[16]; fmt_mmss(t, sizeof t, s_total_ms);
+            lv_label_set_text_fmt(s_sub, tr(T_F_OF_FMT), t);
+            lv_obj_set_style_text_color(s_sub, lv_color_hex(kDim), 0);
+            lv_label_set_text(s_small, tr(T_F_RUN_HINT));
+        } else {
+            lv_label_set_text(s_sub, tr(T_F_PAUSE_TAP));
+            lv_obj_set_style_text_color(s_sub, lv_color_hex(sys::accent()), 0);
+            lv_label_set_text(s_small, tr(T_F_PAUSE_HOLD));
         }
+        lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -14);
+        lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 46);
+        lv_obj_align(s_small, LV_ALIGN_CENTER, 0, 72);
     } else if (breath && (run || pause)) {
         const uint32_t e = elapsed(), left = e < s_total_ms ? s_total_ms - e : 0;
         const Pattern &p = kPat[s_pat];
@@ -208,9 +246,18 @@ static void paint()
         lv_obj_align(s_small, LV_ALIGN_CENTER, 0, 92);
         lv_label_set_text(s_hd, tr(T_F_SUMMARY));
         s_frac = 1.0f; s_ring_col = sys::accent();
-        if (!breath) {
-            lv_label_set_text_fmt(s_big, "%u", (unsigned)(s_total_ms / 60000));
-            lv_label_set_text(s_sub, tr(T_F_DONE));
+        if (!breath) {   /* sheet 05 "Aviso sonoro": 00:00, banner, chime note, tap = new session */
+            lv_label_set_text(s_hd, "");
+            lv_label_set_text(s_big, "00:00");
+            lv_label_set_text(s_sub, tr(T_F_DONE_BANG));
+            lv_obj_set_style_text_font(s_sub, &ab_font_hanken_16, 0);
+            lv_obj_set_style_text_color(s_sub, lv_color_hex(sys::accent()), 0);
+            lv_label_set_text(s_small, tr(T_F_DONE_SND));
+            lv_label_set_text(s_foot, tr(T_F_NEW_TAP));
+            lv_obj_align(s_big, LV_ALIGN_CENTER, 0, -10);
+            lv_obj_align(s_sub, LV_ALIGN_CENTER, 0, 48);
+            lv_obj_align(s_small, LV_ALIGN_CENTER, 0, 76);
+            lv_obj_align(s_foot, LV_ALIGN_CENTER, 0, 100);
         } else {
             lv_label_set_text_fmt(s_big, "%d", s_breaths);
             lv_label_set_text(s_sub, tr(T_F_WELL_DONE));
@@ -234,6 +281,9 @@ static void finish()
 
 static void tick_cb(lv_timer_t *)
 {
+    if (s_drag && !s_hold_done && s_mode == FOCUS && s_st == PAUSE && lv_tick_elaps(s_t0) >= 1000) {   /* sheet 05: hold 1 s while paused = restart at the set time */
+        s_hold_done = true; s_st = SET; s_acc_ms = 0; ab_sfx_play(AB_SFX_BACK); paint(); return;
+    }
     if (s_st == PREP && elapsed() >= 3000) { s_st = RUN; s_acc_ms = 0; s_since = lv_tick_get(); s_phase = -1; }
     if (s_st == RUN && elapsed() >= s_total_ms) { finish(); return; }
     if (visible() && (s_st == RUN || s_st == PREP)) { paint(); }
@@ -267,16 +317,44 @@ void on_gesture(int dx, int dy, int dt_ms)
     if (!visible()) { return; }
     const int ax = std::abs(dx), ay = std::abs(dy);
     if (dy >= kSwipeMin && ay > ax) { hide(); }
-    else if (ax < kTapMax && ay < kTapMax) { toggle_pause(); }   /* tap on the dial */
+    else if (ax < kTapMax && ay < kTapMax) {   /* tap on the dial */
+        if (s_mode == FOCUS) {
+            if (s_st == SET) { start(); } else if (s_st == DONE) { s_st = SET; paint(); } else { toggle_pause(); }
+        } else { toggle_pause(); }
+    }
+}
+static float angle_of(const lv_point_t &p) { return atan2f((float)(p.y - 233), (float)(p.x - 233)) * 180.0f / 3.14159265f; }
+static void bezel_track(const lv_point_t &p)
+{
+    const float a = angle_of(p);
+    float d = a - s_ang_last;
+    if (d > 180) { d -= 360; } else if (d < -180) { d += 360; }
+    s_ang_last = a; s_ang_acc += d; s_ang_total += d;
+    while (s_ang_acc >= kStepDeg) { s_ang_acc -= kStepDeg; s_bezel_moved = true; step(+1); }    /* clockwise = longer */
+    while (s_ang_acc <= -kStepDeg) { s_ang_acc += kStepDeg; s_bezel_moved = true; step(-1); }
 }
 static void on_input(lv_event_t *e)
 {
     lv_indev_t *in = lv_indev_active();
     if (!in) { return; }
-    if (lv_event_get_code(e) == LV_EVENT_PRESSED) { lv_indev_get_point(in, &s_p0); s_drag = true; return; }
-    if (!s_drag) { return; }
-    s_drag = false;
     lv_point_t p; lv_indev_get_point(in, &p);
+    const lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) {
+        s_p0 = p; s_drag = true; s_t0 = lv_tick_get(); s_hold_done = false;
+        const int rx = p.x - 233, ry = p.y - 233;
+        s_bezel = s_st == SET && s_mode == FOCUS && (rx * rx + ry * ry) >= kBezelMin * kBezelMin;   /* sheet 05: 24 degrees of the bezel = 1 min */
+        s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
+        return;
+    }
+    if (!s_drag) { return; }
+    if (code == LV_EVENT_PRESSING) { if (s_bezel) { bezel_track(p); } return; }
+    s_drag = false;
+    if (s_hold_done) { return; }
+    if (s_bezel) {
+        bezel_track(p);
+        const int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
+        if (s_bezel_moved || std::fabs(s_ang_total) >= kStepDeg * 0.5f || dx * dx + dy * dy >= kTapMax * kTapMax) { return; }
+    }
     on_gesture(p.x - s_p0.x, p.y - s_p0.y, 0);
 }
 
@@ -292,6 +370,7 @@ void init()
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSING, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
 
     s_ring = lv_obj_create(s_root);
@@ -314,6 +393,7 @@ void init()
     s_big = label(&ab_font_digits_150, kText);
     s_sub = label(&ab_font_hanken_30, kText);
     s_small = label(&ab_font_hanken_16, kDim);
+    s_foot = label(&ab_font_hanken_14, kText);
 
     s_minus = round_btn(92, "-", [](lv_event_t *) { step(-1); });
     s_plus = round_btn(374, "+", [](lv_event_t *) { step(1); });
@@ -353,6 +433,26 @@ void hide()
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     if (s_mode == BREATH && (s_st == RUN || s_st == PREP || s_st == PAUSE)) { s_st = SET; }   /* breathing needs the screen */
     if (s_st == DONE) { s_st = SET; }
+}
+
+bool quick_info(int *st, uint32_t *left_ms, uint32_t *total_ms)
+{
+    if (s_mode == BREATH && s_st != SET) { *st = 0; *left_ms = (uint32_t)s_min_focus * 60000u; *total_ms = *left_ms; return false; }   /* a breathing session owns the module */
+    if (s_st == RUN || s_st == PAUSE) {
+        const uint32_t e = elapsed();
+        *st = s_st == RUN ? 1 : 2; *total_ms = s_total_ms; *left_ms = e < s_total_ms ? s_total_ms - e : 0;
+        return true;
+    }
+    *st = s_st == DONE && s_mode == FOCUS ? 3 : 0;
+    *total_ms = (uint32_t)s_min_focus * 60000u; *left_ms = *st == 3 ? 0 : *total_ms;
+    return s_st == DONE && s_mode == FOCUS;
+}
+void quick_toggle()
+{
+    if (s_mode == BREATH && s_st != SET) { return; }
+    if (s_st == RUN || s_st == PAUSE) { toggle_pause(); return; }
+    if (s_st == DONE) { s_st = SET; return; }
+    s_mode = FOCUS; start();
 }
 
 void on_boot() { if (s_st == RUN || s_st == PAUSE) { toggle_pause(); } else if (s_st == SET) { start(); } }
