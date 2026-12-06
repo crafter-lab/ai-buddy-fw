@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_mac.h"
@@ -13,12 +15,17 @@
 #include "ab_hub_hook.h"
 #include "ab_escuchar_ble.h"
 #include "ab_remote_hook.h"
+#include "ab_sys_c.h"
 
 static const char *TAG = "AbHub";
 static ab_link_t s_l;
 static SemaphoreHandle_t s_mx;
 static volatile int s_ev = AB_HUB_OFF;   /* sticky link outcome shown on the pairing screen */
 static int s_mode, s_we_enabled;
+/* 0.6.2-a: approval asks from the Mac, handed to the UI thread through a small mailbox (spinlock, no LVGL here) */
+static portMUX_TYPE s_ask_mux = portMUX_INITIALIZER_UNLOCKED;
+static ab_hub_ask_t s_ask_box; static volatile int s_ask_flag;
+static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
 
@@ -60,14 +67,35 @@ static void cb_event(void *u, ab_link_ev_t ev)
     case AB_EV_PAIR_SAS: s_ev = AB_HUB_SAS; ESP_LOGI(TAG, "pairing: step 3 numbers ready (pair3 received, pair4 sent), waiting for the dial"); break;
     case AB_EV_PAIRED: s_ev = AB_HUB_PAIRED; ESP_LOGI(TAG, "pairing: step 5 paired (numbers matched, key derived, pair5 sent)"); break;
     case AB_EV_PAIR_FAILED: s_ev = AB_HUB_FAILED; ESP_LOGW(TAG, "pairing: failed (wrong numbers or bad message)"); break;
-    case AB_EV_SESSION_UP: s_ev = AB_HUB_SESSION; ESP_LOGI(TAG, "session up"); break;
+    case AB_EV_SESSION_UP: s_ev = AB_HUB_SESSION; s_need_state = 1; ESP_LOGI(TAG, "session up"); break;
     case AB_EV_AUTH_FAILED: s_ev = AB_HUB_LINKED; ESP_LOGW(TAG, "session: auth failed"); break;
     default: break;
     }
 }
+static void copy_kv(char *dst, size_t cap, const ab_kv_t *kv, int n, const char *k)
+{
+    const char *v = ab_kv_get(kv, n, k);
+    snprintf(dst, cap, "%s", v ? v : "");
+}
 static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
 {
     (void)u;
+    if (!strcmp(type, "ask")) {   /* 0.6.2-a: Aprobar overlay; the Mac never acts without an authenticated answer ok=1 */
+        ab_hub_ask_t a; memset(&a, 0, sizeof a);
+        copy_kv(a.id, sizeof a.id, kv, n, "id"); copy_kv(a.agent, sizeof a.agent, kv, n, "a");
+        copy_kv(a.title, sizeof a.title, kv, n, "title"); copy_kv(a.body, sizeof a.body, kv, n, "body");
+        if (!a.id[0]) { return; }
+        portENTER_CRITICAL(&s_ask_mux); s_ask_box = a; s_ask_flag = AB_HUB_ASK_NEW; portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "ask received (approval card shown)");
+        return;
+    }
+    if (!strcmp(type, "cancel")) {
+        ab_hub_ask_t a; memset(&a, 0, sizeof a);
+        copy_kv(a.id, sizeof a.id, kv, n, "id");
+        portENTER_CRITICAL(&s_ask_mux); s_ask_box = a; s_ask_flag = AB_HUB_ASK_CANCEL; portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "ask cancelled by the Mac");
+        return;
+    }
     if (!strcmp(type, "rc")) {   /* Mando from the Mac: k = up..play_pause, same order as ab_rc_action_t from AB_RC_UP */
         static const char *const kKeys[] = {"up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"};
         const char *k = ab_kv_get(kv, n, "k");
@@ -142,15 +170,60 @@ static int op_state(void)
 }
 static uint32_t op_pin(void) { ab_esc_ble_status_t st; ab_escuchar_ble_status(&st); return st.passkey_active ? st.passkey : 0; }
 static int op_paired(void) { return s_l.paired; }
+static int op_ask_poll(ab_hub_ask_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int f = s_ask_flag;
+    if (f && out) { *out = s_ask_box; }
+    s_ask_flag = AB_HUB_ASK_NONE;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return f;
+}
+static void op_answer(const char *id, int ok)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_send(&s_l, "answer", "id", id, "ok", ok ? "1" : "0", NULL);
+    xSemaphoreGive(s_mx);
+    ESP_LOGI(TAG, "answer %s %s", ok ? "allow" : "deny", r == 0 ? "sent" : "NOT sent (no session)");
+}
+static void send_state(void)
+{
+    int p = -1; bool chg = false;
+    if (!ab_sys_battery(&p, &chg)) { p = -1; }
+    char ps[8]; snprintf(ps, sizeof ps, "%d", p);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (ab_link_session_up(&s_l)) { ab_link_send(&s_l, "bat", "p", ps, "chg", chg ? "1" : "0", NULL); }
+    xSemaphoreGive(s_mx);
+}
+/* 0.6.2-a: while a Mac is paired, keep the hub reachable so the Mac app reconnects by itself (after a reboot or a drop),
+ * and report the battery every 60 s while the session is up. Mando (BLE HID) and an Escuchar recording keep priority. */
+static void hub_task(void *arg)
+{
+    (void)arg;
+    int sec = 0;
+    vTaskDelay(pdMS_TO_TICKS(6000));   /* let the UI and Wi-Fi settle after boot */
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000)); sec++;
+        if (s_need_state || (sec % 60) == 0) { s_need_state = 0; send_state(); }
+        if ((sec % 5) != 0 || !s_l.paired || s_mode) { continue; }
+        ab_esc_ble_status_t st; ab_escuchar_ble_status(&st);
+        if (st.connected || st.advertising || !ab_escuchar_ble_is_enabled()) { continue; }
+        const ab_remote_ops_t *ro = ab_remote_ops();
+        const ab_rmt_state_t rs = (ro && ro->state) ? ro->state() : AB_RMT_OFF;
+        if (rs == AB_RMT_ADV || rs == AB_RMT_CONNECTED) { continue; }   /* Mando in use */
+        ESP_LOGI(TAG, "paired Mac not connected: advertising so it can reconnect");
+        ab_escuchar_ble_start();
+    }
+}
 
 void ab_hub_register(void)
 {
-    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired };
+    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.1-b", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.2-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {
@@ -164,5 +237,6 @@ void ab_hub_register(void)
     memset(&st, 0, sizeof st);
     ab_escuchar_ble_set_hub(on_rx, on_conn);
     ab_hub_set_ops(&kOps);
+    xTaskCreate(hub_task, "ab_hub", 4096, NULL, 3, NULL);
     ESP_LOGI(TAG, "hub link v%d ready (%s)", AB_LINK_VERSION, s_l.paired ? "paired" : "not paired");
 }

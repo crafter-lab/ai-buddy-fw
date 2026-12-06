@@ -18,12 +18,17 @@ typedef enum {
     AB_HUB_SESSION,   /* authenticated session with the paired Mac */
     AB_HUB_DROPPED,   /* the Mac's link dropped before pairing finished (PIN not typed in time, or the Mac left) */
 } ab_hub_state_t;
+/* 0.6.2-a: an approval request from the Mac (hub/PROTOCOL.md `ask`), short text only. */
+typedef struct { char id[17]; char agent[25]; char title[100]; char body[100]; } ab_hub_ask_t;
+enum { AB_HUB_ASK_NONE = 0, AB_HUB_ASK_NEW = 1, AB_HUB_ASK_CANCEL = 2 };
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
     int (*state)(void);                   /* ab_hub_state_t */
     uint32_t (*pin)(void);                /* Bluetooth PIN while AB_HUB_PIN, else 0 */
     int (*paired)(void);                  /* a Mac is remembered */
+    int (*ask_poll)(ab_hub_ask_t *out);   /* 0.6.2-a, UI thread: AB_HUB_ASK_NEW (out filled), AB_HUB_ASK_CANCEL (out->id) or NONE */
+    void (*answer)(const char *id, int ok);  /* 0.6.2-a: only from a physical tap on the device; ok 0 = denied / timed out */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);
