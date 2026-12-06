@@ -7,6 +7,7 @@
 #ifdef AB_QEMU
 static ab_esc_ble_status_t s_qst = { .enabled = true, .mtu = 247 };
 void ab_escuchar_ble_set_callbacks(ab_esc_ble_rx_line_cb_t rx_cb, ab_esc_ble_link_cb_t link_cb) { (void)rx_cb; (void)link_cb; }
+void ab_escuchar_ble_set_hub(ab_esc_ble_hub_rx_cb_t rx, ab_esc_ble_hub_conn_cb_t conn) { (void)rx; (void)conn; }
 void ab_escuchar_ble_set_enabled(bool en) { s_qst.enabled = en; }
 bool ab_escuchar_ble_is_enabled(void) { return s_qst.enabled; }
 bool ab_escuchar_ble_start(void) { if (!s_qst.enabled) return false; s_qst.running = true; s_qst.advertising = true; return true; }
@@ -75,6 +76,8 @@ static uint8_t s_own_addr_type;
 static uint16_t s_val_omi_data, s_val_nus_tx;
 static ab_esc_ble_rx_line_cb_t s_rx_cb;
 static ab_esc_ble_link_cb_t s_link_cb;
+static ab_esc_ble_hub_rx_cb_t s_hub_rx;
+static ab_esc_ble_hub_conn_cb_t s_hub_conn;
 static char s_rx_line[256];
 static int s_rx_len;
 
@@ -128,7 +131,9 @@ static int gatt_nus_rx_access(uint16_t conn_handle, uint16_t attr_handle,
                 if (s_rx_len > 0) {
                     s_rx_line[s_rx_len] = 0;
                     ab_esc_ble_rx_line_cb_t cb = s_rx_cb;
-                    if (cb) cb(s_rx_line);
+                    ab_esc_ble_hub_rx_cb_t hub = s_hub_rx;
+                    if (s_rx_line[0] == '@' && hub) hub(s_rx_line);   /* 0.6.1: hub link line */
+                    else if (cb) cb(s_rx_line);
                     s_rx_len = 0;
                 }
             } else if (s_rx_len < (int)sizeof(s_rx_line) - 1) {
@@ -232,6 +237,8 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         {
             ab_esc_ble_link_cb_t cb = s_link_cb;
             if (cb) cb(false, false, false);
+            ab_esc_ble_hub_conn_cb_t hc = s_hub_conn;
+            if (hc) hc(false);
         }
         if (s_want_adv) start_adv();
         return 0;
@@ -420,6 +427,7 @@ void ab_escuchar_ble_set_callbacks(ab_esc_ble_rx_line_cb_t rx_cb, ab_esc_ble_lin
     s_link_cb = link_cb;
 }
 
+void ab_escuchar_ble_set_hub(ab_esc_ble_hub_rx_cb_t rx, ab_esc_ble_hub_conn_cb_t conn) { s_hub_rx = rx; s_hub_conn = conn; }
 void ab_escuchar_ble_set_enabled(bool en) { s_enabled = en; }
 bool ab_escuchar_ble_is_enabled(void) { return s_enabled; }
 

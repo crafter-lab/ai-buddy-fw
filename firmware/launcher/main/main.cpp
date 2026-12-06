@@ -89,6 +89,9 @@ static void ab_co5300_rounder_cb(lv_event_t *e)
 }
 #endif
 
+#ifdef AB_HUB_LINK
+extern "C" void ab_hub_register(void);     /* link/ab_hub_dev.c: hub link v1, device role (Desktop > Emparejar Mac) */
+#endif
 #ifdef AB_REMOTE
 extern "C" void ab_remote_register(void);   /* remote/ab_remote_esp.c: Mando backend (BLE HID for the HY300) */
 #endif
@@ -188,6 +191,9 @@ extern "C" void app_main(void)
     ab_escuchar_init();
 #ifdef AB_REMOTE
     ab_remote_register();
+#endif
+#ifdef AB_HUB_LINK
+    ab_hub_register();
 #endif
     ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 

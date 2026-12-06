@@ -2,8 +2,10 @@ set(MAIN_SRCS main.cpp)
 # Phase 2 (branch phase2/hub), both OFF by default so release builds and the factory bin do not change:
 #   -DAB_HUB_LINK=1  hub link v1 core (link/, protocol in hub/PROTOCOL.md)
 #   -DAB_REMOTE=1    remote control for the projector: BLE HID + optional IR (remote/, see remote/REMOTE.md)
+# 0.6.1: the hub link is ON by default (Desktop > Emparejar Mac pairs over the Escuchar Nordic UART). -DAB_HUB_LINK=OFF drops it.
+option(AB_HUB_LINK "Hub link v1 to the AI Buddy Mac app (pairing + session over BLE NUS)" ON)
 if(AB_HUB_LINK)
-    list(APPEND MAIN_SRCS link/ab_link.c link/ab_crypto.c)
+    list(APPEND MAIN_SRCS link/ab_link.c link/ab_crypto.c link/ab_hub_dev.c)
 endif()
 # 0.6.0-d: the remote is ON by default (size + heap gates pass; it runs only while Mando is open). -DAB_REMOTE=OFF drops it.
 option(AB_REMOTE "Projector remote (Mando): BLE HID for the HY300" ON)
@@ -70,4 +72,7 @@ if("chmorgan__esp-audio-player" IN_LIST build_components AND "esp_driver_i2s" IN
 endif()
 if(AB_REMOTE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_REMOTE=1)
+endif()
+if(AB_HUB_LINK)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE AB_HUB_LINK=1)
 endif()

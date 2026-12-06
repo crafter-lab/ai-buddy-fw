@@ -12,12 +12,17 @@
 #include "ab_icons.h"
 #include "ab_sfx.h"
 #include "ab_i18n.hpp"
+#include "ab_hub_hook.h"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
 LV_FONT_DECLARE(ab_font_hanken_30)
 LV_FONT_DECLARE(ab_font_digits_64)
+
+static const ab_hub_ops_t *s_hub_ops;   /* 0.6.1: set by main/link/ab_hub_dev.c when AB_HUB_LINK is on */
+extern "C" void ab_hub_set_ops(const ab_hub_ops_t *ops) { s_hub_ops = ops; }
+extern "C" const ab_hub_ops_t *ab_hub_ops(void) { return s_hub_ops; }
 
 namespace ai_buddy::desk {
 
@@ -38,6 +43,8 @@ static lv_obj_t *s_root, *s_cv, *s_glyph, *s_hdr, *s_title, *s_sub, *s_foot, *s_
 static lv_obj_t *s_dig[3], *s_card[3], *s_dot[3], *s_cn[3], *s_cs[3];
 static int s_scr = S_HUB, s_stop;
 static int s_code[3] = {0, 0, 0}, s_cur;
+static int s_hub_seen = -1; static uint32_t s_pin_seen;
+static inline int code_mod() { return s_hub_ops ? AB_HUB_SAS_MOD : 10; }   /* real pairing: 0..59 (PROTOCOL.md) */
 static int s_bright = 72, s_vol = 44, s_dmode;
 static lv_obj_t *s_x;                            /* 0.5.9-d: the example screens are rebuilt in here on every paint and freed on hide */
 static int s_term_off, s_page, s_sent, s_opened;   /* terminal scroll, reader page, chat sent, lock opened (examples) */
@@ -78,7 +85,7 @@ static void draw_cv(lv_event_t *e)
     } else if (s_scr == S_PAIR) {   /* 40 faint marks, the turned position lit; a check under each confirmed digit */
         lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l);
         l.width = 4; l.round_start = 1; l.round_end = 1;
-        const int pos = s_code[s_cur] * 4;   /* 10 digits over 40 marks */
+        const int pos = s_code[s_cur] * 40 / code_mod();   /* 10 digits (example) or 60 numbers over 40 marks */
         for (int i = 0; i < 40; i++) {
             const int32_t ang = i * 9 - 90;
             const int32_t s = lv_trigo_sin(ang), c = lv_trigo_cos(ang);
@@ -366,8 +373,15 @@ static void paint_example()
 }
 static void dial_val(char *b, size_t n) { snprintf(b, n, "%d", s_dmode ? s_vol : s_bright); }
 
+static void hub_tick(lv_timer_t *)   /* 0.6.1: repaint the pairing screen when the link state or PIN changes */
+{
+    if (!s_hub_ops || !s_root || lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN) || s_scr != S_PAIR) { return; }
+    const int st = s_hub_ops->state();
+    if (st != s_hub_seen || (st == AB_HUB_PIN && s_hub_ops->pin() != s_pin_seen)) { paint(); }
+}
 static void paint()
 {
+    if (s_hub_ops && s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN)) { s_hub_ops->pair_mode(s_scr == S_PAIR || s_scr == S_QR); }
     if (!s_root) { return; }
     hide_all();
     char b[64];
@@ -387,15 +401,23 @@ static void paint()
     case S_PAIR:
         put(s_hdr, tr(T_D_PAIR_HDR), 70); show(s_hdr, true);
         for (int i = 0; i < 3; i++) {
-            snprintf(b, sizeof b, "%d", s_code[i]);
+            snprintf(b, sizeof b, s_hub_ops ? "%02d" : "%d", s_code[i]);
             lv_label_set_text(s_dig[i], b);
             lv_obj_set_style_text_color(s_dig[i], lv_color_hex(i < s_cur ? kTeal : (i == s_cur ? kText : 0x4B5563)), 0);
-            lv_obj_set_width(s_dig[i], 70);
-            lv_obj_align(s_dig[i], LV_ALIGN_TOP_MID, (i - 1) * 76, 150);
+            lv_obj_set_width(s_dig[i], s_hub_ops ? 96 : 70);
+            lv_obj_align(s_dig[i], LV_ALIGN_TOP_MID, (i - 1) * (s_hub_ops ? 100 : 76), 150);
             show(s_dig[i], true);
         }
         snprintf(b, sizeof b, tr(T_D_PAIR_TURN), s_code[s_cur]); put(s_sub, b, 276); show(s_sub, true);
-        put(s_foot, tr(T_D_PAIR_EX), 316); show(s_foot, true);
+        if (s_hub_ops) {   /* 0.6.1: real link status instead of the example line */
+            const int st = s_hub_ops->state();
+            static const int kMsg[] = {T_HUB_OFF, T_HUB_WAIT, T_HUB_PIN, T_HUB_LINKED, T_HUB_SAS, T_HUB_PAIRED, T_HUB_FAILED, T_HUB_PAIRED};
+            if (st == AB_HUB_PIN) { snprintf(b, sizeof b, tr(T_HUB_PIN), (unsigned)s_hub_ops->pin()); put(s_foot, b, 316); }
+            else { put(s_foot, tr(kMsg[st >= 0 && st <= AB_HUB_SESSION ? st : 0]), 316); }
+            lv_obj_set_style_text_color(s_foot, lv_color_hex(st == AB_HUB_PAIRED || st == AB_HUB_SESSION ? kGreen : st == AB_HUB_FAILED ? kRed : st == AB_HUB_PIN || st == AB_HUB_SAS ? kText : kDim), 0);
+            s_hub_seen = st; s_pin_seen = st == AB_HUB_PIN ? s_hub_ops->pin() : 0;
+        } else { put(s_foot, tr(T_D_PAIR_EX), 316); }
+        show(s_foot, true);
         put(s_hint, tr(T_D_PAIR_HINT), 346); show(s_hint, true);
         break;
     case S_QR:
@@ -449,7 +471,7 @@ static void paint()
 
 static void rotate(int d)   /* one 24 degree step of the bezel */
 {
-    if (s_scr == S_PAIR) { s_code[s_cur] = (s_code[s_cur] + d + 10) % 10; ab_sfx_play(AB_SFX_TICK); paint(); }
+    if (s_scr == S_PAIR) { const int m = code_mod(); s_code[s_cur] = (s_code[s_cur] + d + m) % m; ab_sfx_play(AB_SFX_TICK); paint(); }
     else if (s_scr == S_DIAL) {
         int &v = s_dmode ? s_vol : s_bright;
         const int n = v + 2 * d; v = n < 0 ? 0 : n > 100 ? 100 : n;
@@ -476,12 +498,15 @@ void hide()
     if (!visible()) { return; }
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     if (s_x) { lv_obj_clean(s_x); }   /* example screens are freed on exit */
+    if (s_hub_ops) { s_hub_ops->pair_mode(0); }
 }
 static void tap()
 {
     if (s_scr == S_PAIR) {
         if (s_cur < 2) { s_cur++; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
-        else { s_cur = 0; s_code[0] = s_code[1] = s_code[2] = 0; ab_sfx_play(AB_SFX_ERROR); paint(); }   /* no Mac to pair with: start over */
+        else if (s_hub_ops && s_hub_ops->state() == AB_HUB_SAS && s_hub_ops->dial(s_code[0], s_code[1], s_code[2])) {
+            s_cur = 0; ab_sfx_play(AB_SFX_CONFIRM); paint();   /* paired: the status line turns green */
+        } else { s_cur = 0; s_code[0] = s_code[1] = s_code[2] = 0; ab_sfx_play(AB_SFX_ERROR); paint(); }   /* no match or no Mac: start over */
     } else if (s_scr == S_TS && s_p0.y >= 186 && s_p0.y < 256) { s_scr = S_TSDOWN; ab_sfx_play(AB_SFX_TICK); paint(); }   /* the box row */
     else if (s_scr == S_TSDOWN) { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
     else if (s_scr == S_TS || s_scr == S_SOON) { ab_sfx_play(AB_SFX_BACK); hide(); }
@@ -597,6 +622,7 @@ static void build()
         lv_obj_align(s_cs[i], LV_ALIGN_TOP_LEFT, 42, 34);
     }
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    if (s_hub_ops) { lv_timer_create(hub_tick, 400, nullptr); }
 }
 
 void open(int stop)

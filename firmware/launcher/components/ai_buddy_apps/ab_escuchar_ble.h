@@ -30,6 +30,10 @@ typedef struct {
 } ab_esc_ble_status_t;
 
 void ab_escuchar_ble_set_callbacks(ab_esc_ble_rx_line_cb_t rx_cb, ab_esc_ble_link_cb_t link_cb);
+/* 0.6.1 (AB_HUB_LINK): NUS RX lines that start with '@' go to the hub link instead of rx_cb; conn(false) on disconnect. */
+typedef void (*ab_esc_ble_hub_rx_cb_t)(const char *line);
+typedef void (*ab_esc_ble_hub_conn_cb_t)(bool up);
+void ab_escuchar_ble_set_hub(ab_esc_ble_hub_rx_cb_t rx, ab_esc_ble_hub_conn_cb_t conn);
 void ab_escuchar_ble_set_enabled(bool en);
 bool ab_escuchar_ble_is_enabled(void);
 
