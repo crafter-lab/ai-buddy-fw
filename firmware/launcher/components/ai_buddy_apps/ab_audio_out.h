@@ -7,7 +7,8 @@
  *
  *   user volume 10..100 % -> total gain T = -36 dB .. +6 dB, linear in dB (0.467 dB per %)
  *   DAC part   = min(T, 0) in 0.5 dB steps (esp_codec_dev default curve, see ab_aout_codec_vol)
- *   software   = T - DAC part (0 .. +6 dB), then 2nd-order 150 Hz high-pass (small speaker) and the -1 dBFS limiter
+ *   software   = T - DAC part (0 .. +6 dB), then a 20 Hz DC blocker and the -1 dBFS limiter (instant attack,
+ *                60 ms release: on a steady tone it adds no audible distortion, unlike a clipper)
  *
  * Old path for reference: esp_codec_dev default curve (-50..0 dB) minus the BSP hw_gain 20*log10(3.3/5.0) = -3.61 dB gave
  * DAC +3.6 dB at 100 % (reg 0xC6, hard clip above -3.6 dBFS) and -11.4 dB at 70 % (reg 0xA8). */
@@ -18,7 +19,7 @@ extern "C" {
 #endif
 
 typedef struct {
-    float x1, x2, y1, y2;   /* high-pass state */
+    float x1, y1;           /* DC blocker state */
     float env;              /* limiter peak envelope (linear, full scale = 1) */
     float g_sw;             /* software gain in use (linear) */
     int vol;                /* volume the gains were computed for (-1 = recompute) */
@@ -41,7 +42,7 @@ int ab_aout_volume(void);
 uint32_t ab_aout_vol_gen(void);           /* players re-apply the DAC volume when this changes */
 
 void ab_aout_reset(ab_aout_t *s);         /* start of a stream: clears filters, arms a 10 ms fade-in */
-void ab_aout_process(ab_aout_t *s, int16_t *pcm, int n);   /* in place: HPF, software gain, limiter */
+void ab_aout_process(ab_aout_t *s, int16_t *pcm, int n);   /* in place: DC blocker, software gain, limiter */
 void ab_aout_fade_out(int16_t *pcm, int n);                /* linear ramp to silence over the buffer (stop/pause without a click) */
 
 #ifdef __cplusplus

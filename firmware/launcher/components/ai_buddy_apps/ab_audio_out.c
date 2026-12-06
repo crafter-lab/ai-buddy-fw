@@ -2,13 +2,11 @@
 #include "ab_audio_out.h"
 #include <math.h>
 
-/* 2nd-order Butterworth high-pass, fc 150 Hz at 16 kHz (RBJ cookbook, Q = 0.7071). The 2030-class cavity speaker reproduces
- * little below ~300 Hz; removing < 150 Hz content (and any DC) keeps that energy out of the limiter and the cone. */
-#define HP_B0 0.95920315f
-#define HP_B1 (-1.91840630f)
-#define HP_B2 0.95920315f
-#define HP_A1 (-1.91674122f)
-#define HP_A2 0.92007138f
+/* 1st-order DC blocker, fc ~20 Hz at 16 kHz: R = 1 - 2*pi*20/16000. A 150 Hz 2nd-order high-pass was tried first and
+ * dropped: its phase rotation raised speech peaks by ~2.5 dB (measured on the synthetic TTS proxy), which the limiter then
+ * took back as lost loudness, for a low-end benefit we cannot measure. The DC blocker removes offset (and offset steps at
+ * stream start) without moving in-band peaks (+0.4 dB on the same proxy). */
+#define DC_R 0.99214602f
 #define REL 0.99895888f          /* limiter release, 60 ms time constant at 16 kHz */
 #define FADE_IN 160u             /* 10 ms */
 
@@ -50,7 +48,7 @@ uint32_t ab_aout_vol_gen(void) { return s_gen; }
 
 void ab_aout_reset(ab_aout_t *s)
 {
-    s->x1 = s->x2 = s->y1 = s->y2 = 0.0f;
+    s->x1 = s->y1 = 0.0f;
     s->env = 0.0f;
     s->vol = -1;
     s->g_sw = 1.0f;
@@ -65,8 +63,8 @@ void ab_aout_process(ab_aout_t *s, int16_t *pcm, int n)
     const float g = s->g_sw / 32768.0f;
     for (int i = 0; i < n; i++) {
         const float x = (float)pcm[i];
-        float y = HP_B0 * x + HP_B1 * s->x1 + HP_B2 * s->x2 - HP_A1 * s->y1 - HP_A2 * s->y2;
-        s->x2 = s->x1; s->x1 = x; s->y2 = s->y1; s->y1 = y;
+        float y = x - s->x1 + DC_R * s->y1;
+        s->x1 = x; s->y1 = y;
         y *= g;
         if (s->fade_in) { y *= (float)(FADE_IN - s->fade_in) / (float)FADE_IN; s->fade_in--; }
         const float a = fabsf(y);
