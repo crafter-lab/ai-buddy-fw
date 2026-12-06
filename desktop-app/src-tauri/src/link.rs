@@ -7,12 +7,15 @@ use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_blec::models::{ScanFilter, WriteType};
 use uuid::Uuid;
+
+pub const MIN_FW: &str = "0.6.2-a";
+const FAR_AFTER_FAILS: u32 = 3;
 
 const KC_SERVICE: &str = "com.aibuddy.hub.link";
 const NUS_SVC: Uuid = Uuid::from_u128(0x6E400001_B5A3_F393_E0A9_E50E24DCCA9E);
@@ -50,6 +53,10 @@ pub struct LinkHub {
     battery_pct: AtomicI32,
     /// Last charging flag reported by the device.
     battery_chg: AtomicBool,
+    /// Consecutive failed background reconnect attempts (switches UI state to "far" once >= FAR_AFTER_FAILS).
+    fail_streak: AtomicU32,
+    /// Structured blocking error `(code, Spanish message)` surfaced in explicit "error" state.
+    last_error: Mutex<Option<(String, String)>>,
     /// Shared app shutdown flag (suppresses spurious link_lost notifications on quit).
     stopping: Arc<AtomicBool>,
 }
@@ -173,8 +180,92 @@ pub fn new_state(stopping: Arc<AtomicBool>) -> LinkState {
         needs_repair_sent: AtomicBool::new(false),
         battery_pct: AtomicI32::new(-1),
         battery_chg: AtomicBool::new(false),
+        fail_streak: AtomicU32::new(0),
+        last_error: Mutex::new(None),
         stopping,
     })
+}
+
+fn parse_fw(s: &str) -> Option<(u32, u32, u32, String)> {
+    let trimmed = s.trim().trim_start_matches('v');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (core, pre) = match trimmed.split_once('-') {
+        Some((c, p)) => (c, p.to_string()),
+        None => (trimmed, String::new()),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch, pre))
+}
+
+/// Checks whether the device firmware meets MIN_FW (e.g. "0.6.2-a").
+/// Returns None when firmware is unknown (not yet connected).
+pub fn fw_compatible(peer_fw: &str) -> Option<bool> {
+    let (maj, min, pat, pre) = parse_fw(peer_fw)?;
+    let (mmaj, mmin, mpat, mpre) = parse_fw(MIN_FW)?;
+    match (maj, min, pat).cmp(&(mmaj, mmin, mpat)) {
+        std::cmp::Ordering::Greater => Some(true),
+        std::cmp::Ordering::Less => Some(false),
+        std::cmp::Ordering::Equal => {
+            if pre.is_empty() {
+                Some(true) // release 0.6.2 >= 0.6.2-a
+            } else if mpre.is_empty() {
+                Some(false)
+            } else {
+                Some(pre >= mpre)
+            }
+        }
+    }
+}
+
+fn set_error(hub: &LinkHub, code: &str, msg: &str) {
+    if let Ok(mut g) = hub.last_error.lock() {
+        *g = Some((code.to_string(), msg.to_string()));
+    }
+}
+
+fn clear_error(hub: &LinkHub) {
+    if let Ok(mut g) = hub.last_error.lock() {
+        *g = None;
+    }
+}
+
+fn compute_state(
+    paired: bool,
+    up: bool,
+    conn: bool,
+    connecting: bool,
+    reconnecting: bool,
+    manual: bool,
+    fail_streak: u32,
+    has_blocking_error: bool,
+) -> &'static str {
+    if !paired {
+        return "unpaired";
+    }
+    if up {
+        return "connected";
+    }
+    if has_blocking_error {
+        return "error";
+    }
+    if manual {
+        return "disconnected";
+    }
+    if fail_streak >= FAR_AFTER_FAILS {
+        return "far";
+    }
+    if conn || connecting {
+        return "searching";
+    }
+    if reconnecting {
+        return "reconnecting";
+    }
+    "searching"
 }
 
 pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
@@ -186,22 +277,44 @@ pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
     };
     let paired = l.pairing.is_some();
     let up = l.session_up();
+    let conn = !via.is_empty();
     let manual = hub.manual_disconnect.load(Ordering::SeqCst);
-    let reconnecting = paired && !up && !manual && (hub.reconnecting.load(Ordering::SeqCst) || hub.connecting.load(Ordering::SeqCst));
+    let connecting = hub.connecting.load(Ordering::SeqCst);
+    let reconnecting = paired && !up && !manual && (hub.reconnecting.load(Ordering::SeqCst) || connecting);
+    let fail_streak = hub.fail_streak.load(Ordering::SeqCst);
     let bat = hub.battery_pct.load(Ordering::SeqCst);
     let chg = hub.battery_chg.load(Ordering::SeqCst);
+    let low_battery = bat >= 0 && bat <= crate::notify::LOW_BATTERY && !chg;
+    let last_err = hub.last_error.lock().ok().and_then(|g| g.clone());
+    let (err_code, err_msg) = match last_err {
+        Some((c, m)) => (Some(c), Some(m)),
+        None => (None, None),
+    };
+    let blocking_err = matches!(
+        err_code.as_deref(),
+        Some("needs_repair" | "not_paired" | "auth_failed" | "bt_unavailable")
+    );
+    let state = compute_state(paired, up, conn, connecting, reconnecting, manual, fail_streak, blocking_err);
+    let compat = fw_compatible(&l.peer_fw);
     json!({
         "kind": "status",
-        "conn": !via.is_empty(),
+        "state": state,
+        "conn": conn,
         "via": via,
         "paired": paired,
         "up": up,
         "pairing": l.pairing_in_progress(),
         "reconnecting": reconnecting,
         "manual_disconnect": manual,
+        "fail_streak": fail_streak,
         "battery": if bat >= 0 { serde_json::Value::from(bat) } else { serde_json::Value::Null },
         "charging": chg,
+        "low_battery": low_battery,
         "peer_fw": l.peer_fw,
+        "min_fw": MIN_FW,
+        "fw_compatible": compat,
+        "last_error_code": err_code,
+        "last_error_msg": err_msg,
     })
 }
 
@@ -307,17 +420,29 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                 hub.was_up.store(true, Ordering::SeqCst);
                 hub.reconnecting.store(false, Ordering::SeqCst);
                 hub.needs_repair_sent.store(false, Ordering::SeqCst);
+                hub.fail_streak.store(0, Ordering::SeqCst);
+                clear_error(hub);
                 llog("session: up (hello/auth ok)");
                 status_dirty = true;
                 json!({"kind": "session", "up": true})
             }
             Event::NotPaired => {
                 llog("session: the device does not know this Mac (paired=0)");
+                set_error(
+                    hub,
+                    "not_paired",
+                    "El aparato no reconoce este Mac. Vuelve a emparejar desde Ajustes > Avanzado.",
+                );
                 status_dirty = true;
                 json!({"kind": "session", "up": false, "why": "not_paired"})
             }
             Event::AuthFailed => {
                 llog("session: auth failed");
+                set_error(
+                    hub,
+                    "auth_failed",
+                    "La clave guardada en este Mac no coincide con el aparato. Vuelve a emparejar desde Ajustes > Avanzado.",
+                );
                 status_dirty = true;
                 json!({"kind": "session", "up": false, "why": "auth"})
             }
@@ -503,6 +628,8 @@ pub async fn connect_ble(app: AppHandle, hub: Arc<LinkHub>, auto: bool) -> Resul
         hub.manual_disconnect.store(false, Ordering::SeqCst);
         hub.needs_repair_sent.store(false, Ordering::SeqCst);
         hub.reconnecting.store(false, Ordering::SeqCst);
+        hub.fail_streak.store(0, Ordering::SeqCst);
+        clear_error(&hub);
     }
 
     hub.auto_mode.store(auto, Ordering::SeqCst);
@@ -511,6 +638,8 @@ pub async fn connect_ble(app: AppHandle, hub: Arc<LinkHub>, auto: bool) -> Resul
     hub.enc.store(false, Ordering::SeqCst);
 
     let h = tauri_plugin_blec::get_handler().map_err(|e| {
+        set_error(&hub, "bt_unavailable", "Bluetooth no está disponible en este Mac. Actívalo en Ajustes del Sistema.");
+        emit_status(&app, &hub);
         if auto {
             llog(&format!("auto-reconnect: Bluetooth unavailable: {e}"));
         } else {
@@ -679,9 +808,16 @@ async fn secure_and_pair(app: AppHandle, hub: Arc<LinkHub>, addr: String, auto: 
             if auto {
                 llog("auto-reconnect: probe write not accepted within 20 s; disconnecting and notifying needs_repair");
                 hub.enc.store(true, Ordering::SeqCst); // suppress manual error banner
+                set_error(
+                    &hub,
+                    "needs_repair",
+                    "macOS ya no tiene el vínculo Bluetooth con el aparato. Vuelve a emparejar desde Ajustes > Avanzado.",
+                );
                 let _ = h.disconnect().await;
                 if hub.conn.lock().unwrap().is_some() {
                     on_lost(&app, &hub);
+                } else {
+                    emit_status(&app, &hub);
                 }
                 if !hub.needs_repair_sent.swap(true, Ordering::SeqCst) {
                     crate::notify::needs_repair(&app);
@@ -765,11 +901,18 @@ pub fn start_supervisor(app: AppHandle, hub: Arc<LinkHub>, stopping: Arc<AtomicB
                     tokio::time::sleep(Duration::from_secs(5)).await;
                 }
                 Err(_) => {
+                    let prev = hub.fail_streak.fetch_add(1, Ordering::SeqCst);
+                    if prev + 1 == FAR_AFTER_FAILS {
+                        emit_status(&app, &hub);
+                    }
                     let wait = backoff;
                     backoff = (backoff * 2).min(30);
                     let deadline = Instant::now() + Duration::from_secs(wait);
                     while Instant::now() < deadline && !stopping.load(Ordering::SeqCst) {
-                        if hub.conn.lock().unwrap().is_some() || hub.manual_disconnect.load(Ordering::SeqCst) {
+                        if hub.conn.lock().unwrap().is_some()
+                            || hub.manual_disconnect.load(Ordering::SeqCst)
+                            || hub.fail_streak.load(Ordering::SeqCst) == 0
+                        {
                             break;
                         }
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -824,11 +967,34 @@ pub fn link_hello(app: AppHandle, hub: State<LinkState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Triggers an immediate silent reconnect attempt without opening pairing steps.
+#[tauri::command]
+pub async fn link_reconnect_now(app: AppHandle, hub: State<'_, LinkState>) -> Result<(), String> {
+    llog("Buscar ahora pressed: resetting backoff and trying quiet reconnect");
+    hub.manual_disconnect.store(false, Ordering::SeqCst);
+    hub.needs_repair_sent.store(false, Ordering::SeqCst);
+    hub.fail_streak.store(0, Ordering::SeqCst);
+    clear_error(&hub);
+    hub.reconnecting.store(true, Ordering::SeqCst);
+    emit_status(&app, &hub);
+    let hub_clone = Arc::clone(&hub);
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if connect_ble(app_clone.clone(), Arc::clone(&hub_clone), true).await.is_err() {
+            hub_clone.fail_streak.fetch_add(1, Ordering::SeqCst);
+            emit_status(&app_clone, &hub_clone);
+        }
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub fn link_unpair(app: AppHandle, hub: State<LinkState>) {
     llog("Olvidar pressed: Keychain pairing removed");
     hub.reconnecting.store(false, Ordering::SeqCst);
     hub.needs_repair_sent.store(false, Ordering::SeqCst);
+    hub.fail_streak.store(0, Ordering::SeqCst);
+    clear_error(&hub);
     hub.link.lock().unwrap().unpair();
     save_pairing(&None);
     let _ = app.emit("link", json!({"kind": "pairing", "paired": false}));
@@ -850,4 +1016,32 @@ pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String, targ
     }
     pump(&app, &hub);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fw_compatibility_check() {
+        assert_eq!(fw_compatible(""), None);
+        assert_eq!(fw_compatible("0.6.2-a"), Some(true));
+        assert_eq!(fw_compatible("0.6.2-b"), Some(true));
+        assert_eq!(fw_compatible("0.6.2"), Some(true));
+        assert_eq!(fw_compatible("0.6.3-a"), Some(true));
+        assert_eq!(fw_compatible("0.7.0"), Some(true));
+        assert_eq!(fw_compatible("0.6.1-b"), Some(false));
+        assert_eq!(fw_compatible("0.5.0"), Some(false));
+    }
+
+    #[test]
+    fn explicit_state_transitions() {
+        assert_eq!(compute_state(false, false, false, false, false, false, 0, false), "unpaired");
+        assert_eq!(compute_state(true, true, true, false, false, false, 0, false), "connected");
+        assert_eq!(compute_state(true, false, false, false, true, false, 0, true), "error");
+        assert_eq!(compute_state(true, false, false, false, false, true, 0, false), "disconnected");
+        assert_eq!(compute_state(true, false, false, false, true, false, 3, false), "far");
+        assert_eq!(compute_state(true, false, false, true, true, false, 1, false), "searching");
+        assert_eq!(compute_state(true, false, false, false, true, false, 1, false), "reconnecting");
+    }
 }

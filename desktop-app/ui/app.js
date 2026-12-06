@@ -1,0 +1,969 @@
+/* AI Buddy Desktop App (0.4.0) · Frontend Controller
+ * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
+ */
+(() => {
+  "use strict";
+
+  const invoke = window.__TAURI__?.core?.invoke;
+  const listen = window.__TAURI__?.event?.listen;
+  const $ = (id) => document.getElementById(id);
+
+  const VIEW_TITLES = {
+    wizard: "Configurar AI Buddy",
+    device: "Dispositivo",
+    remote_control: "Control remoto",
+    approvals: "Aprobaciones",
+    listen: "Escuchar",
+    notifications: "Notificaciones",
+    settings: "Ajustes",
+  };
+
+  const STEP_NAMES = {
+    scan: "Buscar el AI Buddy",
+    connect: "Conectar por Bluetooth",
+    encrypt: "PIN de Bluetooth (macOS)",
+    pair: "Solicitar emparejado al aparato",
+    sas: "Confirmar los 3 números en el aparato",
+    keychain: "Guardar clave en el Llavero",
+  };
+
+  const appState = {
+    currentView: "device",
+    wizardDismissed: false,
+    wizardActive: false,
+    wizardStep: 1,
+    initialStatusLoaded: false,
+    snap: {
+      app_version: "0.4.0",
+      platform_os: "macos",
+      vibrancy_enabled: false,
+      bridge_ok: false,
+      bridge_version: "-",
+      endpoints: [],
+      last_seen_device: "",
+      ble_running: false,
+      ble_status: "",
+      autostart_enabled: false,
+      modules: [],
+      sessions: [],
+    },
+    link: {
+      state: "unpaired",
+      conn: false,
+      via: "",
+      paired: false,
+      up: false,
+      pairing: false,
+      reconnecting: false,
+      manual_disconnect: false,
+      fail_streak: 0,
+      battery: null,
+      charging: false,
+      low_battery: false,
+      peer_fw: "",
+      min_fw: "0.6.2-a",
+      fw_compatible: null,
+      last_error_code: null,
+      last_error_msg: null,
+    },
+    approve: {
+      listening: false,
+      port: 7431,
+      hook_installed: false,
+      pending: null,
+      history: [],
+    },
+    control: {
+      ui_label: "Control remoto",
+      selected_id: "hy300",
+      targets: [],
+    },
+    notifyPrefs: {
+      approval_pending: true,
+      link_lost: true,
+      low_battery: true,
+      needs_repair: true,
+    },
+    wizardSteps: {},
+  };
+
+  function escapeHtml(text) {
+    return String(text ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatTime(tsUnix) {
+    if (!tsUnix) return "";
+    const d = new Date(tsUnix * 1000);
+    return d.toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  /* ---- Navigation ---- */
+  function setView(viewName, options = {}) {
+    if (!VIEW_TITLES[viewName]) return;
+    appState.currentView = viewName;
+    appState.wizardActive = viewName === "wizard";
+
+    document.querySelectorAll(".view").forEach((el) => {
+      el.classList.toggle("hidden", el.id !== "view-" + viewName);
+    });
+    document.querySelectorAll("#sidebarNav .nav-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === viewName);
+    });
+
+    const title = viewName === "remote_control" ? appState.control.ui_label : VIEW_TITLES[viewName];
+    $("viewTitle").textContent = title;
+
+    if (options.openAdvanced && viewName === "settings") {
+      $("advancedAccordion").open = true;
+    }
+    renderBanner();
+  }
+
+  function openWizard(stepNum = 1) {
+    appState.wizardDismissed = false;
+    setWizardStep(stepNum);
+    setView("wizard");
+  }
+
+  function setWizardStep(stepNum) {
+    appState.wizardStep = stepNum;
+    [1, 2, 3, 4].forEach((n) => {
+      $("wizStep" + n).classList.toggle("hidden", n !== stepNum);
+    });
+    document.querySelectorAll("#wizardStepsBar .w-step").forEach((el) => {
+      const s = Number(el.dataset.step);
+      el.classList.toggle("done", s < stepNum);
+      el.classList.toggle("active", s === stepNum);
+    });
+  }
+
+  function setWizardError(msg) {
+    const e2 = $("wizErr2");
+    const e3 = $("wizErr3");
+    e2.textContent = msg || "";
+    e2.classList.toggle("hidden", !msg);
+    e3.textContent = msg || "";
+    e3.classList.toggle("hidden", !msg);
+  }
+
+  function renderWizardChecklist() {
+    const html = Object.keys(STEP_NAMES)
+      .filter((k) => appState.wizardSteps[k])
+      .map((k) => {
+        const entry = appState.wizardSteps[k];
+        const mark = entry.state === "ok" ? "OK" : entry.state === "fail" ? "X" : "...";
+        const note = entry.state === "doing" || entry.state === "fail" ? " · " + escapeHtml(entry.note || "") : "";
+        return `<li class="${entry.state}"><span>[${mark}]</span><span>${escapeHtml(STEP_NAMES[k])}${note}</span></li>`;
+      })
+      .join("");
+    $("wizStepList").innerHTML = html;
+    $("wizStepList3").innerHTML = html;
+    const encDoing = appState.wizardSteps.encrypt && appState.wizardSteps.encrypt.state === "doing";
+    $("wizPinCallout").classList.toggle("hidden", !encDoing);
+  }
+
+  function resetWizardSteps() {
+    appState.wizardSteps = {
+      scan: { state: "doing", note: "Buscando el AI Buddy por Bluetooth..." },
+    };
+    setWizardError("");
+    renderWizardChecklist();
+  }
+
+  /* ---- Top Status Pill & Global State Banner ---- */
+  function renderStatusPill() {
+    const L = appState.link;
+    const dot = $("pillDot");
+    const stEl = $("pillState");
+    const batEl = $("pillBat");
+    const fwEl = $("pillFw");
+
+    dot.className = "pill-dot";
+    switch (L.state) {
+      case "connected":
+        dot.classList.add("ok");
+        stEl.textContent = "Conectado";
+        break;
+      case "searching":
+        dot.classList.add("warn");
+        stEl.textContent = "Buscando...";
+        break;
+      case "reconnecting":
+        dot.classList.add("warn");
+        stEl.textContent = "Reconectando...";
+        break;
+      case "far":
+        dot.classList.add("warn");
+        stEl.textContent = "Aparato lejos";
+        break;
+      case "error":
+        dot.classList.add("danger");
+        stEl.textContent = "Requiere acción";
+        break;
+      case "disconnected":
+        stEl.textContent = "Desconectado";
+        break;
+      case "unpaired":
+      default:
+        stEl.textContent = "Sin emparejar";
+        break;
+    }
+
+    const hasBat = typeof L.battery === "number" && L.battery >= 0;
+    batEl.className = "pill-meta";
+    if (hasBat) {
+      batEl.textContent = L.battery + "%" + (L.charging ? " USB" : "");
+      if (L.low_battery) {
+        batEl.classList.add("danger");
+      } else {
+        batEl.classList.add("ok");
+      }
+    } else {
+      batEl.textContent = "Bat --";
+    }
+
+    fwEl.textContent = L.peer_fw ? "fw " + L.peer_fw : "fw --";
+    $("sidebarFwVer").textContent = L.peer_fw ? "Aparato fw " + L.peer_fw : "Aparato sin conectar";
+  }
+
+  function renderBanner() {
+    const banner = $("stateBanner");
+    const title = $("bannerTitle");
+    const sub = $("bannerSub");
+    const btn = $("bannerAction");
+    const L = appState.link;
+
+    if (appState.currentView === "wizard") {
+      banner.classList.add("hidden");
+      return;
+    }
+
+    banner.className = "state-banner";
+    btn.classList.remove("hidden");
+    btn.onclick = null;
+
+    if (L.state === "error") {
+      banner.classList.add("danger");
+      title.textContent = "No se pudo abrir la sesión segura";
+      sub.textContent = L.last_error_msg || "Vuelve a emparejar el aparato desde Ajustes > Avanzado.";
+      if (L.last_error_code === "bt_unavailable") {
+        btn.textContent = "Reintentar";
+        btn.onclick = () => invoke && invoke("link_reconnect_now");
+      } else {
+        btn.textContent = "Re-emparejar";
+        btn.onclick = () => openWizard(1);
+      }
+      return;
+    }
+
+    if (L.low_battery && L.up) {
+      banner.classList.add("danger");
+      title.textContent = "Batería baja (" + L.battery + " %)";
+      sub.textContent = "Conecta tu AI Buddy a USB-C para evitar que se apague.";
+      btn.classList.add("hidden");
+      return;
+    }
+
+    if (L.up && L.fw_compatible === false) {
+      banner.classList.add("warn");
+      title.textContent = "Firmware antiguo detectado (fw " + L.peer_fw + ")";
+      sub.textContent = "Esta versión de la app requiere firmware " + L.min_fw + " o superior.";
+      btn.textContent = "Ver detalles";
+      btn.onclick = () => setView("settings");
+      return;
+    }
+
+    if (L.state === "far") {
+      banner.classList.add("warn");
+      title.textContent = "Aparato lejos o en reposo";
+      sub.textContent = "La app sigue buscando en silencio cada 30 s. Acerca el AI Buddy o busca ahora.";
+      btn.textContent = "Buscar ahora";
+      btn.onclick = () => invoke && invoke("link_reconnect_now");
+      return;
+    }
+
+    if (L.state === "disconnected") {
+      title.textContent = "Enlace pausado manualmente";
+      sub.textContent = "La reconexión automática está pausada hasta que vuelvas a conectar.";
+      btn.textContent = "Reconectar";
+      btn.onclick = () => invoke && invoke("link_reconnect_now");
+      return;
+    }
+
+    if (L.state === "unpaired") {
+      title.textContent = "Aún no emparejas tu AI Buddy";
+      sub.textContent = "Empareja una sola vez para activar la conexión automática y las aprobaciones.";
+      btn.textContent = "Configurar ahora";
+      btn.onclick = () => openWizard(1);
+      return;
+    }
+
+    banner.classList.add("hidden");
+  }
+
+  /* ---- Render: Dispositivo ---- */
+  function renderDeviceView() {
+    const L = appState.link;
+    const S = appState.snap;
+    const A = appState.approve;
+
+    let heroText = "Sin emparejar";
+    if (L.state === "connected") {
+      heroText = (L.via === "sim" ? "Conectado al simulador local" : "Conectado por Bluetooth") + " · reconexión automática activa";
+    } else if (L.state === "searching") {
+      heroText = "Buscando tu AI Buddy por Bluetooth...";
+    } else if (L.state === "reconnecting") {
+      heroText = "Reconectando automáticamente en segundo plano...";
+    } else if (L.state === "far") {
+      heroText = "Aparato fuera de alcance · reintentando en silencio";
+    } else if (L.state === "error") {
+      heroText = "Requiere volver a emparejar o revisar Bluetooth";
+    } else if (L.state === "disconnected") {
+      heroText = "Desconectado manualmente";
+    }
+    $("heroSub").textContent = heroText;
+
+    const hasBat = typeof L.battery === "number" && L.battery >= 0;
+    const pctEl = $("heroBatPct");
+    const fillEl = $("heroBatFill");
+    if (hasBat) {
+      pctEl.textContent = L.battery + "%" + (L.charging ? " · cargando" : "");
+      pctEl.classList.toggle("danger", !!L.low_battery);
+      const clamped = Math.max(0, Math.min(100, L.battery));
+      fillEl.setAttribute("width", String(Math.round((clamped / 100) * 72)));
+      fillEl.setAttribute("class", "bat-fill" + (L.low_battery ? " danger" : clamped <= 35 ? " warn" : ""));
+    } else {
+      pctEl.textContent = "--";
+      pctEl.classList.remove("danger");
+      fillEl.setAttribute("width", "0");
+      fillEl.setAttribute("class", "bat-fill");
+    }
+
+    const apState = $("devApproveState");
+    apState.className = "status-text";
+    if (A.pending) {
+      apState.textContent = "Permiso pendiente";
+      apState.classList.add("warn");
+    } else if (A.listening && A.hook_installed) {
+      apState.textContent = "Hook activo";
+      apState.classList.add("ok");
+    } else if (A.listening) {
+      apState.textContent = "Sin hook";
+      apState.classList.add("warn");
+    } else {
+      apState.textContent = "Inactivo";
+    }
+
+    const readyNames = (appState.control.targets || [])
+      .filter((t) => t.status === "ready")
+      .map((t) => t.name)
+      .join(", ");
+    $("devRemoteSub").textContent = readyNames || "Registro de dispositivos destino";
+
+    const sessCount = (S.sessions || []).length;
+    const sessLabel = sessCount === 1 ? "1 sesión local" : sessCount + " sesiones locales";
+    $("devListenSub").textContent = sessLabel + " · Notion en dry-run";
+
+    $("devAutostart").checked = !!S.autostart_enabled;
+    $("setAutostart").checked = !!S.autostart_enabled;
+    $("wizAutostart").checked = !!S.autostart_enabled;
+
+    const compatNote = L.peer_fw
+      ? "fw " + L.peer_fw + (L.fw_compatible === false ? " (actualizar)" : " compatible")
+      : "fw mínimo " + (L.min_fw || "0.6.2-a");
+    $("devFootCompat").textContent = "App v" + S.app_version + " · " + compatNote;
+  }
+
+  /* ---- Render: Control remoto ---- */
+  function renderControlView() {
+    const list = $("remoteTargetsList");
+    const targets = appState.control.targets || [];
+    $("navRemoteLabel").textContent = appState.control.ui_label || "Control remoto";
+
+    if (!targets.length) {
+      list.innerHTML = '<div class="empty-row">No hay dispositivos destino registrados.</div>';
+    } else {
+      list.innerHTML = "";
+      for (const t of targets) {
+        const isSelected = t.id === appState.control.selected_id;
+        const isReady = t.status === "ready";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "row row-selectable" + (isSelected ? " selected" : "");
+        btn.disabled = !isReady;
+        btn.innerHTML = `
+          <div class="row-actions">
+            <span class="radio-dot" aria-hidden="true"></span>
+          </div>
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(t.name)}</div>
+            <div class="row-sub">${escapeHtml(t.note)}</div>
+          </div>
+          <span class="tag ${isReady ? (isSelected ? "accent" : "ok") : ""}">${isReady ? (isSelected ? "Activo" : "Listo") : "Planificado"}</span>
+        `;
+        if (isReady) {
+          btn.addEventListener("click", () => selectControlTarget(t.id));
+        }
+        list.appendChild(btn);
+      }
+    }
+
+    const enabled = !!appState.link.up;
+    document.querySelectorAll("#remotePad .remote-key").forEach((b) => {
+      b.disabled = !enabled;
+    });
+    $("remoteHint").textContent = enabled
+      ? "Atajos activos en esta vista: flechas, Enter (OK), Esc (Atrás) y Espacio (Pausa)."
+      : "Conecta el AI Buddy para enviar teclas al dispositivo destino seleccionado.";
+  }
+
+  /* ---- Render: Aprobaciones ---- */
+  function renderApprovalsView() {
+    const A = appState.approve;
+    const dot = $("navApproveDot");
+    dot.className = "nav-dot";
+    if (A.pending) {
+      dot.classList.add("warn");
+    } else if (A.listening && A.hook_installed) {
+      dot.classList.add("ok");
+    } else {
+      dot.classList.add("hidden");
+    }
+
+    const card = $("askPendingCard");
+    if (A.pending) {
+      $("askAgent").textContent = (A.pending.agent || "Claude Code") + " · Permiso pendiente";
+      $("askTitle").textContent = A.pending.title || "Solicitud pendiente";
+      $("askBody").textContent = A.pending.body || "";
+      $("askBody").classList.toggle("hidden", !A.pending.body);
+      card.classList.remove("hidden");
+    } else {
+      card.classList.add("hidden");
+    }
+
+    const listenTag = $("approveListenTag");
+    listenTag.textContent = A.listening ? "Escuchando" : "Inactivo";
+    listenTag.className = "tag " + (A.listening ? "ok" : "danger");
+
+    const hookTag = $("approveHookTag");
+    hookTag.textContent = A.hook_installed ? "Instalado" : "Sin instalar";
+    hookTag.className = "tag " + (A.hook_installed ? "ok" : "warn");
+    $("btnHookToggle").textContent = A.hook_installed ? "Quitar hook" : "Instalar hook";
+
+    const histEl = $("approveHistoryList");
+    const items = A.history || [];
+    if (!items.length) {
+      histEl.innerHTML = '<div class="empty-row">Sin solicitudes en esta sesión.</div>';
+    } else {
+      histEl.innerHTML = "";
+      for (const h of items) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const decMap = {
+          allow: { label: "Permitido", cls: "ok" },
+          deny: { label: "Denegado", cls: "danger" },
+          fallback: { label: "En terminal", cls: "" },
+        };
+        const d = decMap[h.decision] || { label: h.decision, cls: "" };
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(h.tool)}</div>
+            <div class="row-sub mono">${escapeHtml(formatTime(h.ts_unix))}</div>
+          </div>
+          <span class="tag ${d.cls}">${d.label}</span>
+        `;
+        histEl.appendChild(row);
+      }
+    }
+  }
+
+  /* ---- Render: Escuchar ---- */
+  function renderListenView() {
+    const S = appState.snap;
+    const tag = $("listenBridgeTag");
+    tag.textContent = S.bridge_ok ? "Puente OK" : "Puente caído";
+    tag.className = "tag " + (S.bridge_ok ? "ok" : "danger");
+
+    const verSuffix = S.bridge_version && S.bridge_version !== "-" ? " · sidecar v" + S.bridge_version : "";
+    $("listenBridgeSub").textContent = (S.endpoints || ["127.0.0.1:7420"]).join(" · ") + verSuffix;
+
+    const list = $("sessionsList");
+    const sessions = S.sessions || [];
+    if (!sessions.length) {
+      list.innerHTML = '<div class="empty-row">Aún no hay sesiones locales guardadas.</div>';
+      return;
+    }
+
+    list.innerHTML = "";
+    for (const s of sessions) {
+      const div = document.createElement("div");
+      div.className = "session-item";
+      const bullets = (s.puntos_clave || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
+      div.innerHTML = `
+        <div class="session-head">
+          <div class="row-title">${escapeHtml(s.title)}</div>
+          <span class="row-sub mono">${Math.round(s.duration_sec || 0)} s · ${escapeHtml(s.status)}</span>
+        </div>
+        <div class="row-sub mono">${escapeHtml(s.session_id)} · ${escapeHtml(s.metodo)}</div>
+        ${bullets ? `<ul class="session-bullets">${bullets}</ul>` : ""}
+      `;
+      if (s.has_notion_payload) {
+        const wrap = document.createElement("div");
+        wrap.className = "session-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn";
+        btn.textContent = "Ver payload dry-run Notion";
+        btn.addEventListener("click", () => previewDryRun(s.session_id));
+        wrap.appendChild(btn);
+        div.appendChild(wrap);
+      }
+      list.appendChild(div);
+    }
+  }
+
+  /* ---- Render: Notificaciones ---- */
+  function renderNotificationsView() {
+    const P = appState.notifyPrefs;
+    $("prefApproval").checked = !!P.approval_pending;
+    $("prefLinkLost").checked = !!P.link_lost;
+    $("prefLowBat").checked = !!P.low_battery;
+    $("prefNeedsRepair").checked = !!P.needs_repair;
+  }
+
+  /* ---- Render: Ajustes ---- */
+  function renderSettingsView() {
+    const S = appState.snap;
+    const L = appState.link;
+
+    $("sidebarAppVer").textContent = "AI Buddy v" + S.app_version;
+    $("headerAppVer").textContent = "App v" + S.app_version;
+    $("setAppVer").textContent = "v" + S.app_version;
+
+    const fwTag = $("setFwTag");
+    if (!L.peer_fw) {
+      fwTag.textContent = "Sin conectar";
+      fwTag.className = "tag";
+      $("setFwSub").textContent = "Requiere firmware mínimo " + (L.min_fw || "0.6.2-a") + ".";
+    } else if (L.fw_compatible === false) {
+      fwTag.textContent = "fw " + L.peer_fw + " (antiguo)";
+      fwTag.className = "tag warn";
+      $("setFwSub").textContent = "Actualiza el aparato a " + (L.min_fw || "0.6.2-a") + " o superior.";
+    } else {
+      fwTag.textContent = "fw " + L.peer_fw + " compatible";
+      fwTag.className = "tag ok";
+      $("setFwSub").textContent = "Firmware mínimo requerido: " + (L.min_fw || "0.6.2-a") + ".";
+    }
+
+    $("setMaterialTag").textContent = S.vibrancy_enabled ? "Vibrancy macOS" : "Superficie sólida";
+    $("setThemeSub").textContent = S.vibrancy_enabled
+      ? "Sigue claro/oscuro, acento y barra lateral translúcida de macOS."
+      : "Sigue claro/oscuro del sistema con respaldo sólido multiplataforma.";
+
+    $("advPairSub").textContent = L.paired
+      ? "Emparejado con este Mac (clave guardada en el Llavero)."
+      : "Sin emparejamiento guardado en este Mac.";
+    $("btnAdvDisconnect").disabled = !L.conn;
+    $("btnAdvForget").disabled = !L.paired;
+
+    const bver = S.bridge_version && S.bridge_version !== "-" ? "sidecar v" + S.bridge_version : "sidecar sin responder";
+    $("advSidecarSub").textContent = bver + " · " + (S.last_seen_device || "Sin actividad LAN reciente");
+    $("advLegacyBleSub").textContent = S.ble_status || "Listo";
+    $("btnAdvLegacyBle").textContent = S.ble_running ? "Detener BLE" : "Iniciar BLE";
+
+    const modsEl = $("advModules");
+    modsEl.innerHTML = "";
+    for (const m of S.modules || []) {
+      const span = document.createElement("span");
+      span.className = "tag " + (m.state === "ready" ? "ok" : "");
+      span.textContent = m.name + (m.state === "ready" ? " · activo" : " · plan");
+      span.title = m.summary || "";
+      modsEl.appendChild(span);
+    }
+  }
+
+  function renderAll() {
+    document.documentElement.dataset.vibrancy = appState.snap.vibrancy_enabled ? "true" : "false";
+    renderStatusPill();
+    renderBanner();
+    renderDeviceView();
+    renderControlView();
+    renderApprovalsView();
+    renderListenView();
+    renderNotificationsView();
+    renderSettingsView();
+  }
+
+  /* ---- IPC Actions ---- */
+  async function refreshSnapshot() {
+    if (!invoke) return;
+    try {
+      const snap = await invoke("hub_snapshot");
+      Object.assign(appState.snap, snap);
+      renderAll();
+    } catch (_) {}
+  }
+
+  async function refreshLink() {
+    if (!invoke) return;
+    try {
+      const st = await invoke("link_status");
+      Object.assign(appState.link, st);
+      if (!appState.initialStatusLoaded) {
+        appState.initialStatusLoaded = true;
+        if (!appState.link.paired && !appState.wizardDismissed) {
+          openWizard(1);
+        }
+      }
+      renderAll();
+    } catch (_) {}
+  }
+
+  async function refreshApprove() {
+    if (!invoke) return;
+    try {
+      const st = await invoke("approve_status");
+      Object.assign(appState.approve, st);
+      renderApprovalsView();
+      renderDeviceView();
+    } catch (_) {}
+  }
+
+  async function loadControlTargets() {
+    if (!invoke) return;
+    try {
+      const res = await invoke("control_targets");
+      appState.control.ui_label = res.ui_label || "Control remoto";
+      appState.control.selected_id = res.selected_id || "hy300";
+      appState.control.targets = res.targets || [];
+      renderControlView();
+      renderDeviceView();
+    } catch (_) {}
+  }
+
+  async function selectControlTarget(targetId) {
+    if (!invoke) return;
+    try {
+      const picked = await invoke("control_select_target", { targetId });
+      appState.control.selected_id = picked.id;
+      renderControlView();
+      renderDeviceView();
+    } catch (_) {}
+  }
+
+  async function loadNotifyPrefs() {
+    if (!invoke) return;
+    try {
+      const prefs = await invoke("notify_prefs_get");
+      Object.assign(appState.notifyPrefs, prefs);
+      renderNotificationsView();
+    } catch (_) {}
+  }
+
+  async function saveNotifyPrefs() {
+    if (!invoke) return;
+    const prefs = {
+      approval_pending: $("prefApproval").checked,
+      link_lost: $("prefLinkLost").checked,
+      low_battery: $("prefLowBat").checked,
+      needs_repair: $("prefNeedsRepair").checked,
+    };
+    Object.assign(appState.notifyPrefs, prefs);
+    try {
+      await invoke("notify_prefs_set", { prefs });
+    } catch (_) {}
+  }
+
+  async function setAutostart(enable) {
+    if (!invoke) return;
+    try {
+      const res = await invoke("set_autostart", { enable });
+      appState.snap.autostart_enabled = !!res;
+      renderDeviceView();
+    } catch (_) {
+      renderDeviceView();
+    }
+  }
+
+  async function previewDryRun(sessionId) {
+    if (!invoke) return;
+    const box = $("dryRunOut");
+    try {
+      const payload = await invoke("notion_dry_run_preview", { sessionId });
+      box.textContent = JSON.stringify(payload, null, 2);
+      box.classList.remove("hidden");
+    } catch (err) {
+      box.textContent = String(err);
+      box.classList.remove("hidden");
+    }
+  }
+
+  async function startWizardPairing() {
+    if (!invoke) return;
+    resetWizardSteps();
+    setWizardStep(2);
+    try {
+      await invoke("link_connect_ble");
+    } catch (err) {
+      setWizardError(String(err));
+    }
+    await refreshLink();
+  }
+
+  /* ---- DOM Event Bindings ---- */
+  function bindEvents() {
+    document.querySelectorAll("#sidebarNav .nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        appState.wizardDismissed = true;
+        setView(btn.dataset.view);
+      });
+    });
+
+    $("statusPill").addEventListener("click", () => {
+      appState.wizardDismissed = true;
+      setView("device");
+    });
+
+    document.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => setView(btn.dataset.jump));
+    });
+
+    $("btnJumpAdvanced").addEventListener("click", () => {
+      setView("settings", { openAdvanced: true });
+    });
+
+    /* Autostart toggles */
+    ["devAutostart", "setAutostart", "wizAutostart"].forEach((id) => {
+      $(id).addEventListener("change", (e) => setAutostart(e.target.checked));
+    });
+
+    /* Wizard buttons */
+    $("btnWizSkip").addEventListener("click", () => {
+      appState.wizardDismissed = true;
+      setView("device");
+    });
+    $("btnWizStart").addEventListener("click", startWizardPairing);
+    $("btnWizRetry2").addEventListener("click", startWizardPairing);
+    $("btnWizBack2").addEventListener("click", () => setWizardStep(1));
+    $("btnWizCancel3").addEventListener("click", () => {
+      appState.wizardDismissed = true;
+      setView("device");
+    });
+    $("btnWizRetryPair").addEventListener("click", async () => {
+      if (!invoke) return;
+      setWizardError("");
+      delete appState.wizardSteps.pair;
+      delete appState.wizardSteps.sas;
+      delete appState.wizardSteps.keychain;
+      renderWizardChecklist();
+      try {
+        await invoke("link_pair");
+      } catch (err) {
+        setWizardError(String(err));
+      }
+    });
+    $("btnWizDone").addEventListener("click", () => {
+      appState.wizardDismissed = true;
+      setView("device");
+    });
+
+    /* Control remoto keys & keyboard shortcuts */
+    document.querySelectorAll("#remotePad .remote-key").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!invoke || !appState.link.up) return;
+        invoke("link_send_remote", {
+          key: btn.dataset.k,
+          target: appState.control.selected_id,
+        }).catch(() => {});
+      });
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (appState.currentView !== "remote_control" || !appState.link.up || !invoke) return;
+      if (e.target && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+      const map = {
+        ArrowUp: "up",
+        ArrowDown: "down",
+        ArrowLeft: "left",
+        ArrowRight: "right",
+        Enter: "ok",
+        Escape: "back",
+        Backspace: "back",
+        " ": "play_pause",
+      };
+      const k = map[e.key];
+      if (!k) return;
+      e.preventDefault();
+      invoke("link_send_remote", { key: k, target: appState.control.selected_id }).catch(() => {});
+    });
+
+    /* Approvals */
+    $("btnAskCancel").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("approve_cancel");
+      } catch (_) {}
+      refreshApprove();
+    });
+
+    $("btnHookToggle").addEventListener("click", async () => {
+      if (!invoke) return;
+      const removing = !!appState.approve.hook_installed;
+      try {
+        await invoke(removing ? "approve_uninstall_hook" : "approve_install_hook");
+        $("approveHookSub").textContent = removing
+          ? "Hook quitado de ~/.claude/settings.json (respaldo creado)."
+          : "Hook instalado en ~/.claude/settings.json (respaldo creado).";
+      } catch (err) {
+        $("approveHookSub").textContent = "Error actualizando hook: " + String(err);
+      }
+      refreshApprove();
+    });
+
+    /* Notifications */
+    ["prefApproval", "prefLinkLost", "prefLowBat", "prefNeedsRepair"].forEach((id) => {
+      $(id).addEventListener("change", saveNotifyPrefs);
+    });
+    $("btnNotifyTest").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("notify_test");
+        $("notifyTestSub").textContent = "Notificación enviada. Si no la ves, revisa Ajustes del Sistema > Notificaciones.";
+      } catch (err) {
+        $("notifyTestSub").textContent = "No pude enviar el aviso: " + String(err);
+      }
+    });
+
+    /* Settings > Advanced */
+    $("btnAdvRepair").addEventListener("click", () => openWizard(1));
+    $("btnAdvDisconnect").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("link_disconnect");
+      } catch (_) {}
+      refreshLink();
+    });
+    $("btnAdvForget").addEventListener("click", async () => {
+      if (!invoke) return;
+      if (!window.confirm("¿Olvidar el emparejamiento de este AI Buddy en macOS?")) return;
+      try {
+        await invoke("link_unpair");
+        await refreshLink();
+        openWizard(1);
+      } catch (_) {}
+    });
+    $("btnAdvSim").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("link_connect_sim", { port: 7421 });
+        await refreshLink();
+        setView("device");
+      } catch (err) {
+        $("advPairSub").textContent = String(err);
+      }
+    });
+    $("btnAdvRestartBridge").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("restart_bridge");
+      } catch (_) {}
+      setTimeout(refreshSnapshot, 1200);
+    });
+    $("btnAdvLogs").addEventListener("click", () => invoke && invoke("open_logs_dir"));
+
+    const pinInput = $("advPinInput");
+    const copyPinBtn = $("btnAdvCopyPin");
+    pinInput.addEventListener("input", () => {
+      pinInput.value = pinInput.value.replace(/\D/g, "").slice(0, 6);
+      copyPinBtn.disabled = pinInput.value.length !== 6;
+    });
+    copyPinBtn.addEventListener("click", async () => {
+      if (pinInput.value.length === 6) {
+        await navigator.clipboard.writeText(pinInput.value);
+        $("advLegacyBleSub").textContent = "PIN copiado al portapapeles.";
+      }
+    });
+    $("btnAdvLegacyBle").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke(appState.snap.ble_running ? "stop_ble_client" : "start_ble_client");
+        await refreshSnapshot();
+      } catch (err) {
+        $("advLegacyBleSub").textContent = String(err);
+      }
+    });
+  }
+
+  /* ---- Live Backend Events ---- */
+  function bindBackendEvents() {
+    if (!listen) return;
+
+    listen("link", ({ payload: p }) => {
+      if (!p) return;
+      if (p.kind === "status") {
+        Object.assign(appState.link, p);
+        renderAll();
+      } else if (p.kind === "step") {
+        appState.wizardSteps[p.id] = { state: p.state, note: p.note };
+        renderWizardChecklist();
+      } else if (p.kind === "need_pin") {
+        if (appState.wizardActive) {
+          setWizardStep(2);
+          $("wizPinCallout").classList.remove("hidden");
+        }
+      } else if (p.kind === "sas" && Array.isArray(p.sas)) {
+        p.sas.forEach((n, i) => {
+          const el = $("wizSas" + i);
+          if (el) el.textContent = String(n).padStart(2, "0");
+        });
+        setWizardError("");
+        if (appState.wizardActive) setWizardStep(3);
+      } else if (p.kind === "paired") {
+        appState.link.paired = true;
+        if (p.keychain === false) {
+          setWizardError("Emparejado, pero la clave no se guardó en el Llavero de macOS.");
+        } else {
+          setWizardError("");
+          if (appState.wizardActive) setWizardStep(4);
+        }
+        renderAll();
+      } else if (p.kind === "pair_failed") {
+        setWizardError(p.msg || "No se completó el emparejamiento.");
+      } else if (p.kind === "error") {
+        setWizardError(p.msg || "Ocurrió un error en el enlace.");
+      } else if (p.kind === "conn") {
+        appState.link.conn = !!p.on;
+        if (!p.on) appState.link.up = false;
+        renderAll();
+      } else if (p.kind === "session") {
+        appState.link.up = !!p.up;
+        renderAll();
+      }
+    });
+
+    listen("approve", ({ payload }) => {
+      if (!payload) return;
+      appState.approve.pending = payload.pending || null;
+      if (Array.isArray(payload.history)) {
+        appState.approve.history = payload.history;
+      }
+      renderApprovalsView();
+      renderDeviceView();
+    });
+  }
+
+  /* ---- Init ---- */
+  bindEvents();
+  bindBackendEvents();
+  refreshSnapshot();
+  refreshLink();
+  refreshApprove();
+  loadControlTargets();
+  loadNotifyPrefs();
+  setInterval(refreshSnapshot, 4000);
+  setInterval(refreshApprove, 5000);
+})();

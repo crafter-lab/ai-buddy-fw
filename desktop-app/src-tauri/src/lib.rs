@@ -30,6 +30,7 @@ struct HubState {
     bridge_child: Arc<Mutex<Option<Child>>>,
     ble_child: Arc<Mutex<Option<Child>>>,
     ble_status: Arc<Mutex<String>>,
+    vibrancy_enabled: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
 }
 
@@ -52,6 +53,8 @@ struct SessionView {
 #[derive(Debug, Serialize)]
 struct HubSnapshot {
     app_version: String,
+    platform_os: String,
+    vibrancy_enabled: bool,
     bridge_ok: bool,
     bridge_version: String,
     endpoints: Vec<String>,
@@ -378,6 +381,8 @@ fn hub_snapshot(app: AppHandle, state: State<'_, HubState>) -> HubSnapshot {
 
     HubSnapshot {
         app_version: env!("CARGO_PKG_VERSION").into(),
+        platform_os: platform::os_name().into(),
+        vibrancy_enabled: state.vibrancy_enabled.load(Ordering::SeqCst),
         bridge_ok,
         bridge_version,
         endpoints,
@@ -509,6 +514,8 @@ pub fn run() {
     let sessions_dir = bridge_root.join("data").join("sessions");
     let bridge_child = Arc::new(Mutex::new(None));
     let ble_child = Arc::new(Mutex::new(None));
+    let vibrancy_enabled = Arc::new(AtomicBool::new(false));
+    let vibrancy_for_setup = Arc::clone(&vibrancy_enabled);
     let stopping = Arc::new(AtomicBool::new(false));
 
     spawn_bridge_supervisor(
@@ -526,6 +533,7 @@ pub fn run() {
         bridge_child: Arc::clone(&bridge_child),
         ble_child: Arc::clone(&ble_child),
         ble_status: Arc::new(Mutex::new("Listo para emparejar".into())),
+        vibrancy_enabled,
         stopping: Arc::clone(&stopping),
     };
 
@@ -534,6 +542,7 @@ pub fn run() {
     let approve_state = approve::new_state();
     let approve_for_setup = Arc::clone(&approve_state);
     let control_state = control::new_state();
+    let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
     let mut builder = tauri::Builder::default()
@@ -543,6 +552,7 @@ pub fn run() {
         .manage(link_state)
         .manage(approve_state)
         .manage(control_state)
+        .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -554,6 +564,7 @@ pub fn run() {
             link::link_status,
             link::link_connect_sim,
             link::link_connect_ble,
+            link::link_reconnect_now,
             link::link_disconnect,
             link::link_pair,
             link::link_hello,
@@ -564,7 +575,10 @@ pub fn run() {
             approve::approve_install_hook,
             approve::approve_uninstall_hook,
             control::control_targets,
-            control::control_select_target
+            control::control_select_target,
+            notify::notify_prefs_get,
+            notify::notify_prefs_set,
+            notify::notify_test
         ]);
 
     #[cfg(desktop)]
@@ -577,6 +591,10 @@ pub fn run() {
 
     let app = builder
         .setup(move |app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let vib = platform::apply_window_style(&w);
+                vibrancy_for_setup.store(vib, Ordering::SeqCst);
+            }
             link::start_supervisor(app.handle().clone(), Arc::clone(&link_for_setup), Arc::clone(&stopping_for_setup));
             approve::start_server(
                 app.handle().clone(),

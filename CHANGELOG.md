@@ -1,6 +1,6 @@
 # Changelog
 
-Times are America/Lima. Versions are the launcher's unless noted.
+Times are America/Lima. Versions are the launcher's unless noted. Desktop app releases follow independent SemVer starting at `0.4.0` in [desktop-app/CHANGELOG.md](desktop-app/CHANGELOG.md).
 
 ## 0.6.2-a - 2026-12-06 (phase 2: auto-reconnect, status pill, native notifications, Claude Code approval bridge)
 

@@ -3,449 +3,564 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>AI Buddy Hub</title>
-  <style>
-    :root { --bg: #0f1115; --card: #171a21; --border: #262b36; --fg: #f3f4f6; --muted: #9ca3af; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --accent: #38bdf8; }
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    body { margin: 0; padding: 14px; background: var(--bg); color: var(--fg); font-size: 13px; }
-    h1 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--bad); }
-    .dot.ok { background: var(--ok); }
-    .dot.warn { background: var(--warn); }
-    .dot.muted { background: var(--muted); }
-    .status-pill { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; padding: 5px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-size: 12px; }
-    .pill-sep { color: var(--border); }
-    .pill-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .pill-meta.low { color: var(--bad); font-weight: 600; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .muted { color: var(--muted); font-size: 12px; }
-    .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); }
-    .badge.ok { color: var(--ok); border-color: rgba(74,222,128,.35); }
-    .badge.bad { color: var(--bad); border-color: rgba(248,113,113,.35); }
-    .badge.planned { color: var(--muted); }
-    button { background: #222733; color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
-    button.primary { background: var(--accent); color: #0b1020; border: none; font-weight: 600; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    input[type="text"] { background: #0b0d11; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-family: ui-monospace, Menlo, monospace; width: 110px; letter-spacing: 2px; }
-    .session { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }
-    .session:first-child { border-top: none; padding-top: 0; margin-top: 0; }
-    ul { margin: 4px 0 0 16px; padding: 0; }
-    li { margin: 2px 0; font-size: 12px; }
-    pre { background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 11px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
-    .mods { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-    .hidden { display: none !important; }
-    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .mt { margin-top: 8px; }
-    .pinbox { border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #1b1608; }
-    .steps { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
-    .steps li { padding: 1px 0; }
-    .steps li.doing { color: #f59e0b; } .steps li.ok { color: #34d399; } .steps li.fail { color: #ef4444; }
-    .err { margin-top: 8px; padding: 8px 10px; border: 1px solid #ef4444; border-radius: 8px; color: #fca5a5; font-size: 13px; background: #1c0b0b; }
-    .sas { display: flex; gap: 10px; margin-top: 8px; }
-    .sas span { font: 600 28px ui-monospace, Menlo, monospace; background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-width: 64px; text-align: center; color: var(--accent); }
-    .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin-top: 8px; }
-    .pad button { height: 40px; font-size: 14px; }
-    select.target-select { background: #0b0d11; color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; font-size: 12px; }
-    .ask-box { margin-top: 8px; padding: 9px 10px; border-radius: 8px; border: 1px solid rgba(56,189,248,.45); background: #0d1624; }
-    .ask-title { font-weight: 600; font-size: 13px; margin-top: 3px; word-break: break-word; }
-    .ask-body { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-word; }
-  </style>
+  <title>AI Buddy</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="row">
-    <h1><span id="dot" class="dot"></span> AI Buddy Hub <span id="ver" class="muted">v0.6.2-a</span></h1>
-    <span id="bridgeBadge" class="badge bad">Comprobando…</span>
-  </div>
+  <div class="app-shell">
+    <!-- Native sidebar (translucent vibrancy on macOS, solid fallback on other OS) -->
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="sidebar-drag" data-tauri-drag-region></div>
+      <nav class="nav-scroll" id="sidebarNav">
+        <button class="nav-item active" data-view="device" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" />
+            <line x1="8" y1="7.5" x2="8" y2="12.5" stroke-linecap="round" />
+            <line x1="12" y1="7.5" x2="12" y2="12.5" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Dispositivo</span>
+        </button>
 
-  <div class="status-pill" id="devicePill">
-    <span id="pillDot" class="dot"></span>
-    <span id="pillLink">Sin emparejar</span>
-    <span class="pill-sep">·</span>
-    <span id="pillBat" class="pill-meta">Bat —</span>
-    <span class="pill-sep">·</span>
-    <span id="pillFw" class="pill-meta">fw —</span>
-  </div>
+        <button class="nav-item" data-view="remote_control" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="5.5" y="2.5" width="9" height="15" rx="3" />
+            <circle cx="10" cy="7.5" r="1.8" />
+            <line x1="8" y1="12.5" x2="12" y2="12.5" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label" id="navRemoteLabel">Control remoto</span>
+        </button>
 
-  <div class="card">
-    <div class="muted" id="endpoints">Puente: —</div>
-    <div class="muted" id="lastSeen" style="margin-top:3px;">Último equipo: —</div>
-    <div class="row" style="margin-top:8px;">
-      <label class="muted"><input type="checkbox" id="autostart" /> Iniciar al abrir sesión</label>
-      <div class="row">
-        <button id="btnRestart">Reiniciar puente</button>
-        <button id="btnLogs">Logs</button>
+        <button class="nav-item" data-view="approvals" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M10 2.5L16.5 5.2V9.8C16.5 13.7 13.7 16.6 10 17.8C6.3 16.6 3.5 13.7 3.5 9.8V5.2L10 2.5Z" stroke-linejoin="round" />
+            <path d="M7.3 10.2L9.2 12.1L12.9 8.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="nav-label">Aprobaciones</span>
+          <span class="nav-dot hidden" id="navApproveDot"></span>
+        </button>
+
+        <button class="nav-item" data-view="listen" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="7.5" y="3" width="5" height="8.5" rx="2.5" />
+            <path d="M4.8 9.8C4.8 12.7 7.1 15 10 15C12.9 15 15.2 12.7 15.2 9.8" stroke-linecap="round" />
+            <line x1="10" y1="15" x2="10" y2="17.5" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Escuchar</span>
+        </button>
+
+        <div class="nav-group-label">Preferencias</div>
+
+        <button class="nav-item" data-view="notifications" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M10 3.2C7.4 3.2 5.4 5.3 5.4 8V11.2L4 13.4H16L14.6 11.2V8C14.6 5.3 12.6 3.2 10 3.2Z" stroke-linejoin="round" />
+            <path d="M8.3 15.3C8.7 16.2 9.3 16.7 10 16.7C10.7 16.7 11.3 16.2 11.7 15.3" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Notificaciones</span>
+        </button>
+
+        <button class="nav-item" data-view="settings" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="10" cy="10" r="2.7" />
+            <path d="M10 2.8V4.4M10 15.6V17.2M2.8 10H4.4M15.6 10H17.2M4.9 4.9L6 6M14 14L15.1 15.1M15.1 4.9L14 6M6 14L4.9 15.1" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Ajustes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebarAppVer">AI Buddy v0.4.0</div>
+        <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
-    </div>
-  </div>
+    </aside>
 
-  <div class="card">
-    <div class="row">
-      <strong>Emparejar BLE (Omi + NUS)</strong>
-      <button id="btnBle" class="primary">Emparejar BLE</button>
-    </div>
-    <div class="row" style="margin-top:8px;">
-      <span class="muted">PIN de 6 dígitos (en pantalla):</span>
-      <div class="row">
-        <input id="passkey" type="text" maxlength="6" placeholder="000000" autocomplete="off" />
-        <button id="btnCopyPin" disabled>Copiar</button>
-      </div>
-    </div>
-    <div class="muted" id="bleStatus" style="margin-top:6px;">Listo para emparejar</div>
-  </div>
+    <!-- Main opaque content area -->
+    <main class="content-pane">
+      <header class="topbar" data-tauri-drag-region>
+        <div class="topbar-left" data-tauri-drag-region>
+          <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.0</span>
+        </div>
+        <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
+          <span class="pill-dot" id="pillDot"></span>
+          <span id="pillState">Comprobando...</span>
+          <span class="pill-sep">·</span>
+          <span class="pill-meta" id="pillBat">Bat --</span>
+          <span class="pill-sep">·</span>
+          <span class="pill-meta" id="pillFw">fw --</span>
+        </button>
+      </header>
 
-  <div class="card" id="linkCard">
-    <div class="row">
-      <strong>Aparato (enlace hub v1)</strong>
-      <span id="linkBadge" class="badge bad">Sin enlace</span>
-    </div>
-    <div class="muted" id="linkPair" style="margin-top:3px;">Sin emparejar</div>
-    <div class="btns">
-      <button id="btnLinkBle" class="primary">Conectar BLE</button>
-      <button id="btnLinkSim">Simulador</button>
-      <button id="btnLinkPair" disabled>Emparejar</button>
-      <button id="btnLinkOff" disabled>Desconectar</button>
-      <button id="btnLinkForget" disabled>Olvidar</button>
-    </div>
-    <div id="pinBox" class="hidden mt pinbox">
-      <strong>Paso del PIN:</strong> macOS está mostrando (o va a mostrar) un diálogo de Bluetooth. Escribe en él el
-      <strong>PIN de 6 dígitos que aparece en la pantalla del AI Buddy</strong>. Este PIN no es el de los tres números.
-    </div>
-    <div id="sasBox" class="hidden mt">
-      <div class="muted">Gira el bisel del AI Buddy hasta estos tres números (00 a 99) y toca para confirmar:</div>
-      <div class="sas"><span id="sas0">--</span><span id="sas1">--</span><span id="sas2">--</span></div>
-    </div>
-    <ul id="linkSteps" class="steps"></ul>
-    <div class="err hidden" id="linkErr"></div>
-    <div class="muted mt" id="linkStatus">1) En el aparato abre Desktop › Emparejar Mac y déjalo abierto. 2) Pulsa Conectar BLE. 3) Escribe en macOS el PIN de 6 dígitos que muestra el aparato. 4) Gira el bisel a los 3 números que verás aquí. Registro: ~/build/escuchar-bridge/logs/hub-link.log</div>
-  </div>
+      <div class="content-scroll">
+        <!-- Global explicit state banner (hidden when healthy) -->
+        <div class="state-banner hidden" id="stateBanner" role="status">
+          <div class="banner-copy">
+            <div class="banner-title" id="bannerTitle"></div>
+            <div class="banner-sub" id="bannerSub"></div>
+          </div>
+          <div class="row-actions">
+            <button class="btn" id="bannerAction" type="button"></button>
+          </div>
+        </div>
 
-  <div class="card" id="approveCard">
-    <div class="row">
-      <strong>Aprobaciones · Claude Code</strong>
-      <span id="approveBadge" class="badge planned">Comprobando…</span>
-    </div>
-    <div class="muted mt" id="approveInfo">Puente local 127.0.0.1:7431 · solo el toque en el aparato permite.</div>
-    <div class="btns">
-      <button id="btnHookInstall">Instalar hook</button>
-      <button id="btnHookUninstall" class="hidden">Quitar hook</button>
-    </div>
-    <div id="askPendingBox" class="ask-box hidden">
-      <div class="muted" id="askAgent">Claude Code · Permiso pendiente</div>
-      <div class="ask-title" id="askTitle">—</div>
-      <div class="ask-body" id="askBody"></div>
-      <div class="muted mt">Toca el AI Buddy para permitir, o gira atrás para denegar.</div>
-      <div class="btns">
-        <button id="btnAskCancel">Responder en la terminal</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card" id="controlCard">
-    <div class="row">
-      <strong id="controlTitle">Control remoto</strong>
-      <span class="muted">vía el aparato</span>
-    </div>
-    <div class="row mt">
-      <label class="muted" for="controlTarget">Dispositivo destino:</label>
-      <select id="controlTarget" class="target-select" aria-label="Dispositivo destino"></select>
-    </div>
-    <div class="muted mt" id="controlNote">Registro extensible de dispositivos destino</div>
-    <div class="pad">
-      <button data-k="home">⌂</button><button data-k="up">▲</button><button data-k="menu">☰</button>
-      <button data-k="left">◀</button><button data-k="ok">OK</button><button data-k="right">▶</button>
-      <button data-k="back">↩</button><button data-k="down">▼</button><button data-k="play_pause">⏯</button>
-      <button data-k="vol_down">−</button><button data-k="mute">Silencio</button><button data-k="vol_up">+</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="row">
-      <strong>Sesiones recientes</strong>
-      <button id="btnNotion" disabled title="Pendiente de aprobación del primer resumen por Ignacio">Aprobar a Notion (dry-run)</button>
-    </div>
-    <div class="muted" style="margin-top:3px;">Notion en modo dry-run: no escribe nada hasta el sí de Ignacio.</div>
-    <div id="sessions" style="margin-top:8px;" class="muted">Cargando sesiones…</div>
-    <pre id="dryRunOut" style="display:none;"></pre>
-  </div>
-
-  <div class="card">
-    <strong>Módulos del Hub</strong>
-    <div id="modules" class="mods"></div>
-  </div>
-
-  <script>
-    const invoke = window.__TAURI__?.core?.invoke;
-    let bleRunning = false;
-
-    const passkeyEl = document.getElementById("passkey");
-    const copyBtn = document.getElementById("btnCopyPin");
-    passkeyEl.addEventListener("input", () => {
-      // Ephemeral UI field only; never persisted or logged.
-      passkeyEl.value = passkeyEl.value.replace(/\D/g, "").slice(0, 6);
-      copyBtn.disabled = passkeyEl.value.length !== 6;
-    });
-    copyBtn.addEventListener("click", async () => {
-      if (passkeyEl.value.length === 6) {
-        await navigator.clipboard.writeText(passkeyEl.value);
-        document.getElementById("bleStatus").textContent = "PIN copiado; pégalo en el diálogo Bluetooth del sistema.";
-      }
-    });
-
-    document.getElementById("btnRestart").onclick = () => invoke && invoke("restart_bridge");
-    document.getElementById("btnLogs").onclick = () => invoke && invoke("open_logs_dir");
-    document.getElementById("autostart").onchange = async (e) => {
-      if (invoke) await invoke("set_autostart", { enable: e.target.checked });
-    };
-    document.getElementById("btnBle").onclick = async () => {
-      if (!invoke) return;
-      try {
-        await invoke(bleRunning ? "stop_ble_client" : "start_ble_client");
-        await refresh();
-      } catch (err) {
-        document.getElementById("bleStatus").textContent = String(err);
-      }
-    };
-
-    async function previewDryRun(sid) {
-      if (!invoke) return;
-      const box = document.getElementById("dryRunOut");
-      try {
-        const payload = await invoke("notion_dry_run_preview", { sessionId: sid });
-        box.style.display = "block";
-        box.textContent = JSON.stringify(payload, null, 2);
-      } catch (e) {
-        box.style.display = "block";
-        box.textContent = String(e);
-      }
-    }
-
-    async function refresh() {
-      if (!invoke) return;
-      const snap = await invoke("hub_snapshot");
-      document.getElementById("dot").className = snap.bridge_ok ? "dot ok" : "dot";
-      document.getElementById("ver").textContent = "v" + (snap.app_version || "0.6.2-a");
-      const badge = document.getElementById("bridgeBadge");
-      badge.textContent = snap.bridge_ok ? "Puente OK" : "Puente caído";
-      badge.className = "badge " + (snap.bridge_ok ? "ok" : "bad");
-      const bver = snap.bridge_version && snap.bridge_version !== "-" ? " (sidecar v" + snap.bridge_version + ")" : "";
-      document.getElementById("endpoints").textContent = "Puente" + bver + ": " + snap.endpoints.join(" · ");
-      document.getElementById("lastSeen").textContent = "Último equipo visto: " + snap.last_seen_device;
-      document.getElementById("autostart").checked = !!snap.autostart_enabled;
-      bleRunning = !!snap.ble_running;
-      document.getElementById("btnBle").textContent = bleRunning ? "Detener BLE" : "Emparejar BLE";
-      document.getElementById("bleStatus").textContent = snap.ble_status;
-
-      const modsEl = document.getElementById("modules");
-      modsEl.innerHTML = "";
-      for (const m of snap.modules) {
-        const s = document.createElement("span");
-        s.className = "badge " + (m.state === "ready" ? "ok" : "planned");
-        s.textContent = m.name + (m.state === "ready" ? " · activo" : " · plan");
-        s.title = m.summary;
-        modsEl.appendChild(s);
-      }
-
-      const sessEl = document.getElementById("sessions");
-      if (!snap.sessions.length) {
-        sessEl.textContent = "Aún no hay sesiones locales.";
-      } else {
-        sessEl.innerHTML = "";
-        for (const s of snap.sessions) {
-          const div = document.createElement("div");
-          div.className = "session";
-          const bullets = (s.puntos_clave || []).map(p => `<li>${p.replace(/</g, "&lt;")}</li>`).join("");
-          div.innerHTML = `
-            <div class="row">
-              <strong>${s.title.replace(/</g, "&lt;")}</strong>
-              <span class="muted">${Math.round(s.duration_sec)}s · ${s.status}</span>
+        <!-- FIRST-RUN WIZARD (shown once when unpaired, or via Ajustes > Avanzado > Re-emparejar) -->
+        <section class="view wizard-wrap hidden" id="view-wizard" aria-label="Asistente de emparejado">
+          <div class="wizard-steps-bar" id="wizardStepsBar">
+            <div class="w-step active" data-step="1">
+              <div class="w-bar"></div>
+              <div class="w-label">1. Preparar</div>
             </div>
-            <div class="muted">${s.session_id} · ${s.metodo}</div>
-            ${bullets ? `<ul>${bullets}</ul>` : ""}
-          `;
-          if (s.has_notion_payload) {
-            const btn = document.createElement("button");
-            btn.textContent = "Ver payload dry-run Notion";
-            btn.style.marginTop = "5px";
-            btn.onclick = () => previewDryRun(s.session_id);
-            div.appendChild(btn);
-          }
-          sessEl.appendChild(div);
-        }
-      }
-    }
+            <div class="w-step" data-step="2">
+              <div class="w-bar"></div>
+              <div class="w-label">2. PIN Bluetooth</div>
+            </div>
+            <div class="w-step" data-step="3">
+              <div class="w-bar"></div>
+              <div class="w-label">3. Confirmar SAS</div>
+            </div>
+            <div class="w-step" data-step="4">
+              <div class="w-bar"></div>
+              <div class="w-label">4. Listo</div>
+            </div>
+          </div>
 
-    refresh();
-    setInterval(refresh, 4000);
-    // ---- hub link (0.6.2-a): connection, auto-reconnect, status pill, pairing (3 SAS numbers), Mando. Keys stay in Rust + Keychain.
-    const L = { conn: false, paired: false, up: false, reconnecting: false, manual_disconnect: false, battery: null, charging: false, peer_fw: "" };
-    const $ = (id) => document.getElementById(id);
-    function renderPill() {
-      const dot = $("pillDot"), linkEl = $("pillLink"), batEl = $("pillBat"), fwEl = $("pillFw");
-      if (L.up) {
-        dot.className = "dot ok";
-        linkEl.textContent = "Conectado";
-      } else if (!L.paired) {
-        dot.className = "dot";
-        linkEl.textContent = "Sin emparejar";
-      } else if (L.reconnecting || !L.manual_disconnect) {
-        dot.className = "dot warn";
-        linkEl.textContent = "Reconectando…";
-      } else {
-        dot.className = "dot muted";
-        linkEl.textContent = "Desconectado";
-      }
-      const hasBat = typeof L.battery === "number" && L.battery >= 0;
-      batEl.textContent = hasBat ? (L.battery + "%" + (L.charging ? " ⚡" : "")) : "Bat —";
-      batEl.className = "pill-meta" + (hasBat && !L.charging && L.battery <= 20 ? " low" : "");
-      fwEl.textContent = L.peer_fw ? ("fw " + L.peer_fw) : "fw —";
-    }
-    function renderLink(msg) {
-      $("linkBadge").textContent = L.up ? "Sesión OK" : L.conn ? "Conectado" : L.reconnecting ? "Reconectando…" : "Sin enlace";
-      $("linkBadge").className = "badge " + (L.up ? "ok" : (L.conn || L.reconnecting) ? "planned" : "bad");
-      $("linkPair").textContent = L.paired ? "Emparejado con este Mac (clave en el Llavero)" : "Sin emparejar";
-      $("btnLinkPair").disabled = !L.conn || L.paired;
-      $("btnLinkOff").disabled = !L.conn;
-      $("btnLinkForget").disabled = !L.paired;
-      document.querySelectorAll("#controlCard button").forEach((b) => (b.disabled = !L.up));
-      renderPill();
-      if (msg) $("linkStatus").textContent = msg;
-    }
-    async function linkCall(cmd, args, busyMsg) {
-      if (!invoke) return;
-      if (busyMsg) renderLink(busyMsg);
-      try { await invoke(cmd, args || {}); } catch (e) { showErr(String(e)); }
-      try { Object.assign(L, await invoke("link_status")); } catch (_) {}
-      renderLink();
-    }
-    $("btnLinkBle").onclick = () => linkCall("link_connect_ble", {}, "Buscando el AI Buddy…");
-    $("btnLinkSim").onclick = () => linkCall("link_connect_sim", { port: 7421 }, "Conectando al simulador…");
-    $("btnLinkPair").onclick = () => linkCall("link_pair", {}, "Emparejando…");
-    $("btnLinkOff").onclick = () => linkCall("link_disconnect");
-    $("btnLinkForget").onclick = () => { if (confirm("¿Olvidar el aparato en este Mac?")) linkCall("link_unpair", {}, "Emparejamiento borrado del Llavero."); };
-    let selectedControlTarget = "hy300";
-    let controlTargetsMap = {};
-    async function loadControlTargets() {
-      if (!invoke) return;
-      try {
-        const res = await invoke("control_targets");
-        if (res.ui_label) $("controlTitle").textContent = res.ui_label;
-        const sel = $("controlTarget");
-        sel.innerHTML = "";
-        controlTargetsMap = {};
-        for (const t of res.targets || []) {
-          controlTargetsMap[t.id] = t;
-          const opt = document.createElement("option");
-          opt.value = t.id;
-          opt.textContent = t.name + (t.status === "planned" ? " (plan)" : "");
-          opt.disabled = t.status !== "ready";
-          sel.appendChild(opt);
-        }
-        selectedControlTarget = res.selected_id || "hy300";
-        sel.value = selectedControlTarget;
-        const cur = controlTargetsMap[selectedControlTarget];
-        if (cur) $("controlNote").textContent = "vía el aparato · " + cur.note;
-      } catch (_) {}
-    }
-    $("controlTarget").onchange = async (e) => {
-      const id = e.target.value;
-      if (!invoke) return;
-      try {
-        const t = await invoke("control_select_target", { targetId: id });
-        selectedControlTarget = t.id;
-        $("controlNote").textContent = "vía el aparato · " + t.note;
-      } catch (_) {
-        $("controlTarget").value = selectedControlTarget;
-      }
-    };
-    document.querySelectorAll("#controlCard button").forEach((b) => (b.onclick = () => linkCall("link_send_remote", { key: b.dataset.k, target: selectedControlTarget })));
-    loadControlTargets();
-    const STEP_NAMES = { scan: "Buscar el AI Buddy", connect: "Conectar por BLE", encrypt: "PIN de Bluetooth (macOS)", pair: "Pedir emparejar al aparato", sas: "Confirmar los 3 números en el aparato", keychain: "Guardar la clave en el Llavero" };
-    const stepState = {};
-    function setStep(id, state, note) {
-      stepState[id] = { state, note };
-      $("linkSteps").innerHTML = Object.keys(STEP_NAMES).filter((k) => stepState[k]).map((k) => {
-        const st = stepState[k].state, mark = st === "ok" ? "✓" : st === "fail" ? "✗" : "…";
-        return `<li class="${st}">${mark} ${STEP_NAMES[k]}${st === "doing" || st === "fail" ? " — " + (stepState[k].note || "") : ""}</li>`;
-      }).join("");
-      $("pinBox").classList.toggle("hidden", !(stepState.encrypt && stepState.encrypt.state === "doing"));
-    }
-    function showErr(msg) { $("linkErr").textContent = msg || ""; $("linkErr").classList.toggle("hidden", !msg); }
-    function resetSteps() { for (const k of Object.keys(stepState)) delete stepState[k]; setStep("scan", "doing", "Buscando el AI Buddy…"); showErr(""); $("sasBox").classList.add("hidden"); }
-    $("btnLinkBle").addEventListener("click", resetSteps);
-    $("btnLinkPair").addEventListener("click", () => { showErr(""); delete stepState.pair; delete stepState.sas; delete stepState.keychain; });
-    window.__TAURI__?.event?.listen("link", ({ payload: p }) => {
-      if (p.kind === "conn") { L.conn = p.on; if (!p.on) { L.up = false; $("pinBox").classList.add("hidden"); } renderLink(p.on ? "Conectado (" + p.via + ")" : "Enlace cerrado"); }
-      else if (p.kind === "step") { setStep(p.id, p.state, p.note); }
-      else if (p.kind === "error") { showErr(p.msg); $("sasBox").classList.add("hidden"); $("pinBox").classList.add("hidden"); }
-      else if (p.kind === "need_pin") { $("pinBox").classList.remove("hidden"); }
-      else if (p.kind === "pairing") { L.paired = p.paired; if (p.keychain === false) showErr("Emparejado, pero la clave NO se guardó en el Llavero."); renderLink(); }
-      else if (p.kind === "sas") { $("pinBox").classList.add("hidden"); $("sasBox").classList.remove("hidden"); p.sas.forEach((n, i) => ($("sas" + i).textContent = String(n).padStart(2, "0"))); renderLink("Gira el bisel del AI Buddy a estos tres números y toca en cada uno; el último toque confirma."); }
-      else if (p.kind === "paired") { $("sasBox").classList.add("hidden"); L.paired = true; if (p.keychain !== false) showErr(""); renderLink(p.keychain === false ? "Emparejado (sin Llavero)" : "¡Emparejado! Clave guardada en el Llavero. Ya puedes usar el aparato."); }
-      else if (p.kind === "pair_failed") { $("sasBox").classList.add("hidden"); renderLink("Emparejamiento no completado."); }
-      else if (p.kind === "session") { L.up = p.up; renderLink(p.up ? "Sesión autenticada" : p.why === "not_paired" ? "El aparato no conoce este Mac: empareja de nuevo." : "Sesión rechazada"); }
-      else if (p.kind === "status") { Object.assign(L, p); renderLink(); }
-      else if (p.kind === "msg" && p.ty === "pong") { renderLink("pong"); }
-    });
-    if (invoke) invoke("link_status").then((s) => { Object.assign(L, s); renderLink(); });
-    renderLink();
+          <div class="group wizard-card">
+            <!-- Step 1 -->
+            <div id="wizStep1">
+              <div class="wizard-hero">
+                <div class="puck-avatar pairing-ring" aria-hidden="true">
+                  <span class="puck-eye"></span>
+                  <span class="puck-eye"></span>
+                </div>
+                <div>
+                  <h2 class="wizard-title">Empareja tu AI Buddy una sola vez</h2>
+                  <p class="wizard-desc">Después de completar este paso, la app se conectará en silencio al iniciar sesión y volverá a enlazarse sola cuando te acerques.</p>
+                </div>
+              </div>
+              <div class="pin-callout">
+                En el aparato, abre <strong>Desktop &rsaquo; Emparejar Mac</strong> y déjalo abierto durante el proceso.
+              </div>
+              <div class="wizard-actions">
+                <button class="btn-link" id="btnWizSkip" type="button">Explorar sin emparejar</button>
+                <button class="btn btn-primary" id="btnWizStart" type="button">Empezar emparejado</button>
+              </div>
+            </div>
 
-    // ---- Claude Code approval bridge (0.6.2-a): loopback 127.0.0.1:7431; allowing only from device tap.
-    function renderPending(p) {
-      const box = $("askPendingBox");
-      if (!p) {
-        box.classList.add("hidden");
-        return;
-      }
-      $("askAgent").textContent = (p.agent || "Claude Code") + " · Permiso pendiente";
-      $("askTitle").textContent = p.title || "—";
-      $("askBody").textContent = p.body || "";
-      $("askBody").classList.toggle("hidden", !p.body);
-      box.classList.remove("hidden");
-    }
-    async function refreshApprove() {
-      if (!invoke) return;
-      try {
-        const st = await invoke("approve_status");
-        const b = $("approveBadge");
-        b.textContent = st.listening ? (st.hook_installed ? "Activo · hook listo" : "Activo · sin hook") : "Inactivo";
-        b.className = "badge " + (st.listening && st.hook_installed ? "ok" : st.listening ? "planned" : "bad");
-        $("btnHookInstall").classList.toggle("hidden", !!st.hook_installed);
-        $("btnHookUninstall").classList.toggle("hidden", !st.hook_installed);
-        renderPending(st.pending);
-      } catch (_) {}
-    }
-    $("btnAskCancel").onclick = async () => {
-      if (!invoke) return;
-      try { await invoke("approve_cancel"); } catch (_) {}
-      refreshApprove();
-    };
-    $("btnHookInstall").onclick = async () => {
-      if (!invoke) return;
-      try {
-        await invoke("approve_install_hook");
-        $("approveInfo").textContent = "Hook instalado en ~/.claude/settings.json (respaldo creado).";
-      } catch (e) {
-        $("approveInfo").textContent = "Error instalando hook: " + String(e);
-      }
-      refreshApprove();
-    };
-    $("btnHookUninstall").onclick = async () => {
-      if (!invoke) return;
-      try {
-        await invoke("approve_uninstall_hook");
-        $("approveInfo").textContent = "Hook quitado de ~/.claude/settings.json (respaldo creado).";
-      } catch (e) {
-        $("approveInfo").textContent = "Error quitando hook: " + String(e);
-      }
-      refreshApprove();
-    };
-    window.__TAURI__?.event?.listen("approve", ({ payload }) => {
-      renderPending(payload?.pending || null);
-    });
-    refreshApprove();
-    setInterval(refreshApprove, 5000);
+            <!-- Step 2 -->
+            <div id="wizStep2" class="hidden">
+              <div class="wizard-hero">
+                <div class="puck-avatar pairing-ring" aria-hidden="true">
+                  <span class="puck-eye"></span>
+                  <span class="puck-eye"></span>
+                </div>
+                <div>
+                  <h2 class="wizard-title">Escribe el PIN de Bluetooth en macOS</h2>
+                  <p class="wizard-desc">Cuando macOS muestre el aviso de Bluetooth, escribe el PIN de 6 dígitos que aparece en la pantalla del AI Buddy.</p>
+                </div>
+              </div>
+              <div class="pin-callout hidden" id="wizPinCallout">
+                <strong>PIN de 6 dígitos:</strong> es el código que muestra el AI Buddy en pantalla ahora mismo. Este paso cifra el enlace de macOS antes de mostrar los 3 números SAS.
+              </div>
+              <ul class="check-list" id="wizStepList"></ul>
+              <div class="wizard-err hidden" id="wizErr2"></div>
+              <div class="wizard-actions">
+                <button class="btn" id="btnWizBack2" type="button">Volver</button>
+                <button class="btn btn-primary" id="btnWizRetry2" type="button">Reintentar búsqueda</button>
+              </div>
+            </div>
 
-  </script>
+            <!-- Step 3 -->
+            <div id="wizStep3" class="hidden">
+              <h2 class="wizard-title">Confirma los 3 números en el aparato</h2>
+              <p class="wizard-desc">Gira el bisel del AI Buddy hasta cada número (00 a 99) y toca la pantalla para confirmar. El tercer toque guarda la clave en el Llavero de macOS.</p>
+              <div class="sas-row">
+                <span class="sas-tile" id="wizSas0">--</span>
+                <span class="sas-tile" id="wizSas1">--</span>
+                <span class="sas-tile" id="wizSas2">--</span>
+              </div>
+              <ul class="check-list" id="wizStepList3"></ul>
+              <div class="wizard-err hidden" id="wizErr3"></div>
+              <div class="wizard-actions">
+                <button class="btn" id="btnWizCancel3" type="button">Cancelar</button>
+                <button class="btn" id="btnWizRetryPair" type="button">Pedir nuevos números</button>
+              </div>
+            </div>
+
+            <!-- Step 4 -->
+            <div id="wizStep4" class="hidden">
+              <div class="wizard-hero">
+                <div class="puck-avatar" aria-hidden="true">
+                  <span class="puck-eye"></span>
+                  <span class="puck-eye"></span>
+                </div>
+                <div>
+                  <h2 class="wizard-title">AI Buddy emparejado</h2>
+                  <p class="wizard-desc">La clave quedó guardada en el Llavero de macOS. No necesitas volver a emparejar en el uso diario.</p>
+                </div>
+              </div>
+              <div class="group">
+                <div class="row">
+                  <div class="row-stack">
+                    <div class="row-title">Abrir al iniciar sesión</div>
+                    <div class="row-sub">Conecta en silencio apenas arranca tu Mac.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="wizAutostart" />
+                    <span class="switch-track"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="wizard-actions">
+                <span></span>
+                <button class="btn btn-primary" id="btnWizDone" type="button">Ir a Dispositivo</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 1: DISPOSITIVO -->
+        <section class="view" id="view-device" aria-label="Dispositivo">
+          <div class="group hero-card">
+            <div class="hero-left">
+              <div class="puck-avatar" id="heroPuck" aria-hidden="true">
+                <span class="puck-eye"></span>
+                <span class="puck-eye"></span>
+              </div>
+              <div>
+                <div class="hero-name">AI Buddy de escritorio</div>
+                <div class="hero-sub" id="heroSub">Comprobando enlace con el aparato...</div>
+              </div>
+            </div>
+            <div class="hero-battery">
+              <div class="bat-pct" id="heroBatPct">--</div>
+              <svg class="bat-meter" viewBox="0 0 72 6" aria-hidden="true">
+                <rect class="bat-track" x="0" y="0" width="72" height="6" rx="3" />
+                <rect class="bat-fill" id="heroBatFill" x="0" y="0" width="0" height="6" rx="3" />
+              </svg>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Funciones activas</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Aprobaciones de Claude Code</div>
+                <div class="row-sub" id="devApproveSub">Permisos físicos en pantalla · 127.0.0.1:7431</div>
+              </div>
+              <div class="row-actions">
+                <span class="status-text" id="devApproveState">Comprobando...</span>
+                <button class="btn" data-jump="approvals" type="button">Abrir</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Control remoto</div>
+                <div class="row-sub" id="devRemoteSub">Proyector HY300, Android TV</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" data-jump="remote_control" type="button">Abrir</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Modo Escuchar</div>
+                <div class="row-sub" id="devListenSub">Sesiones locales · Notion en dry-run</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" data-jump="listen" type="button">Ver sesiones</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Abrir al iniciar sesión</div>
+                <div class="row-sub">Conexión silenciosa al arrancar el Mac</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="devAutostart" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Próxima ola (con firmware)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Brillo y volumen (DialKit) · Uso de agentes</div>
+                <div class="row-sub">Ajustes remotos, Alarma, Meta Muse y PokePET</div>
+              </div>
+              <span class="tag">Ola B</span>
+            </div>
+          </div>
+
+          <div class="meta-foot">
+            <span class="mono" id="devFootCompat">App v0.4.0 · fw mínimo 0.6.2-a</span>
+            <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
+          </div>
+        </section>
+
+        <!-- SECTION 2: CONTROL REMOTO -->
+        <section class="view hidden" id="view-remote_control" aria-label="Control remoto">
+          <h2 class="section-heading">Dispositivos destino</h2>
+          <div class="group" id="remoteTargetsList">
+            <div class="empty-row">Cargando lista de dispositivos destino...</div>
+          </div>
+
+          <h2 class="section-heading">Controles</h2>
+          <div class="group remote-panel">
+            <div class="remote-grid" id="remotePad">
+              <button class="remote-key" data-k="home" type="button">Inicio</button>
+              <button class="remote-key" data-k="up" type="button">Arriba</button>
+              <button class="remote-key" data-k="menu" type="button">Menú</button>
+              <button class="remote-key" data-k="left" type="button">Izq.</button>
+              <button class="remote-key key-ok" data-k="ok" type="button">OK</button>
+              <button class="remote-key" data-k="right" type="button">Der.</button>
+              <button class="remote-key" data-k="back" type="button">Atrás</button>
+              <button class="remote-key" data-k="down" type="button">Abajo</button>
+              <button class="remote-key" data-k="play_pause" type="button">Pausa</button>
+              <button class="remote-key" data-k="vol_down" type="button">Vol -</button>
+              <button class="remote-key" data-k="mute" type="button">Silencio</button>
+              <button class="remote-key" data-k="vol_up" type="button">Vol +</button>
+            </div>
+            <div class="remote-hint" id="remoteHint">Atajos activos en esta vista: flechas, Enter (OK), Esc (Atrás) y Espacio (Pausa).</div>
+          </div>
+        </section>
+
+        <!-- SECTION 3: APROBACIONES -->
+        <section class="view hidden" id="view-approvals" aria-label="Aprobaciones de Claude Code">
+          <div class="ask-card hidden" id="askPendingCard">
+            <div class="ask-eyebrow" id="askAgent">Claude Code · Permiso pendiente</div>
+            <div class="ask-title" id="askTitle"></div>
+            <div class="ask-body" id="askBody"></div>
+            <div class="ask-footer">
+              <span class="row-sub">Toca el AI Buddy para permitir, o gira atrás para denegar.</span>
+              <button class="btn" id="btnAskCancel" type="button">Responder en la terminal</button>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Puente de Claude Code</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Servidor local de aprobaciones</div>
+                <div class="row-sub">Escucha únicamente en 127.0.0.1:7431 con token en el Llavero. Solo el aparato puede permitir.</div>
+              </div>
+              <span class="tag" id="approveListenTag">Comprobando...</span>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Hook en ~/.claude/settings.json</div>
+                <div class="row-sub" id="approveHookSub">Envía solicitudes PermissionRequest al aparato con respaldo automático.</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="approveHookTag">Comprobando...</span>
+                <button class="btn" id="btnHookToggle" type="button">Instalar hook</button>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Actividad de esta sesión</h2>
+          <div class="group" id="approveHistoryList">
+            <div class="empty-row">Sin solicitudes en esta sesión.</div>
+          </div>
+        </section>
+
+        <!-- SECTION 4: ESCUCHAR -->
+        <section class="view hidden" id="view-listen" aria-label="Modo Escuchar">
+          <h2 class="section-heading">Estado del sidecar</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Puente HTTP de Escuchar</div>
+                <div class="row-sub" id="listenBridgeSub">127.0.0.1:7420</div>
+              </div>
+              <span class="tag" id="listenBridgeTag">Comprobando...</span>
+            </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Publicación en Notion</div>
+                <div class="row-sub">Modo vista previa (dry-run): no escribe nada hasta tu confirmación explícita.</div>
+              </div>
+              <span class="tag">Dry-run</span>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Sesiones recientes</h2>
+          <div class="group" id="sessionsList">
+            <div class="empty-row">Cargando sesiones locales...</div>
+          </div>
+          <pre class="code-preview hidden" id="dryRunOut"></pre>
+        </section>
+
+        <!-- SECTION 5: NOTIFICACIONES -->
+        <section class="view hidden" id="view-notifications" aria-label="Notificaciones">
+          <h2 class="section-heading">Avisos del sistema</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Permisos de Claude Code</div>
+                <div class="row-sub">Avisa cuando llega una solicitud pendiente al AI Buddy.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="prefApproval" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Desconexión inesperada</div>
+                <div class="row-sub">Avisa si se pierde el enlace activo con el aparato.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="prefLinkLost" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Batería baja (20 % o menos)</div>
+                <div class="row-sub">Un solo aviso mientras no esté conectado a USB-C.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="prefLowBat" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Aviso de re-emparejamiento</div>
+                <div class="row-sub">Avisa si macOS pierde el vínculo Bluetooth del aparato.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="prefNeedsRepair" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Comprobación</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Notificación de prueba</div>
+                <div class="row-sub" id="notifyTestSub">Envía un aviso nativo para confirmar permisos de macOS.</div>
+              </div>
+              <button class="btn" id="btnNotifyTest" type="button">Probar aviso</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 6: AJUSTES -->
+        <section class="view hidden" id="view-settings" aria-label="Ajustes">
+          <h2 class="section-heading">General</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Abrir al iniciar sesión</div>
+                <div class="row-sub">Mantiene el enlace y las aprobaciones listos al encender el Mac.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="setAutostart" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Versión de la app</div>
+                <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
+              </div>
+              <span class="mono status-text" id="setAppVer">v0.4.0</span>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Compatibilidad de firmware</div>
+                <div class="row-sub" id="setFwSub">Requiere firmware mínimo 0.6.2-a.</div>
+              </div>
+              <span class="tag" id="setFwTag">Sin conectar</span>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Apariencia del sistema</div>
+                <div class="row-sub" id="setThemeSub">Sigue claro y oscuro de macOS con acento del sistema.</div>
+              </div>
+              <span class="tag" id="setMaterialTag">Nativo</span>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Avanzado</h2>
+          <details class="accordion" id="advancedAccordion">
+            <summary class="accordion-summary">
+              <div class="row-stack">
+                <div class="row-title">Avanzado y diagnóstico</div>
+                <div class="row-sub">Emparejar de nuevo, olvidar aparato, logs, simulador y sidecar.</div>
+              </div>
+              <svg class="accordion-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M6 3.5L10.5 8L6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </summary>
+
+            <div class="accordion-body">
+              <div class="row">
+                <div class="row-stack">
+                  <div class="row-title">Emparejamiento del aparato</div>
+                  <div class="row-sub" id="advPairSub">Gestiona el vínculo Bluetooth y la clave en el Llavero.</div>
+                </div>
+                <div class="row-actions">
+                  <button class="btn" id="btnAdvRepair" type="button">Re-emparejar</button>
+                  <button class="btn" id="btnAdvDisconnect" type="button">Desconectar</button>
+                  <button class="btn btn-danger" id="btnAdvForget" type="button">Olvidar</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-stack">
+                  <div class="row-title">Simulador local (ab-sim)</div>
+                  <div class="row-sub">Conecta por TCP a 127.0.0.1:7421 para pruebas sin hardware.</div>
+                </div>
+                <button class="btn" id="btnAdvSim" type="button">Conectar simulador</button>
+              </div>
+
+              <div class="row">
+                <div class="row-stack">
+                  <div class="row-title">Sidecar Escuchar y registros</div>
+                  <div class="row-sub" id="advSidecarSub">Puente HTTP local y carpeta de logs en disco.</div>
+                </div>
+                <div class="row-actions">
+                  <button class="btn" id="btnAdvRestartBridge" type="button">Reiniciar sidecar</button>
+                  <button class="btn" id="btnAdvLogs" type="button">Abrir logs</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-stack">
+                  <div class="row-title">Cliente BLE Escuchar (heredado)</div>
+                  <div class="row-sub" id="advLegacyBleSub">Listo</div>
+                </div>
+                <div class="row-actions">
+                  <input class="text-input" id="advPinInput" type="text" maxlength="6" placeholder="000000" autocomplete="off" aria-label="PIN de 6 dígitos" />
+                  <button class="btn" id="btnAdvCopyPin" type="button" disabled>Copiar PIN</button>
+                  <button class="btn" id="btnAdvLegacyBle" type="button">Iniciar BLE</button>
+                </div>
+              </div>
+
+              <div class="modules-wrap" id="advModules"></div>
+            </div>
+          </details>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>

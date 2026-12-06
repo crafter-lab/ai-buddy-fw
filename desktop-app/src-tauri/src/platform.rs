@@ -1,6 +1,31 @@
-//! Platform adapters (0.6.2-a). Everything OS-specific the shared core needs lives here, behind small functions:
-//! secrets (macOS Keychain today; Windows Credential Manager / Android Keystore later) and the Claude Code hook token.
+//! Platform adapters (0.4.0). Everything OS-specific the shared core needs lives here, behind small functions:
+//! secrets (macOS Keychain today; Windows Credential Manager / Android Keystore later), the Claude Code hook token,
+//! and native window chrome (macOS sidebar vibrancy, with a solid-surface fallback on every other OS and mobile).
 //! The hub link, pairing, approval state machine, reconnect policy and notification policy stay platform-free.
+
+/// Returns the current operating system identifier (e.g. "macos", "windows", "linux", "android", "ios").
+pub fn os_name() -> &'static str {
+    std::env::consts::OS
+}
+
+/// Applies native OS window chrome to the main window.
+/// On macOS, enables `NSVisualEffectMaterial::Sidebar` following window active state so the sidebar shows real
+/// system vibrancy while the content pane renders an opaque surface over it.
+/// On non-macOS and mobile targets, returns `false` so the UI uses its solid-surface fallback cleanly.
+#[cfg(target_os = "macos")]
+pub fn apply_window_style(window: &tauri::WebviewWindow) -> bool {
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+    let effects = EffectsBuilder::new()
+        .effect(Effect::Sidebar)
+        .state(EffectState::FollowsWindowActiveState)
+        .build();
+    window.set_effects(effects).is_ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn apply_window_style(_window: &tauri::WebviewWindow) -> bool {
+    false
+}
 
 /// Generic secret store used for the pairing (service `com.aibuddy.hub.link`).
 #[cfg(target_os = "macos")]

@@ -5,6 +5,7 @@
 use crate::link::{llog, LinkState};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ pub const LISTEN_ADDR: &str = "127.0.0.1:7431";
 pub const LISTEN_PORT: u16 = 7431;
 const ASK_WAIT_SECS: u64 = 50;
 const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_HISTORY: usize = 15;
 const HOOK_SCRIPT_NAME: &str = "claude-permission-hook.sh";
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,6 +29,13 @@ pub struct PendingView {
     pub agent: String,
     pub title: String,
     pub body: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct HistoryItem {
+    pub ts_unix: u64,
+    pub tool: String,
+    pub decision: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,11 +47,13 @@ enum Outcome {
 
 struct PendingAsk {
     view: PendingView,
+    tool: String,
     tx: mpsc::Sender<Outcome>,
 }
 
 pub struct ApproveHub {
     pending: Mutex<Option<PendingAsk>>,
+    history: Mutex<VecDeque<HistoryItem>>,
     listening: AtomicBool,
 }
 
@@ -51,12 +62,40 @@ pub type ApproveState = Arc<ApproveHub>;
 pub fn new_state() -> ApproveState {
     Arc::new(ApproveHub {
         pending: Mutex::new(None),
+        history: Mutex::new(VecDeque::with_capacity(MAX_HISTORY)),
         listening: AtomicBool::new(false),
     })
 }
 
-fn emit_pending(app: &AppHandle, view: Option<&PendingView>) {
-    let _ = app.emit("approve", json!({ "pending": view }));
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn push_history(state: &ApproveHub, tool: &str, decision: &str) {
+    let clean_tool = truncate_chars(&clean_one_line(tool), 28);
+    let item = HistoryItem {
+        ts_unix: now_unix(),
+        tool: if clean_tool.is_empty() { "Permiso".into() } else { clean_tool },
+        decision: decision.to_string(),
+    };
+    let mut h = state.history.lock().unwrap();
+    h.push_front(item);
+    while h.len() > MAX_HISTORY {
+        h.pop_back();
+    }
+}
+
+fn snapshot_history(state: &ApproveHub) -> Vec<HistoryItem> {
+    state.history.lock().unwrap().iter().cloned().collect()
+}
+
+fn emit_approve(app: &AppHandle, state: &ApproveHub) {
+    let pending = state.pending.lock().unwrap().as_ref().map(|p| p.view.clone());
+    let history = snapshot_history(state);
+    let _ = app.emit("approve", json!({ "pending": pending, "history": history }));
 }
 
 fn ct_eq_bearer(header_val: &str, expected_token: &str) -> bool {
@@ -204,7 +243,8 @@ pub fn on_answer(app: &AppHandle, state: &ApproveHub, id: &str, allow: bool) {
     };
     if let Some(p) = taken {
         llog(&format!("approve: device answered id={id} allow={allow}"));
-        emit_pending(app, None);
+        push_history(state, &p.tool, if allow { "allow" } else { "deny" });
+        emit_approve(app, state);
         let _ = p.tx.send(if allow { Outcome::Allow } else { Outcome::Deny });
     }
 }
@@ -214,7 +254,8 @@ pub fn on_link_lost(app: &AppHandle, state: &ApproveHub) {
     let taken = state.pending.lock().unwrap().take();
     if let Some(p) = taken {
         llog(&format!("approve: link lost while id={} pending; falling back", p.view.id));
-        emit_pending(app, None);
+        push_history(state, &p.tool, "fallback");
+        emit_approve(app, state);
         let _ = p.tx.send(Outcome::Fallback);
     }
 }
@@ -267,6 +308,12 @@ fn handle_http_request(
         body: body.clone(),
     };
 
+    let tool_name = payload
+        .get("tool_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("Permiso")
+        .to_string();
+
     let (tx, rx) = mpsc::channel();
     {
         let mut g = approve.pending.lock().unwrap();
@@ -275,10 +322,13 @@ fn handle_http_request(
             let _ = req.respond(json_response(200, "{}"));
             return;
         }
-        *g = Some(PendingAsk { view: view.clone(), tx });
+        *g = Some(PendingAsk {
+            view: view.clone(),
+            tool: tool_name.clone(),
+            tx,
+        });
     }
 
-    let tool_name = payload.get("tool_name").and_then(|x| x.as_str()).unwrap_or("unknown");
     llog(&format!("approve: sending ask id={id} tool={tool_name}"));
     if let Err(e) = crate::link::send_msg(
         app,
@@ -291,12 +341,14 @@ fn handle_http_request(
         if g.as_ref().map(|p| p.view.id.as_str()) == Some(id.as_str()) {
             *g = None;
         }
-        emit_pending(app, None);
+        drop(g);
+        push_history(approve, &tool_name, "fallback");
+        emit_approve(app, approve);
         let _ = req.respond(json_response(200, "{}"));
         return;
     }
 
-    emit_pending(app, Some(&view));
+    emit_approve(app, approve);
     crate::notify::approval_pending(app, &title);
 
     let reply = match rx.recv_timeout(Duration::from_secs(ASK_WAIT_SECS)) {
@@ -307,15 +359,16 @@ fn handle_http_request(
             let timed_out = {
                 let mut g = approve.pending.lock().unwrap();
                 if g.as_ref().map(|p| p.view.id.as_str()) == Some(id.as_str()) {
-                    g.take().is_some()
+                    g.take()
                 } else {
-                    false
+                    None
                 }
             };
-            if timed_out {
+            if let Some(p) = timed_out {
                 llog(&format!("approve: timeout ({ASK_WAIT_SECS}s) id={id}; cancelling on device and falling back"));
                 let _ = crate::link::send_msg(app, link, "cancel", &[("id", &id)]);
-                emit_pending(app, None);
+                push_history(approve, &p.tool, "fallback");
+                emit_approve(app, approve);
             }
             "{}".to_string()
         }
@@ -502,6 +555,7 @@ fn backup_settings(settings_path: &Path) -> Result<Option<PathBuf>, String> {
 #[tauri::command]
 pub fn approve_status(approve: State<'_, ApproveState>) -> Value {
     let pending = approve.pending.lock().unwrap().as_ref().map(|p| p.view.clone());
+    let history = snapshot_history(&approve);
     let script = hook_script_path();
     let installed = is_hook_installed_in(&claude_settings_path(), &script);
     json!({
@@ -510,6 +564,7 @@ pub fn approve_status(approve: State<'_, ApproveState>) -> Value {
         "hook_installed": installed,
         "script_path": script.to_string_lossy(),
         "pending": pending,
+        "history": history,
     })
 }
 
@@ -521,7 +576,8 @@ pub fn approve_cancel(app: AppHandle, link: State<'_, LinkState>, approve: State
     if let Some(p) = taken {
         llog(&format!("approve: user clicked Responder en la terminal (id={})", p.view.id));
         let _ = crate::link::send_msg(&app, &link, "cancel", &[("id", &p.view.id)]);
-        emit_pending(&app, None);
+        push_history(&approve, &p.tool, "fallback");
+        emit_approve(&app, &approve);
         let _ = p.tx.send(Outcome::Fallback);
     }
     Ok(())
@@ -651,5 +707,18 @@ mod tests {
         let (title, body) = format_request(&v);
         assert_eq!(title, "Bash: git status --short");
         assert_eq!(body, "build/ai-buddy-fw");
+    }
+
+    #[test]
+    fn history_ring_caps_at_max_and_stores_tool_name_only() {
+        let st = new_state();
+        for i in 0..20 {
+            push_history(&st, &format!("Tool{i}"), if i % 2 == 0 { "allow" } else { "deny" });
+        }
+        let items = snapshot_history(&st);
+        assert_eq!(items.len(), MAX_HISTORY);
+        assert_eq!(items[0].tool, "Tool19");
+        assert_eq!(items[0].decision, "deny");
+        assert_eq!(items[MAX_HISTORY - 1].tool, "Tool5");
     }
 }

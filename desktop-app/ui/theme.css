@@ -1,0 +1,167 @@
+/* AI Buddy Desktop App (0.4.0) · Native macOS Design Tokens
+ * Measured from Apple HIG, Spokenly, and Muelle Settings (063-NATIVE-MAC-REFERENCE.md).
+ * Automatically tracks system Light/Dark, AccentColor, reduced transparency, and reduced motion.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Typography (Apple HIG macOS) */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  --fs-title: 16px;
+  --lh-title: 22px;
+  --fs-section: 13px;
+  --lh-section: 18px;
+  --fs-body: 13px;
+  --lh-body: 18px;
+  --fs-sub: 11.5px;
+  --lh-sub: 16px;
+  --fs-cap: 11px;
+  --lh-cap: 14px;
+  --fs-sas: 26px;
+
+  /* Spacing (4 px base) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+
+  /* Layout metrics */
+  --sidebar-w: 212px;
+  --titlebar-h: 52px;
+  --traffic-inset-top: 42px;
+  --row-min-h: 44px;
+
+  /* Radii */
+  --r-group: 10px;
+  --r-nav: 7px;
+  --r-btn: 6px;
+  --r-pill: 999px;
+
+  /* Motion (GPU transform & opacity only) */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --t-press: 80ms;
+  --t-fast: 140ms;
+  --t-base: 200ms;
+  --t-step: 240ms;
+
+  /* Light Mode Palette (macOS HIG) */
+  --bg-window: #F5F5F7;
+  --bg-sidebar-solid: #ECECEF;
+  --bg-sidebar-vibrant: rgba(242, 242, 247, 0.56);
+  --bg-group: #FFFFFF;
+  --bg-control: #FFFFFF;
+  --bg-control-hover: #F2F2F7;
+  --bg-nav-active: rgba(0, 0, 0, 0.08);
+  --bg-nav-hover: rgba(0, 0, 0, 0.045);
+  --bg-inset: #F2F2F7;
+
+  --sep: rgba(0, 0, 0, 0.085);
+  --border-sidebar: rgba(0, 0, 0, 0.09);
+  --border-group: rgba(0, 0, 0, 0.08);
+  --border-control: rgba(0, 0, 0, 0.14);
+
+  --text-1: rgba(0, 0, 0, 0.85);
+  --text-2: rgba(0, 0, 0, 0.55);
+  --text-3: rgba(0, 0, 0, 0.38);
+
+  --accent: #007AFF;
+  --accent-text: #FFFFFF;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-ring: rgba(0, 122, 255, 0.35);
+
+  --ok: #248A3D;
+  --ok-soft: rgba(36, 138, 61, 0.12);
+  --warn: #B25000;
+  --warn-soft: rgba(178, 80, 0, 0.11);
+  --danger: #D70015;
+  --danger-soft: rgba(215, 0, 21, 0.10);
+
+  /* Hardware-only amber (used strictly for device PIN/SAS ring art) */
+  --device-amber: #D97706;
+  --device-amber-soft: rgba(217, 119, 6, 0.11);
+  --device-amber-border: rgba(217, 119, 6, 0.32);
+
+  --toggle-off: rgba(0, 0, 0, 0.18);
+  --shadow-btn: 0 0.5px 1px rgba(0, 0, 0, 0.12);
+  --shadow-group: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+/* Prefer system AccentColor when supported by WKWebView / Chromium */
+@supports (color: AccentColor) {
+  :root {
+    --accent: AccentColor;
+    --accent-soft: color-mix(in srgb, AccentColor 12%, transparent);
+    --accent-ring: color-mix(in srgb, AccentColor 36%, transparent);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-window: #1E1E20;
+    --bg-sidebar-solid: #262629;
+    --bg-sidebar-vibrant: rgba(38, 38, 42, 0.52);
+    --bg-group: #28282B;
+    --bg-control: rgba(255, 255, 255, 0.08);
+    --bg-control-hover: rgba(255, 255, 255, 0.13);
+    --bg-nav-active: rgba(255, 255, 255, 0.11);
+    --bg-nav-hover: rgba(255, 255, 255, 0.06);
+    --bg-inset: rgba(0, 0, 0, 0.28);
+
+    --sep: rgba(255, 255, 255, 0.09);
+    --border-sidebar: rgba(255, 255, 255, 0.08);
+    --border-group: rgba(255, 255, 255, 0.08);
+    --border-control: rgba(255, 255, 255, 0.14);
+
+    --text-1: rgba(255, 255, 255, 0.90);
+    --text-2: rgba(255, 255, 255, 0.58);
+    --text-3: rgba(255, 255, 255, 0.38);
+
+    --accent: #0A84FF;
+    --accent-soft: rgba(10, 132, 255, 0.18);
+    --accent-ring: rgba(10, 132, 255, 0.42);
+
+    --ok: #30D158;
+    --ok-soft: rgba(48, 209, 88, 0.16);
+    --warn: #FF9F0A;
+    --warn-soft: rgba(255, 159, 10, 0.15);
+    --danger: #FF453A;
+    --danger-soft: rgba(255, 69, 58, 0.16);
+
+    --device-amber: #F5A524;
+    --device-amber-soft: rgba(245, 165, 36, 0.14);
+    --device-amber-border: rgba(245, 165, 36, 0.38);
+
+    --toggle-off: rgba(255, 255, 255, 0.22);
+    --shadow-btn: 0 1px 1px rgba(0, 0, 0, 0.32);
+    --shadow-group: none;
+  }
+
+  @supports (color: AccentColor) {
+    :root {
+      --accent: AccentColor;
+      --accent-soft: color-mix(in srgb, AccentColor 18%, transparent);
+      --accent-ring: color-mix(in srgb, AccentColor 42%, transparent);
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --bg-sidebar-vibrant: var(--bg-sidebar-solid);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-press: 0ms;
+    --t-fast: 0ms;
+    --t-base: 0ms;
+    --t-step: 0ms;
+  }
+}
