@@ -21,6 +21,8 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_focus_ui.hpp"
+#include "ab_desk_ui.hpp"
+#include "ab_icons.h"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -40,7 +42,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -54,11 +56,11 @@ static const Stop kMain[] = {
 static const Stop kFocus[] = {
     {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS_TIMER}, {T_R_BREATH, AB_GLYPH_BREATH, A_BREATH},   /* 0.5.7 (#66) */
 };
-static const Stop kDesktop[] = {
-    {T_R_SIN_HUB, AB_GLYPH_HUB, A_HUB}, {T_R_PAIR_MAC, AB_GLYPH_DESKTOP, A_HUB}, {T_R_BRIGHT_VOL, AB_GLYPH_DESKTOP, A_HUB},
-    {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_HUB}, {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_HUB}, {T_R_TERMINAL, AB_GLYPH_DESKTOP, A_HUB},
-    {T_R_READER, AB_GLYPH_DESKTOP, A_HUB}, {T_R_BEEPER, AB_GLYPH_DESKTOP, A_HUB}, {T_R_HOME, AB_GLYPH_DESKTOP, A_HUB},
-    {T_R_ENVIRON, AB_GLYPH_DESKTOP, A_HUB},
+static const Stop kDesktop[] = {   /* 0.5.8: vision sheet 09, ten stops; every one opens its screen through desk::open(index) */
+    {T_R_SIN_HUB, AB_GLYPH_HUB, A_DESK}, {T_R_PAIR_MAC, AB_GLYPH_PAIR, A_DESK}, {T_R_BRIGHT_VOL, AB_GLYPH_GAUGE, A_DESK},
+    {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_DESK}, {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_DESK}, {T_R_TERMINAL, AB_GLYPH_TERMINAL, A_DESK},
+    {T_R_READER, AB_GLYPH_BOOK, A_DESK}, {T_R_BEEPER, AB_GLYPH_CHAT, A_DESK}, {T_R_HOME, AB_GLYPH_HOME, A_DESK},
+    {T_R_ENVIRON, AB_GLYPH_CHIP, A_DESK},
 };
 static const Stop kMcp[] = {
     {T_R_MARITIME, AB_GLYPH_MCP, A_SOON}, {T_R_COMPOSIO, AB_GLYPH_COMPOSIO, A_SOON}, {T_R_GWS, AB_GLYPH_MCP, A_SOON},
@@ -341,6 +343,7 @@ static void paint()
 #if AB_V6_FLOW
     if (s_level == SOON || s_level == HUB) {
         lv_obj_remove_flag(s_card_st, LV_OBJ_FLAG_HIDDEN);
+        ab_glyph_ensure(s_level == HUB ? AB_GLYPH_HUB : s_soon_glyph);
         lv_image_set_src(s_card_img, &ab_glyph[s_level == HUB ? AB_GLYPH_HUB : s_soon_glyph]);
         lv_obj_align(s_card_img, LV_ALIGN_CENTER, 0, -40);
         lv_label_set_text(s_card_name, s_level == HUB ? tr(T_R_SIN_HUB) : tr(T_R_SOON));
@@ -356,9 +359,11 @@ static void paint()
         int n;
         const Stop *menu = menu_stops(&n);
         const Stop &item = menu[index()];
+        ab_glyph_ensure(item.glyph);
         lv_image_set_src(s_img, &ab_glyph[item.glyph]);
         lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text_fmt(s_hint, tr(T_R_MENU_HINT), tr(item.name), index() + 1, n);
+        if (s_level == DESKTOP) { lv_label_set_text_fmt(s_hint, tr(T_D_MENU_HINT), tr(T_R_DESKTOP), index() + 1, n); }   /* "Desktop N/10 · toca abre" */
+        else { lv_label_set_text_fmt(s_hint, tr(T_R_MENU_HINT), tr(item.name), index() + 1, n); }
         lv_label_set_text(s_name, name());
         paint_dots();
         return;
@@ -557,6 +562,13 @@ void open()
     case A_MCP: enter(MCP); break;
     case A_GAMES: enter(GAMES); break;
     case A_HUB: open_hub(); break;
+    case A_DESK: {
+        const int i = index();
+        const bool live = i == 0 || i == 1 || i == 2 || i == 4;   /* Sin hub, Emparejar, Brillo y volumen, Tailscale have a screen; the rest say Próximamente */
+        ab_sfx_play(live ? AB_SFX_CONFIRM : AB_SFX_ERROR);
+        desk::open(i);
+        break;
+    }
     case A_FOCUS_TIMER: ab_sfx_play(AB_SFX_APP_FOCUS); focus::open(focus::FOCUS); break;
     case A_BREATH: ab_sfx_play(AB_SFX_APP_FOCUS); focus::open(focus::BREATH); break;
     default: open_soon(item.name, item.glyph); break;

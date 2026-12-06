@@ -2,6 +2,16 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.5.8 - 2026-12-05 (sound pack, Desktop on the device, permanent battery indicator)
+
+- **Sound pack (our own synthesis, no samples):** a 17-sound family generated at run time from note tables (`ab_sfx_synth.c`, one "glass pluck" timbre, pentatonic palette): boot chime, unlock, low battery (under 15 % and 5 %), listen-start / listen-end earcons for xiaozhi, Focus 00:00 chime, Respiración Inhala / Mantén / Exhala cues, one open sound per app family (Escuchar, Música, Focus, Ajustes, Agentes, Caras, Juegos) and an Aprobar sound. All go through the `ab_audio_out` limiter, follow the volume and the "Clics y tonos" switch, and are under 300 ms except the boot and Focus chimes. Ring ticks are rate-limited (one per 55 ms).
+- **xiaozhi earcons are mic-safe:** listen-start plays before the mic opens, the capture ring is flushed after it; listen-end plays after the mic closed. Speaker writes of TTS and earcons are serialized with a mutex.
+- **Over Música:** only critical sounds (error, low battery) play, mixed over the tune (tune ducked -9 dB with ramps); every other sound stays silent while music plays.
+- **Desktop on the device (vision sheet 09):** ring > Desktop is now the 10 stops of the sheet. Sin hub card, Emparejar Mac (3-digit code by bezel or tap, swipe up = example QR), Brillo y volumen (DialKit dial, local example value), Tailscale (clearly marked example data); Trackpad / Puntero, Terminal, Lector, Beeper, Casa and Entornos IA say Próximamente. There is no Hub yet: nothing talks to a Mac. New procedural glyphs are drawn on first use; new 64 px digits font.
+- **Battery indicator:** a small low-contrast icon and percentage at the top of every screen (system layer, also on the lock screen and dimmed on AOD). Real AXP2101 reading (read-only), red only under 20 %, green while charging.
+- **Pre-flash gate:** captures `ab_scenario_058.cpp` (repeats every 057 frame, adds Desktop and battery frames).
+- App version `ai-buddy-launcher-0.5.8`. Not flashed.
+
 ## 0.5.7 - 2026-12-05 (Música states, Reloj cycle and PWR menu, Focus, louder audio)
 
 - **Audio output stage (`ab_audio_out`):** xiaozhi TTS, Música and system sounds share one stage. The ES8311 DAC digital volume now stays at or below 0 dB (before: +3.6 dB at 100 %, register 0xC6, which hard-clipped every sample above -3.6 dBFS); gain above 0 dB is applied in software, then a 20 Hz DC blocker and a -1 dBFS peak limiter (instant attack, 60 ms release). Volume 10..100 % maps to -36..+6 dB. Peaks at the amplifier input never exceed DAC full scale, the same ceiling the old path already reached. Host measurement (`firmware/launcher/tests/audio/t_audio_out.c`, level at the DAC): Música +8 to +10 dB, system sounds +1.6 to +4.2 dB, everything +3.3 to +4.1 dB at 50-70 %; a steady 1 kHz tone at 100 % goes from THD -18.5 dB (hard clip) to -58.5 dB. A synthetic, already full-scale speech signal at 100 % measures 1.8 dB lower RMS than the old clipped output (it was louder only by clipping); real xiaozhi TTS was not measured.

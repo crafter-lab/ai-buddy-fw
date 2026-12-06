@@ -229,6 +229,29 @@ static void glyph(int g)
     case AB_GLYPH_SLOT:       /* generic empty cartridge slot, not a console mark */
         rect(&p, 20, 28, 76, 72, 8, GW, LV_OPA_COVER); rect(&p, 28, 36, 68, 64, 6, 0x000000, LV_OPA_COVER);
         rect(&p, 36, 22, 60, 30, 4, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_GAUGE:      /* DialKit: open ring with a needle */
+        arc(&p, 48, 50, 36, 135, 45, 8, GW, LV_OPA_COVER);
+        line(&p, 48, 50, 66, 30, 7, GW, true); disc(&p, 48, 50, 8, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_PAIR:       /* three finder squares + modules (our own pairing mark, not a QR) */
+        for (int i = 0; i < 3; i++) {
+            const int x = (i == 1) ? 54 : 12, y = (i == 2) ? 54 : 12;
+            rect(&p, x, y, x + 30, y + 30, 6, GW, LV_OPA_COVER); rect(&p, x + 6, y + 6, x + 24, y + 24, 3, 0x000000, LV_OPA_COVER); rect(&p, x + 11, y + 11, x + 19, y + 19, 2, GW, LV_OPA_COVER);
+        }
+        rect(&p, 54, 54, 66, 66, 2, GW, LV_OPA_COVER); rect(&p, 72, 54, 84, 66, 2, GW, LV_OPA_COVER); rect(&p, 54, 72, 66, 84, 2, GW, LV_OPA_COVER); rect(&p, 72, 72, 84, 84, 2, GW, LV_OPA_COVER); break;
+    case AB_GLYPH_TERMINAL:   /* window with prompt */
+        rect(&p, 10, 18, 86, 78, 10, GW, LV_OPA_COVER); rect(&p, 16, 24, 80, 72, 6, 0x000000, LV_OPA_COVER);
+        line(&p, 28, 38, 42, 48, 6, GW, true); line(&p, 42, 48, 28, 58, 6, GW, true); line(&p, 48, 60, 66, 60, 6, GW, true); break;
+    case AB_GLYPH_BOOK:       /* open book */
+        rect(&p, 10, 20, 47, 76, 8, GW, LV_OPA_COVER); rect(&p, 49, 20, 86, 76, 8, GW, LV_OPA_COVER);
+        for (int i = 0; i < 3; i++) { line(&p, 18, 36 + i * 12, 40, 36 + i * 12, 4, 0x000000, true); line(&p, 56, 36 + i * 12, 78, 36 + i * 12, 4, 0x000000, true); } break;
+    case AB_GLYPH_CHAT:       /* speech bubble */
+        rect(&p, 10, 14, 86, 66, 18, GW, LV_OPA_COVER); tri(&p, 26, 62, 26, 84, 46, 64, GW);
+        disc(&p, 32, 40, 5, 0x000000, LV_OPA_COVER); disc(&p, 48, 40, 5, 0x000000, LV_OPA_COVER); disc(&p, 64, 40, 5, 0x000000, LV_OPA_COVER); break;
+    case AB_GLYPH_HOME:       /* house */
+        tri(&p, 48, 10, 8, 46, 88, 46, GW); rect(&p, 18, 44, 78, 84, 6, GW, LV_OPA_COVER); rect(&p, 40, 58, 56, 84, 3, 0x000000, LV_OPA_COVER); break;
+    case AB_GLYPH_CHIP:       /* package with pins */
+        for (int i = 0; i < 3; i++) { const int o = 32 + i * 16; line(&p, o, 10, o, 26, 5, GW, true); line(&p, o, 70, o, 86, 5, GW, true); line(&p, 10, o, 26, o, 5, GW, true); line(&p, 70, o, 86, o, 5, GW, true); }
+        rect(&p, 22, 22, 74, 74, 10, GW, LV_OPA_COVER); rect(&p, 32, 32, 64, 64, 5, 0x000000, LV_OPA_COVER); rect(&p, 40, 40, 56, 56, 3, GW, LV_OPA_COVER); break;
     default:                  /* AB_GLYPH_AGENTS: three heads */
         disc(&p, 26, 40, 13, GW, LV_OPA_60); disc(&p, 70, 40, 13, GW, LV_OPA_60); disc(&p, 48, 34, 16, GW, LV_OPA_COVER);
         rect(&p, 26, 56, 70, 82, 13, GW, LV_OPA_COVER); break;
@@ -242,5 +265,9 @@ void ab_icons_init(void)
     icon_asistente(); icon_ajustes(); icon_reloj();
     for (int i = 0; i < 4; i++) { icon_wifi(i); }
     for (int i = 0; i < 5; i++) { icon_batt(i); }
-    for (int g = 0; g < AB_GLYPH_COUNT; g++) { glyph(g); }
+    for (int g = 0; g < AB_GLYPH_LAZY_FIRST; g++) { glyph(g); }
+}
+void ab_glyph_ensure(int g)
+{
+    if (g >= AB_GLYPH_LAZY_FIRST && g < AB_GLYPH_COUNT && !ab_glyph[g].data) { glyph(g); }
 }

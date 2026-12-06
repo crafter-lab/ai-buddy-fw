@@ -54,6 +54,7 @@
 #include "ab_xz.h"
 #include "ab_sfx.h"
 #include "ab_batt_ui.hpp"
+#include "ab_desk_ui.hpp"
 #if AB_V6_FLOW
 #include <cmath>
 #include "ab_imu.h"
@@ -923,6 +924,7 @@ static void boot_btn_cb(lv_timer_t *)
         power::close();
         music::hide();
         focus::hide();
+        desk::hide();
         escuchar::hide();
         ring::hide_approve();
         if (lock::locked()) { lock::unlock(); }

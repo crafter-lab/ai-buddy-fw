@@ -13,3 +13,6 @@ done
 # clock digits: 0-9, ':' and '-' (placeholder "--"). 2 bpp, not compressed (same reason).
 npx -y lv_font_conv@1.5.2 --font tools/fonts/Montserrat-SemiBold.ttf --size 150 --bpp 2 --no-compress --format lvgl \
     --range 0x2D,0x30-0x3A --lv-include lvgl.h -o $OUT/ab_font_digits_150.c
+# 0.5.8 Desktop: pairing code and dial value (digits only, 4 bpp for a clean edge at this size)
+npx -y lv_font_conv@1.5.2 --font tools/fonts/Montserrat-SemiBold.ttf --size 64 --bpp 4 --no-compress --format lvgl \
+    --range 0x2D,0x30-0x3A --lv-include lvgl.h -o $OUT/ab_font_digits_64.c

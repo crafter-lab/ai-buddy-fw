@@ -20,6 +20,7 @@
 #include "ab_ring.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
+#include "ab_desk_ui.hpp"
 #include "ab_sfx.h"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
@@ -256,6 +257,7 @@ void on_pwr_short()
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */
     focus::hide();      /* a Focus timer keeps counting */
+    desk::hide();
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
     if (s_locked) {
         if (s_cur == sys::LOCK_ANALOG) { s_aod_view = false; apply_screen(sys::LOCK_DIGITAL); }
