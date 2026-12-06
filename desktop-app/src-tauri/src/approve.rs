@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
 pub const LISTEN_ADDR: &str = "127.0.0.1:7431";
@@ -21,6 +21,7 @@ pub const LISTEN_PORT: u16 = 7431;
 const ASK_WAIT_SECS: u64 = 50;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_HISTORY: usize = 15;
+const MAX_QUEUE: usize = 4;
 const HOOK_SCRIPT_NAME: &str = "claude-permission-hook.sh";
 
 #[derive(Clone, Debug, Serialize)]
@@ -53,6 +54,7 @@ struct PendingAsk {
 
 pub struct ApproveHub {
     pending: Mutex<Option<PendingAsk>>,
+    queue: Mutex<VecDeque<PendingAsk>>,
     history: Mutex<VecDeque<HistoryItem>>,
     listening: AtomicBool,
 }
@@ -62,6 +64,7 @@ pub type ApproveState = Arc<ApproveHub>;
 pub fn new_state() -> ApproveState {
     Arc::new(ApproveHub {
         pending: Mutex::new(None),
+        queue: Mutex::new(VecDeque::with_capacity(MAX_QUEUE)),
         history: Mutex::new(VecDeque::with_capacity(MAX_HISTORY)),
         listening: AtomicBool::new(false),
     })
@@ -92,10 +95,118 @@ fn snapshot_history(state: &ApproveHub) -> Vec<HistoryItem> {
     state.history.lock().unwrap().iter().cloned().collect()
 }
 
+fn snapshot_queue(state: &ApproveHub) -> Vec<PendingView> {
+    state
+        .queue
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.view.clone())
+        .collect()
+}
+
 fn emit_approve(app: &AppHandle, state: &ApproveHub) {
     let pending = state.pending.lock().unwrap().as_ref().map(|p| p.view.clone());
+    let queue = snapshot_queue(state);
     let history = snapshot_history(state);
-    let _ = app.emit("approve", json!({ "pending": pending, "history": history }));
+    let _ = app.emit(
+        "approve",
+        json!({ "pending": pending, "queue": queue, "history": history }),
+    );
+}
+
+/// Dispatches the next queued approval request to the device if nothing is active right now.
+fn promote_next(app: &AppHandle, link: &LinkState, state: &ApproveHub) {
+    loop {
+        let next = {
+            let mut pend = state.pending.lock().unwrap();
+            if pend.is_some() {
+                return;
+            }
+            let mut q = state.queue.lock().unwrap();
+            let Some(item) = q.pop_front() else {
+                return;
+            };
+            if !crate::link::session_is_up(link) {
+                let tool = item.tool.clone();
+                let _ = item.tx.send(Outcome::Fallback);
+                drop(q);
+                drop(pend);
+                push_history(state, &tool, "fallback");
+                emit_approve(app, state);
+                continue;
+            }
+            let view = item.view.clone();
+            let tool = item.tool.clone();
+            *pend = Some(item);
+            (view, tool)
+        };
+
+        let (view, tool) = next;
+        llog(&format!("approve: promoting queued ask id={} tool={tool}", view.id));
+        if let Err(e) = crate::link::send_msg(
+            app,
+            link,
+            "ask",
+            &[
+                ("id", &view.id),
+                ("kind", "approve"),
+                ("a", &view.agent),
+                ("title", &view.title),
+                ("body", &view.body),
+            ],
+        ) {
+            llog(&format!("approve: failed to send queued ask id={}: {e}", view.id));
+            let failed = {
+                let mut pend = state.pending.lock().unwrap();
+                if pend.as_ref().map(|p| p.view.id.as_str()) == Some(view.id.as_str()) {
+                    pend.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = failed {
+                push_history(state, &p.tool, "fallback");
+                let _ = p.tx.send(Outcome::Fallback);
+            }
+            emit_approve(app, state);
+            continue;
+        }
+        emit_approve(app, state);
+        crate::notify::approval_pending(app, &view.title);
+        return;
+    }
+}
+
+/// Enqueues an approval request: immediately becomes active if idle, or waits in the bounded queue (MAX_QUEUE).
+/// Returns `Ok(true)` if activated immediately, `Ok(false)` if queued, or `Err(())` if the queue is full.
+fn enqueue_ask(state: &ApproveHub, ask: PendingAsk) -> Result<bool, PendingAsk> {
+    let mut pend = state.pending.lock().unwrap();
+    if pend.is_none() {
+        *pend = Some(ask);
+        return Ok(true);
+    }
+    let mut q = state.queue.lock().unwrap();
+    if q.len() >= MAX_QUEUE {
+        return Err(ask);
+    }
+    q.push_back(ask);
+    Ok(false)
+}
+
+/// Removes an ask by id from either the active slot or the waiting queue (used on timeout).
+fn take_by_id(state: &ApproveHub, id: &str) -> (Option<PendingAsk>, bool) {
+    {
+        let mut pend = state.pending.lock().unwrap();
+        if pend.as_ref().map(|p| p.view.id.as_str()) == Some(id) {
+            return (pend.take(), true);
+        }
+    }
+    let mut q = state.queue.lock().unwrap();
+    if let Some(pos) = q.iter().position(|p| p.view.id == id) {
+        return (q.remove(pos), false);
+    }
+    (None, false)
 }
 
 fn ct_eq_bearer(header_val: &str, expected_token: &str) -> bool {
@@ -246,17 +357,32 @@ pub fn on_answer(app: &AppHandle, state: &ApproveHub, id: &str, allow: bool) {
         push_history(state, &p.tool, if allow { "allow" } else { "deny" });
         emit_approve(app, state);
         let _ = p.tx.send(if allow { Outcome::Allow } else { Outcome::Deny });
+        if let Some(link) = app.try_state::<LinkState>() {
+            promote_next(app, &link, state);
+        }
     }
 }
 
-/// Called from `link.rs` when the device link drops: immediately falls back so Claude Code asks in the terminal.
+/// Called from `link.rs` when the device link drops: immediately falls back active and queued asks
+/// so Claude Code asks in the terminal without hanging.
 pub fn on_link_lost(app: &AppHandle, state: &ApproveHub) {
-    let taken = state.pending.lock().unwrap().take();
-    if let Some(p) = taken {
-        llog(&format!("approve: link lost while id={} pending; falling back", p.view.id));
-        push_history(state, &p.tool, "fallback");
+    let mut dropped = Vec::new();
+    if let Some(p) = state.pending.lock().unwrap().take() {
+        dropped.push(p);
+    }
+    {
+        let mut q = state.queue.lock().unwrap();
+        while let Some(p) = q.pop_front() {
+            dropped.push(p);
+        }
+    }
+    if !dropped.is_empty() {
+        for p in dropped {
+            llog(&format!("approve: link lost while id={} pending/queued; falling back", p.view.id));
+            push_history(state, &p.tool, "fallback");
+            let _ = p.tx.send(Outcome::Fallback);
+        }
         emit_approve(app, state);
-        let _ = p.tx.send(Outcome::Fallback);
     }
 }
 
@@ -315,60 +441,59 @@ fn handle_http_request(
         .to_string();
 
     let (tx, rx) = mpsc::channel();
-    {
-        let mut g = approve.pending.lock().unwrap();
-        if g.is_some() {
-            llog("approve: another ask is already pending; fallback {}");
+    let ask = PendingAsk {
+        view: view.clone(),
+        tool: tool_name.clone(),
+        tx,
+    };
+    let activated_now = match enqueue_ask(approve, ask) {
+        Ok(active) => active,
+        Err(_) => {
+            llog("approve: queue full; fallback {}");
             let _ = req.respond(json_response(200, "{}"));
             return;
         }
-        *g = Some(PendingAsk {
-            view: view.clone(),
-            tool: tool_name.clone(),
-            tx,
-        });
-    }
+    };
 
-    llog(&format!("approve: sending ask id={id} tool={tool_name}"));
-    if let Err(e) = crate::link::send_msg(
-        app,
-        link,
-        "ask",
-        &[("id", &id), ("kind", "approve"), ("a", agent), ("title", &title), ("body", &body)],
-    ) {
-        llog(&format!("approve: failed to send ask id={id}: {e}"));
-        let mut g = approve.pending.lock().unwrap();
-        if g.as_ref().map(|p| p.view.id.as_str()) == Some(id.as_str()) {
-            *g = None;
+    if activated_now {
+        llog(&format!("approve: sending ask id={id} tool={tool_name}"));
+        if let Err(e) = crate::link::send_msg(
+            app,
+            link,
+            "ask",
+            &[("id", &id), ("kind", "approve"), ("a", agent), ("title", &title), ("body", &body)],
+        ) {
+            llog(&format!("approve: failed to send ask id={id}: {e}"));
+            let _ = take_by_id(approve, &id);
+            push_history(approve, &tool_name, "fallback");
+            emit_approve(app, approve);
+            promote_next(app, link, approve);
+            let _ = req.respond(json_response(200, "{}"));
+            return;
         }
-        drop(g);
-        push_history(approve, &tool_name, "fallback");
         emit_approve(app, approve);
-        let _ = req.respond(json_response(200, "{}"));
-        return;
+        crate::notify::approval_pending(app, &title);
+    } else {
+        llog(&format!("approve: queued ask id={id} tool={tool_name}"));
+        emit_approve(app, approve);
     }
-
-    emit_approve(app, approve);
-    crate::notify::approval_pending(app, &title);
 
     let reply = match rx.recv_timeout(Duration::from_secs(ASK_WAIT_SECS)) {
         Ok(Outcome::Allow) => decision_json(true),
         Ok(Outcome::Deny) => decision_json(false),
         Ok(Outcome::Fallback) => "{}".to_string(),
         Err(_) => {
-            let timed_out = {
-                let mut g = approve.pending.lock().unwrap();
-                if g.as_ref().map(|p| p.view.id.as_str()) == Some(id.as_str()) {
-                    g.take()
-                } else {
-                    None
-                }
-            };
+            let (timed_out, was_active) = take_by_id(approve, &id);
             if let Some(p) = timed_out {
-                llog(&format!("approve: timeout ({ASK_WAIT_SECS}s) id={id}; cancelling on device and falling back"));
-                let _ = crate::link::send_msg(app, link, "cancel", &[("id", &id)]);
+                llog(&format!("approve: timeout ({ASK_WAIT_SECS}s) id={id}; cancelling and falling back"));
+                if was_active {
+                    let _ = crate::link::send_msg(app, link, "cancel", &[("id", &id)]);
+                }
                 push_history(approve, &p.tool, "fallback");
                 emit_approve(app, approve);
+                if was_active {
+                    promote_next(app, link, approve);
+                }
             }
             "{}".to_string()
         }
@@ -555,6 +680,7 @@ fn backup_settings(settings_path: &Path) -> Result<Option<PathBuf>, String> {
 #[tauri::command]
 pub fn approve_status(approve: State<'_, ApproveState>) -> Value {
     let pending = approve.pending.lock().unwrap().as_ref().map(|p| p.view.clone());
+    let queue = snapshot_queue(&approve);
     let history = snapshot_history(&approve);
     let script = hook_script_path();
     let installed = is_hook_installed_in(&claude_settings_path(), &script);
@@ -564,8 +690,82 @@ pub fn approve_status(approve: State<'_, ApproveState>) -> Value {
         "hook_installed": installed,
         "script_path": script.to_string_lossy(),
         "pending": pending,
+        "queue": queue,
         "history": history,
     })
+}
+
+/// Sends a harmless test permission card to the connected device (or simulator) so the user can verify
+/// the physical ¿Permitir? card end to end without running any command on the Mac.
+#[tauri::command]
+pub fn approve_send_test(
+    app: AppHandle,
+    link: State<'_, LinkState>,
+    approve: State<'_, ApproveState>,
+) -> Result<PendingView, String> {
+    if !crate::link::session_is_up(&link) {
+        return Err("Conecta el AI Buddy (real o simulador) antes de enviar una tarjeta de prueba.".into());
+    }
+    let mut b = [0u8; 4];
+    let _ = getrandom::getrandom(&mut b);
+    let id = format!("t{}", ab_link::hex(&b));
+    let agent = "AI Buddy";
+    let (title, body) = fit_ask(&id, agent, "Prueba de tarjeta", "Sin comandos en el Mac");
+    let view = PendingView {
+        id: id.clone(),
+        agent: agent.to_string(),
+        title: title.clone(),
+        body: body.clone(),
+    };
+    let (tx, rx) = mpsc::channel();
+    let ask = PendingAsk {
+        view: view.clone(),
+        tool: "Prueba".to_string(),
+        tx,
+    };
+    let activated_now = match enqueue_ask(&approve, ask) {
+        Ok(active) => active,
+        Err(_) => return Err("La cola de aprobaciones está llena. Responde las pendientes primero.".into()),
+    };
+
+    if activated_now {
+        if let Err(e) = crate::link::send_msg(
+            &app,
+            &link,
+            "ask",
+            &[("id", &id), ("kind", "approve"), ("a", agent), ("title", &title), ("body", &body)],
+        ) {
+            let _ = take_by_id(&approve, &id);
+            emit_approve(&app, &approve);
+            return Err(format!("No pude enviar la prueba al aparato: {e}"));
+        }
+        emit_approve(&app, &approve);
+        crate::notify::approval_pending(&app, &title);
+    } else {
+        emit_approve(&app, &approve);
+    }
+
+    let app_bg = app.clone();
+    let link_bg = Arc::clone(&link);
+    let approve_bg = Arc::clone(&approve);
+    let id_bg = id.clone();
+    std::thread::spawn(move || {
+        if rx.recv_timeout(Duration::from_secs(ASK_WAIT_SECS)).is_err() {
+            let (timed_out, was_active) = take_by_id(&approve_bg, &id_bg);
+            if let Some(p) = timed_out {
+                if was_active {
+                    let _ = crate::link::send_msg(&app_bg, &link_bg, "cancel", &[("id", &id_bg)]);
+                }
+                push_history(&approve_bg, &p.tool, "fallback");
+                emit_approve(&app_bg, &approve_bg);
+                if was_active {
+                    promote_next(&app_bg, &link_bg, &approve_bg);
+                }
+            }
+        }
+    });
+
+    Ok(view)
 }
 
 /// Cancels the active device card and immediately falls back to Claude Code's terminal prompt.
@@ -579,6 +779,7 @@ pub fn approve_cancel(app: AppHandle, link: State<'_, LinkState>, approve: State
         push_history(&approve, &p.tool, "fallback");
         emit_approve(&app, &approve);
         let _ = p.tx.send(Outcome::Fallback);
+        promote_next(&app, &link, &approve);
     }
     Ok(())
 }
@@ -720,5 +921,34 @@ mod tests {
         assert_eq!(items[0].tool, "Tool19");
         assert_eq!(items[0].decision, "deny");
         assert_eq!(items[MAX_HISTORY - 1].tool, "Tool5");
+    }
+
+    #[test]
+    fn queue_accepts_up_to_cap_and_removes_by_id() {
+        let st = new_state();
+        let make = |id: &str| {
+            let (tx, _rx) = mpsc::channel();
+            PendingAsk {
+                view: PendingView {
+                    id: id.into(),
+                    agent: "Claude Code".into(),
+                    title: format!("Bash: {id}"),
+                    body: String::new(),
+                },
+                tool: "Bash".into(),
+                tx,
+            }
+        };
+        assert_eq!(enqueue_ask(&st, make("a1")).ok(), Some(true));
+        assert_eq!(enqueue_ask(&st, make("a2")).ok(), Some(false));
+        assert_eq!(enqueue_ask(&st, make("a3")).ok(), Some(false));
+        assert_eq!(enqueue_ask(&st, make("a4")).ok(), Some(false));
+        assert_eq!(enqueue_ask(&st, make("a5")).ok(), Some(false));
+        assert!(enqueue_ask(&st, make("a6")).is_err());
+        assert_eq!(snapshot_queue(&st).len(), MAX_QUEUE);
+        let (removed, was_active) = take_by_id(&st, "a3");
+        assert!(removed.is_some());
+        assert!(!was_active);
+        assert_eq!(snapshot_queue(&st).len(), MAX_QUEUE - 1);
     }
 }

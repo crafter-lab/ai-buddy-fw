@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.4.0) · Frontend Controller
+/* AI Buddy Desktop App (0.4.1) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -34,7 +34,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.4.0",
+      app_version: "0.4.1",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -71,6 +71,7 @@
       port: 7431,
       hook_installed: false,
       pending: null,
+      queue: [],
       history: [],
     },
     control: {
@@ -435,14 +436,27 @@
     }
 
     const card = $("askPendingCard");
+    const qLen = (A.queue || []).length;
     if (A.pending) {
-      $("askAgent").textContent = (A.pending.agent || "Claude Code") + " · Permiso pendiente";
+      $("askAgent").textContent =
+        (A.pending.agent || "Claude Code") +
+        " · Permiso pendiente" +
+        (qLen > 0 ? " (+" + qLen + " en cola)" : "");
       $("askTitle").textContent = A.pending.title || "Solicitud pendiente";
       $("askBody").textContent = A.pending.body || "";
       $("askBody").classList.toggle("hidden", !A.pending.body);
+      $("askQueueNote").textContent =
+        qLen > 0
+          ? "Toca el AI Buddy para permitir o gira atrás para denegar. Hay " + qLen + " más en cola."
+          : "Toca el AI Buddy para permitir, o gira atrás para denegar.";
       card.classList.remove("hidden");
     } else {
       card.classList.add("hidden");
+    }
+
+    const testBtn = $("btnApproveTest");
+    if (testBtn) {
+      testBtn.disabled = !appState.link.up;
     }
 
     const listenTag = $("approveListenTag");
@@ -810,6 +824,17 @@
       refreshApprove();
     });
 
+    $("btnApproveTest").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("approve_send_test");
+        $("approveTestSub").textContent = "Tarjeta de prueba enviada. Toca el aparato para permitir o gira atrás para denegar.";
+      } catch (err) {
+        $("approveTestSub").textContent = String(err);
+      }
+      refreshApprove();
+    });
+
     $("btnHookToggle").addEventListener("click", async () => {
       if (!invoke) return;
       const removing = !!appState.approve.hook_installed;
@@ -948,6 +973,9 @@
     listen("approve", ({ payload }) => {
       if (!payload) return;
       appState.approve.pending = payload.pending || null;
+      if (Array.isArray(payload.queue)) {
+        appState.approve.queue = payload.queue;
+      }
       if (Array.isArray(payload.history)) {
         appState.approve.history = payload.history;
       }

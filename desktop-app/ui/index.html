@@ -69,7 +69,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.4.0</div>
+        <div id="sidebarAppVer">AI Buddy v0.4.1</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -79,7 +79,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.1</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -297,7 +297,7 @@
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.4.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.4.1 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -336,7 +336,7 @@
             <div class="ask-title" id="askTitle"></div>
             <div class="ask-body" id="askBody"></div>
             <div class="ask-footer">
-              <span class="row-sub">Toca el AI Buddy para permitir, o gira atrás para denegar.</span>
+              <span class="row-sub" id="askQueueNote">Toca el AI Buddy para permitir, o gira atrás para denegar.</span>
               <button class="btn" id="btnAskCancel" type="button">Responder en la terminal</button>
             </div>
           </div>
@@ -360,6 +360,14 @@
                 <span class="tag" id="approveHookTag">Comprobando...</span>
                 <button class="btn" id="btnHookToggle" type="button">Instalar hook</button>
               </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Probar tarjeta ¿Permitir?</div>
+                <div class="row-sub" id="approveTestSub">Envía una tarjeta inocua al AI Buddy sin ejecutar ningún comando en el Mac.</div>
+              </div>
+              <button class="btn" id="btnApproveTest" type="button">Probar en el aparato</button>
             </div>
           </div>
 
@@ -477,7 +485,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.4.0</span>
+              <span class="mono status-text" id="setAppVer">v0.4.1</span>
             </div>
 
             <div class="row">

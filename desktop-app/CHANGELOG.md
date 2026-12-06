@@ -1,6 +1,11 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.4.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.4.1`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.4.1] - 2026-12-06
+- **Llavero de macOS sin re-prompts en cada recompilación (`platform.rs`):** `secret_get`, `secret_set` y `secret_del` delegan la lectura/escritura del Llavero en `/usr/bin/security` (binario del sistema firmado por Apple cuya firma no cambia al recompilar la app) usando modo interactivo por `stdin` (`-i`, nunca `argv` ni disco) y `-T /usr/bin/security`, con migración automática única para ítems heredados. También se añade soporte opcional en `scripts/install-mac.sh` para firmar con una identidad local (`AI_BUDDY_SIGN_IDENTITY` o certificado `"AI Buddy Local Dev"`).
+- **Aprobaciones mejoradas (`approve.rs`):** cola visible acotada (`MAX_QUEUE = 4`) para múltiples solicitudes concurrentes de Claude Code con fallback inmediato `{}` al desconectarse, más botón **«Probar en el aparato»** (`approve_send_test`) que envía una tarjeta `¿Permitir?` inocua sin ejecutar comandos en el Mac (se conserva estrictamente la regla de seguridad física: el Mac nunca tiene botón Permitir).
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a`.
 
 ## [0.4.0] - 2026-12-06
 - **Apariencia nativa de macOS (HIG, Spokenly, Ajustes del Sistema):** tipografía del sistema (`-apple-system` / SF Pro, cuerpo 13 pt, secundario 11.5 pt), modo claro y oscuro automático (`prefers-color-scheme`), acento del sistema (`AccentColor` con respaldo `#007AFF` / `#0A84FF`), barra lateral de `212 px` con vibrancy real en macOS (`platform::apply_window_style` con `Effect::Sidebar` y `titleBarStyle: "Overlay"` con semáforos insertados) y respaldo sólido multiplataforma (incluye `prefers-reduced-transparency` y `prefers-reduced-motion`). Filas agrupadas (`radio 10 px`, alto mínimo `44 px`, interruptores `38 x 22 px`), iconos lineales estilo SF Symbols y CSP estricta sin estilos en línea.

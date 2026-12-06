@@ -571,6 +571,7 @@ pub fn run() {
             link::link_unpair,
             link::link_send_remote,
             approve::approve_status,
+            approve::approve_send_test,
             approve::approve_cancel,
             approve::approve_install_hook,
             approve::approve_uninstall_hook,
