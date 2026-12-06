@@ -8,7 +8,7 @@
 # with "changed:" also waives a FAIL row for that exact stem (an intentional redesign of a
 # golden frame); every waived row is printed with its reason and diff size in gate-check.txt.
 # Optional extra scenarios (SIM_DIR/scenario/ab_scenario_056.cpp, ...) listed in EXTRA_SCENARIOS
-# (space separated, default "ab_scenario_056.cpp" when present) add new frames to the run.
+# (space separated, default: ab_scenario_056.cpp and ab_scenario_057.cpp when present) add new frames to the run.
 # Heap guard: simulator stdout is saved to report/sim-*.log and scanned, plus
 # any device or QEMU serial captures listed in HEAP_LOG (colon-separated paths).
 # The gate fails when the lowest minimum internal heap is below HEAP_MIN_BYTES
@@ -143,7 +143,9 @@ for frame in "$run/approve/"*.png; do
 done
 stage=extra-capture
 extra_default=
-[[ -f $harness/scenario/ab_scenario_056.cpp ]] && extra_default=ab_scenario_056.cpp
+for scen in ab_scenario_056.cpp ab_scenario_057.cpp; do
+    [[ -f $harness/scenario/$scen ]] && extra_default="$extra_default $scen"
+done
 for scen in ${EXTRA_SCENARIOS-$extra_default}; do
     out=$run/extra-${scen%.cpp}
     mkdir -p "$out"

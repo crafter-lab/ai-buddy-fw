@@ -2,6 +2,19 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.5.7 - 2026-12-05 (Música states, Reloj cycle and PWR menu, Focus, louder audio)
+
+- **Audio output stage (`ab_audio_out`):** xiaozhi TTS, Música and system sounds share one stage. The ES8311 DAC digital volume now stays at or below 0 dB (before: +3.6 dB at 100 %, register 0xC6, which hard-clipped every sample above -3.6 dBFS); gain above 0 dB is applied in software, then a 2nd-order 150 Hz high-pass for the small speaker and a -1 dBFS peak limiter. Volume 10..100 % maps to -36..+6 dB. Peaks at the amplifier input never exceed DAC full scale, the same ceiling the old path already reached.
+- **Volume:** the saved volume now applies from boot to Música and system sounds (they used 70 % until the first conversation), Ajustes > Sonido applies it live, and a new "Sonidos del sistema" switch mutes system sounds (`nvs_ext` key `sfx_on`).
+- **Música (#94):** the synth plays 6 dB hotter (peak -5.2 dBFS), fades in and out instead of clicking, pauses while xiaozhi talks (notice "xiaozhi habla · música en pausa") and resumes 0.8 s after the conversation; - / + volume on the player.
+- **Lock sound:** a short two-part latch click on PWR lock, our own procedural synthesis (`tools/sfx_lock_gen.py` -> `ab_sfx_lock.c`).
+- **Reloj (#16):** while locked, PWR short cycles analog -> digital -> AOD -> analog.
+- **PWR menu (#17):** hold PWR 1.5 s for Apagar / Reiniciar / Cancelar. Both actions stop Escuchar (queue kept on LittleFS), Música and the voice first. Apagar is ESP32-S3 deep sleep woken by PWR; no PMU writes; the AXP2101 hard cut-off stays as the emergency path.
+- **Focus (#66):** Focus timer (1..60 min, pause/resume, end sound) and Respiración (4-7-8, Caja, Coherencia; 1..5 min; get-ready 3-2-1; guided circle; summary) replace the Próximamente stub.
+- Alarm (#71) deferred.
+- **Pre-flash gate:** also captures `ab_scenario_057.cpp` when present.
+- App version `ai-buddy-launcher-0.5.7`. Not flashed.
+
 ## 0.5.6 - 2026-12-05 (Escuchar close-out, Ajustes Almacenamiento and gyro calibration)
 
 - **Escuchar:** after the 4.5 s consent banner a compact "Estoy grabando" pill stays on top of every screen while the Escuchar screen is closed (drifts with the red dot). While recording, the hint line says when xiaozhi is listening or speaking (one mic, two readers). On stop, a local summary card shows duration, chunks ok/pending and size; with chunks still queued it shows "Sesión en cola" and "Reintentar ahora". Notion stays dry-run: `esc notion` prints the preview payload; nothing is written to Notion.
