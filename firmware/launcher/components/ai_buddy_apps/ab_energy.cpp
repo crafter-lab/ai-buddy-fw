@@ -68,8 +68,11 @@ static void set_state(ab_en_state_t n)
 
 bool wake()
 {
+    const bool vis = s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN);   /* dark stage on screen (forced, idle or USB hold) */
+    const bool was_dark = s_force_dark || vis;
     s_force_dark = false;
-    if (s_st == AB_EN_ACTIVE) { return false; }
+    if (vis) { lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN); }   /* 0.6.0-d: show the lock now, not at the next tick */
+    if (s_st == AB_EN_ACTIVE && !was_dark) { return false; }
     lv_display_trigger_activity(nullptr);
     set_state(AB_EN_ACTIVE);
     return true;
