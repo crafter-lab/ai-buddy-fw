@@ -5,6 +5,7 @@
  * - Dual-mode safe with xiaozhi via ab_audio_cap; marks buddy_tts frames & emits escuchar.mark over NUS. */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -42,6 +43,11 @@ typedef struct {
     uint32_t storage_cap;
     bool bridge_set;
     int8_t bridge_health;   /* -1=unset, 0=unreachable/down, 1=bridge OK */
+    /* 0.5.6 post-session card: totals of the last finished session (kept until the next start) */
+    uint32_t last_seq;           /* start_seq of that session; 0 = no session finished since boot */
+    uint32_t last_duration_ms;
+    uint32_t last_chunks;
+    uint32_t last_bytes;
 } ab_esc_info_t;
 
 void ab_escuchar_init(void);
@@ -50,6 +56,9 @@ void ab_escuchar_stop(const char *reason);
 bool ab_escuchar_recording(void);
 void ab_escuchar_info(ab_esc_info_t *out);
 void ab_escuchar_serial_cmd(const char *arg);
+/* 0.5.6 Notion DRY-RUN: renders the page payload a future writer would send for the last finished session.
+ * Preview only: nothing here talks to Notion or holds a Notion credential. Returns bytes written (0 = no session). */
+size_t ab_escuchar_notion_dry_run(char *out, size_t cap);
 
 #ifdef __cplusplus
 }

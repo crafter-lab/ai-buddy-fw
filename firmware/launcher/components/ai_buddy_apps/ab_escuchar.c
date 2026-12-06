@@ -39,6 +39,12 @@ void ab_escuchar_stop(const char *reason)
 {
     if (s_qi.state != AB_ESC_RECORDING) return;
     snprintf(s_qi.last_stop_reason, sizeof s_qi.last_stop_reason, "%s", reason ? reason : "user");
+    /* 0.5.6: no encoder in QEMU, so synthesize what a 32 kb/s session of this length leaves behind (5 s ABEC chunks). */
+    s_qi.elapsed_ms = (uint32_t)((esp_timer_get_time() - s_q_start_us) / 1000LL);
+    s_qi.last_seq = s_qi.start_seq;
+    s_qi.last_duration_ms = s_qi.elapsed_ms;
+    s_qi.last_chunks = (s_qi.elapsed_ms + 4999u) / 5000u;
+    s_qi.last_bytes = s_qi.elapsed_ms * 4u;
     ab_escuchar_store_end_session(s_qi.session_id, s_qi.last_stop_reason, 85, s_qi.frames_total, s_qi.chunks_written);
     ab_audio_cap_release(AB_CAP_USER_ESCUCHAR);
     ab_escuchar_ble_stop();
@@ -47,6 +53,7 @@ void ab_escuchar_stop(const char *reason)
     ESP_LOGI(TAG, "QEMU escuchar stop: %s", s_qi.last_stop_reason);
 }
 bool ab_escuchar_recording(void) { return s_qi.state == AB_ESC_RECORDING; }
+static const char *esc_started_at(void) { return "2026-12-04T15:30:00Z"; }
 void ab_escuchar_info(ab_esc_info_t *out)
 {
     if (!out) return;
@@ -92,6 +99,8 @@ static volatile uint32_t s_chunks_written;
 static volatile uint64_t s_enc_us_sum;
 static volatile uint32_t s_enc_us_max;
 static volatile bool s_ble_ram_fallback;
+static volatile uint32_t s_bytes_written;      /* 0.5.6: ABEC bytes of the current session */
+static uint32_t s_last_seq, s_last_dur_ms, s_last_chunks, s_last_bytes;   /* last finished session, under s_mx */
 
 static void *ps_malloc(size_t n)
 {
@@ -306,6 +315,7 @@ static void enc_task(void *arg)
         s_start_us = esp_timer_get_time();
         s_frames_total = 0;
         s_chunks_written = 0;
+        s_bytes_written = 0;
         s_enc_us_sum = 0;
         s_enc_us_max = 0;
         s_ble_ram_fallback = ram_fb;
@@ -355,6 +365,7 @@ static void enc_task(void *arg)
                             if (ab_escuchar_store_write_chunk(s_session_id, seq, builder.buf, clen)) {
                                 seq++;
                                 s_chunks_written = seq;
+                                s_bytes_written += (uint32_t)clen;
                             } else {
                                 /* Never silently splice timeline if LittleFS hits 14 MiB cap */
                                 ESP_LOGW(TAG, "storage cap/write failed at seq=%u; stopping cleanly", (unsigned)seq);
@@ -412,6 +423,7 @@ static void enc_task(void *arg)
             if (clen > 0 && ab_escuchar_store_write_chunk(s_session_id, seq, builder.buf, clen)) {
                 seq++;
                 s_chunks_written = seq;
+                s_bytes_written += (uint32_t)clen;
             }
             ab_abec_reset(&builder);
         }
@@ -428,6 +440,10 @@ static void enc_task(void *arg)
 
         xSemaphoreTake(s_mx, portMAX_DELAY);
         snprintf(s_last_stop_reason, sizeof s_last_stop_reason, "%s", reason);
+        s_last_seq = s_start_seq;
+        s_last_dur_ms = elapsed_ms_now();
+        s_last_chunks = seq;
+        s_last_bytes = s_bytes_written;
         s_stop_reason[0] = 0;
         s_stop_req = false;
         s_state = AB_ESC_IDLE;
@@ -484,6 +500,7 @@ void ab_escuchar_stop(const char *reason)
 }
 
 bool ab_escuchar_recording(void) { return s_state == AB_ESC_RECORDING; }
+static const char *esc_started_at(void) { return s_started_at; }
 
 void ab_escuchar_info(ab_esc_info_t *out)
 {
@@ -500,6 +517,10 @@ void ab_escuchar_info(ab_esc_info_t *out)
     out->enc_us_max = s_enc_us_max;
     out->start_seq = s_start_seq;
     out->ble_ram_fallback = s_ble_ram_fallback;
+    out->last_seq = s_last_seq;
+    out->last_duration_ms = s_last_dur_ms;
+    out->last_chunks = s_last_chunks;
+    out->last_bytes = s_last_bytes;
     if (s_mx) xSemaphoreGive(s_mx);
 
     ab_esc_ble_status_t bst;
@@ -560,6 +581,11 @@ void ab_escuchar_serial_cmd(const char *arg)
         while (*key == ' ') key++;
         bool ok = ab_escuchar_store_set_bridge(url, key);
         ESP_LOGI(TAG, "esc bridge provision: %s", ok ? "ok" : "rejected");
+    } else if (!strcmp(arg, "notion")) {
+        /* DRY-RUN preview only: printed locally, never sent to Notion. No secrets in the payload. */
+        char buf[640];
+        if (ab_escuchar_notion_dry_run(buf, sizeof buf)) ESP_LOGI(TAG, "notion dry-run (not written): %s", buf);
+        else ESP_LOGI(TAG, "notion dry-run: no finished session yet");
     } else if (!strcmp(arg, "status")) {
         ab_esc_info_t info;
         ab_escuchar_info(&info);
@@ -585,3 +611,23 @@ void ab_escuchar_serial_cmd(const char *arg)
     }
 }
 #endif
+
+/* 0.5.6: Notion DRY-RUN payload for the last finished session. Shared by device and QEMU builds.
+ * Preview only: no network, no Notion token, nothing is written anywhere. */
+size_t ab_escuchar_notion_dry_run(char *out, size_t cap)
+{
+    if (!out || cap < 96) return 0;
+    ab_esc_info_t in;
+    ab_escuchar_info(&in);
+    if (!in.last_seq) { out[0] = 0; return 0; }
+    const char *sa = esc_started_at();
+    int n = snprintf(out, cap,
+                     "{\"dry_run\":true,\"write\":false,\"target\":\"notion\",\"page\":{"
+                     "\"title\":\"Escuchar %.20s\",\"session_id\":\"%.39s\",\"started_at\":\"%.31s\","
+                     "\"duration_s\":%u,\"chunks\":%u,\"bytes\":%u,\"pending_chunks\":%u,\"stop_reason\":\"%.23s\"},"
+                     "\"note\":\"preview only; the first summary needs Ignacio's approval before any write\"}",
+                     sa, in.session_id, sa, (unsigned)(in.last_duration_ms / 1000u), (unsigned)in.last_chunks,
+                     (unsigned)in.last_bytes, (unsigned)in.pending_chunks, in.last_stop_reason);
+    if (n < 0) { out[0] = 0; return 0; }
+    return (size_t)n < cap ? (size_t)n : cap - 1;
+}

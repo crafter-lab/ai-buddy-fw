@@ -33,7 +33,7 @@ SYMBOLS = {
     18: KEYBOARD_MAP,
     # Ajustes menu/rows/back/Wi-Fi/password, ring approval, music, escuchar; keyboard map as a safety net
     22: KEYBOARD_MAP + [0xF001, 0xF00B, 0xF021, 0xF028, 0xF03E, 0xF043, 0xF048, 0xF04B, 0xF04C,
-                        0xF04D, 0xF051, 0xF06E, 0xF1EB],
+                        0xF04D, 0xF051, 0xF06E, 0xF1EB, 0xF7C2],   # 0.5.6: SD_CARD (Almacenamiento)
 }
 
 DSC_RE = re.compile(r'\{\.bitmap_index = (\d+), \.adv_w = (\d+), \.box_w = (\d+), \.box_h = (\d+), '

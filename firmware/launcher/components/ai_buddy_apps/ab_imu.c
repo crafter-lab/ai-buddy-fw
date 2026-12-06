@@ -2,12 +2,16 @@
 
 #if defined(AB_QEMU) || !defined(ESP_PLATFORM)
 
+static bool s_sim_ok;
+static float s_sim_gz;
+void ab_imu_sim(bool ok, float gz_dps) { s_sim_ok = ok; s_sim_gz = gz_dps; }
 bool ab_imu_init(void) { return false; }
-bool ab_imu_ok(void) { return false; }
+bool ab_imu_ok(void) { return s_sim_ok; }
 bool ab_imu_read(float *ax, float *ay, float *az, float *gx, float *gy, float *gz)
 {
-    (void)ax; (void)ay; (void)az; (void)gx; (void)gy; (void)gz;
-    return false;
+    if (!s_sim_ok) { return false; }
+    *ax = 0.0f; *ay = 0.0f; *az = 1.0f; *gx = 0.0f; *gy = 0.0f; *gz = s_sim_gz;
+    return true;
 }
 int ab_imu_whoami(void) { return 0; }
 

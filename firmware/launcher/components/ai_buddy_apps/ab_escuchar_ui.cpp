@@ -12,6 +12,7 @@
 #include "ab_sfx.h"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
+#include "ab_xz.h"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
@@ -28,6 +29,13 @@ static constexpr int kDotBaseY = 20;
 
 static lv_obj_t *s_root, *s_hd, *s_state_lbl, *s_time_lbl, *s_btn, *s_btn_lbl, *s_meta_lbl, *s_queue_lbl, *s_pin_box, *s_pin_lbl, *s_hint_lbl;
 static lv_obj_t *s_top_dot, *s_banner, *s_banner_lbl;
+/* 0.5.6: compact "Estoy grabando" pill that stays up after the 4.5 s banner while the Escuchar screen is closed */
+static lv_obj_t *s_pill;
+static constexpr int kPillW = 168, kPillH = 30, kPillBaseY = 18;
+/* 0.5.6: post-session card (local summary + Notion dry-run status, never writes) */
+static lv_obj_t *s_post, *s_post_hd, *s_post_time, *s_post_meta, *s_post_box, *s_post_l1, *s_post_l2, *s_post_btn, *s_post_btn_lbl, *s_post_hint;
+static uint32_t s_post_dismissed;   /* last_seq the user already closed */
+static bool s_post_queued;
 static lv_timer_t *s_poll, *s_banner_tm;
 static lv_point_t s_p0;
 static uint32_t s_t0, s_last_start_seq, s_last_drift_tick;
@@ -54,6 +62,25 @@ static void place_top_dot(int idx)
     lv_obj_set_pos(s_top_dot, x, y);
 }
 
+static void place_pill(int idx)
+{
+    static const int8_t kDx[9] = { 0, 2, 2, 0, -2, -2, -2, 0, 2 };
+    static const int8_t kDy[9] = { 0, 0, 2, 2, 2, 0, -2, -2, -2 };
+    int i = idx % 9;
+    lv_obj_set_pos(s_pill, ((233 - kPillW / 2) + kDx[i]) & ~1, (kPillBaseY + kDy[i]) & ~1);
+}
+
+/* 1 decimal with a Spanish comma: "4,2 MiB" / "820 KiB" */
+static void fmt_size(uint32_t b, char *out, size_t n)
+{
+    if (b >= 1024u * 1024u) {
+        uint32_t t = (uint32_t)(((uint64_t)b * 10u + 512u * 1024u) / (1024u * 1024u));
+        snprintf(out, n, "%u,%u MiB", (unsigned)(t / 10u), (unsigned)(t % 10u));
+    } else {
+        snprintf(out, n, "%u KiB", (unsigned)((b + 512u) / 1024u));
+    }
+}
+
 static void ensure_topmost(lv_obj_t *obj)
 {
     if (!obj) { return; }
@@ -62,6 +89,24 @@ static void ensure_topmost(lv_obj_t *obj)
     uint32_t cnt = lv_obj_get_child_count(p);
     if (cnt > 0 && lv_obj_get_child(p, (int32_t)cnt - 1) != obj) {
         lv_obj_move_foreground(obj);
+    }
+}
+
+static void update_indicators(bool rec)
+{
+    const bool banner_on = s_banner && !lv_obj_has_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
+    const bool pill_on = rec && s_pill && !visible() && !banner_on;
+    if (s_pill) {
+        if (pill_on) { lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_HIDDEN); ensure_topmost(s_pill); }
+        else { lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN); }
+    }
+    if (s_top_dot) {
+        if (rec && !pill_on) {
+            lv_obj_remove_flag(s_top_dot, LV_OBJ_FLAG_HIDDEN);
+            ensure_topmost(s_top_dot);
+        } else {
+            lv_obj_add_flag(s_top_dot, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
@@ -76,6 +121,7 @@ static void show_consent_banner()
         lv_timer_delete(t);
         s_banner_tm = nullptr;
         if (s_banner) { lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN); }
+        update_indicators(ab_escuchar_recording());   /* hand over to the pill in the same frame */
     }, kBannerMs, nullptr);
 }
 
@@ -126,7 +172,63 @@ static void refresh_screen(const ab_esc_info_t &in)
     lv_obj_set_style_text_color(s_queue_lbl,
                                 lv_color_hex(in.pending_chunks > 0 ? 0xFBBF24u : 0x9CA3AFu), 0);
 
-    lv_label_set_text(s_hint_lbl, tr(rec ? T_ESC_HINT_ON : T_ESC_HINT_OFF));
+    /* 0.5.6 dual mode: one physical mic (ab_audio_cap), two readers; say clearly who is using it */
+    const ab_xz_state_t xz = rec ? ab_xz_state() : AB_XZ_OFF;
+    if (xz == AB_XZ_SPEAKING) {
+        lv_label_set_text(s_hint_lbl, tr(T_ESC_XZ_SPEAK));
+        lv_obj_set_style_text_color(s_hint_lbl, lv_color_hex(sys::accent()), 0);
+    } else if (xz != AB_XZ_OFF) {
+        lv_label_set_text(s_hint_lbl, tr(T_ESC_XZ_LISTEN));
+        lv_obj_set_style_text_color(s_hint_lbl, lv_color_hex(sys::accent()), 0);
+    } else {
+        lv_label_set_text(s_hint_lbl, tr(rec ? T_ESC_HINT_ON : T_ESC_HINT_OFF));
+        lv_obj_set_style_text_color(s_hint_lbl, lv_color_hex(0x6B7280), 0);
+    }
+}
+
+static void refresh_post(const ab_esc_info_t &in)
+{
+    if (!s_post) { return; }
+    const bool want = visible() && in.state != AB_ESC_RECORDING && in.last_seq != 0 && in.last_seq != s_post_dismissed;
+    if (!want) { lv_obj_add_flag(s_post, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_remove_flag(s_post, LV_OBJ_FLAG_HIDDEN);
+    s_post_queued = in.pending_chunks > 0;
+    const uint32_t acc = sys::accent();
+    lv_label_set_text(s_post_hd, tr(s_post_queued ? T_ESC_POST_QUEUED : T_ESC_POST_DONE));
+    lv_obj_set_style_text_color(s_post_hd, lv_color_hex(s_post_queued ? 0xFBBF24u : 0xE5E7EBu), 0);
+    const uint32_t sec = in.last_duration_ms / 1000u;
+    lv_label_set_text_fmt(s_post_time, "%02u:%02u:%02u",
+                          (unsigned)(sec / 3600u), (unsigned)((sec / 60u) % 60u), (unsigned)(sec % 60u));
+    char sz[24];
+    fmt_size(in.last_bytes, sz, sizeof sz);
+    const uint32_t pend = in.pending_chunks;
+    const uint32_t ok = in.last_chunks > pend ? in.last_chunks - pend : 0;
+    lv_label_set_text_fmt(s_post_meta, tr(T_ESC_POST_STATS), (unsigned)ok, (unsigned)pend, sz);
+    lv_obj_set_style_text_color(s_post_meta, lv_color_hex(s_post_queued ? 0xFBBF24u : 0x4ADE80u), 0);
+    lv_label_set_text(s_post_l1, tr(s_post_queued ? T_ESC_QUEUE_WIFI : T_ESC_NOTION_DRY));
+    lv_obj_set_style_text_color(s_post_l1, lv_color_hex(s_post_queued ? 0xFFFFFFu : 0xFCD34Du), 0);
+    lv_label_set_text(s_post_l2, tr(s_post_queued ? T_ESC_QUEUE_NOTION : T_ESC_NOTION_NOWRITE));
+    lv_obj_set_style_text_color(s_post_l2, lv_color_hex(s_post_queued ? 0xFCD34Du : 0xD1D5DBu), 0);
+    lv_label_set_text(s_post_btn_lbl, tr(s_post_queued ? T_ESC_RETRY : T_ESC_DONE_BTN));
+    lv_obj_set_style_bg_color(s_post_btn, lv_color_hex(s_post_queued ? 0x1A2230u : acc), 0);
+    lv_obj_set_style_border_width(s_post_btn, s_post_queued ? 2 : 0, 0);
+    lv_obj_set_style_border_color(s_post_btn, lv_color_hex(acc), 0);
+    lv_obj_set_style_text_color(s_post_btn_lbl, lv_color_hex(s_post_queued ? 0xFFFFFFu : 0x000000u), 0);
+    lv_label_set_text(s_post_hint, tr(s_post_queued ? T_ESC_QUEUE_HINT : T_ESC_POST_HINT));
+}
+
+static void on_post_btn(lv_event_t *)
+{
+    if (s_post_queued) {   /* "Reintentar ahora": wake the LAN uploader; the card turns into the summary once pend hits 0 */
+        ab_sfx_play(AB_SFX_TICK);
+        ab_escuchar_store_kick_sync();
+        return;
+    }
+    ab_esc_info_t in;
+    ab_escuchar_info(&in);
+    s_post_dismissed = in.last_seq;
+    ab_sfx_play(AB_SFX_BACK);
+    if (s_post) { lv_obj_add_flag(s_post, LV_OBJ_FLAG_HIDDEN); }
 }
 
 static void poll_cb(lv_timer_t *)
@@ -152,21 +254,19 @@ static void poll_cb(lv_timer_t *)
         }
     }
 
-    /* Unhideable red dot on lv_layer_sys (renders strictly above lock, AOD, face, ring, voice, apps) */
-    if (s_top_dot) {
-        if (rec) {
-            lv_obj_remove_flag(s_top_dot, LV_OBJ_FLAG_HIDDEN);
-            ensure_topmost(s_top_dot);
-            uint32_t now = lv_tick_get();
-            if (now - s_last_drift_tick >= kDriftMs) {
-                s_last_drift_tick = now;
-                s_drift_idx = (s_drift_idx + 1) % 9;
-                place_top_dot(s_drift_idx);
-            }
-        } else {
-            lv_obj_add_flag(s_top_dot, LV_OBJ_FLAG_HIDDEN);
+    /* Unhideable red dot on lv_layer_sys (renders strictly above lock, AOD, face, ring, voice, apps).
+     * 0.5.6: once the 4.5 s banner is gone and the Escuchar screen is closed, the dot grows into the compact
+     * "Estoy grabando" pill so the recording stays announced in words, not only by a dot. Both drift together. */
+    if (rec) {
+        uint32_t now = lv_tick_get();
+        if (now - s_last_drift_tick >= kDriftMs) {
+            s_last_drift_tick = now;
+            s_drift_idx = (s_drift_idx + 1) % 9;
+            if (s_top_dot) { place_top_dot(s_drift_idx); }
+            if (s_pill) { place_pill(s_drift_idx); }
         }
     }
+    update_indicators(rec);
 
     /* Sync attentive calm face when recording state flips (without overriding active xiaozhi turn) */
     if (rec != s_prev_rec) {
@@ -177,6 +277,7 @@ static void poll_cb(lv_timer_t *)
     }
 
     refresh_screen(in);
+    refresh_post(in);
 }
 
 static void on_toggle(lv_event_t *)
@@ -193,6 +294,9 @@ static void on_toggle(lv_event_t *)
 void hide()
 {
     if (!visible()) { return; }
+    ab_esc_info_t in;
+    ab_escuchar_info(&in);
+    s_post_dismissed = in.last_seq;   /* closing the screen also closes the post-session card */
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     ESP_UTILS_LOGI("escuchar: ui closed (%s)", ab_escuchar_recording() ? "recording in background" : "idle");
 }
@@ -282,6 +386,59 @@ void init()
     lv_obj_align(s_hint_lbl, LV_ALIGN_BOTTOM_MID, 0, -48);
     lv_label_set_text(s_hint_lbl, tr(T_ESC_HINT_OFF));
 
+    /* 1b. 0.5.6 post-session card over the whole Escuchar screen (swipes still bubble to s_root) */
+    auto mk_label = [](lv_obj_t *p, const lv_font_t *f, uint32_t c, int y) {
+        lv_obj_t *l = lv_label_create(p);
+        lv_label_set_text(l, "");
+        lv_obj_set_style_text_font(l, f, 0);
+        lv_obj_set_style_text_color(l, lv_color_hex(c), 0);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+        return l;
+    };
+    s_post = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_post);
+    lv_obj_set_size(s_post, 466, 466);
+    lv_obj_set_style_bg_color(s_post, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_post, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_post, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_post, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_remove_flag(s_post, LV_OBJ_FLAG_SCROLLABLE);
+    lv_label_set_text(mk_label(s_post, &ab_font_hanken_16, 0x9CA3AF, 58), tr(T_R_ESCUCHAR));
+    s_post_hd = mk_label(s_post, &ab_font_hanken_16, 0xE5E7EB, 96);
+    s_post_time = mk_label(s_post, &ab_font_hanken_30, 0xF5F5F7, 124);
+    s_post_meta = mk_label(s_post, &ab_font_hanken_14, 0x4ADE80, 170);
+    s_post_box = lv_obj_create(s_post);
+    lv_obj_remove_style_all(s_post_box);
+    lv_obj_set_size(s_post_box, 300, 62);
+    lv_obj_align(s_post_box, LV_ALIGN_TOP_MID, 0, 202);
+    lv_obj_set_style_radius(s_post_box, 14, 0);
+    lv_obj_set_style_bg_color(s_post_box, lv_color_hex(0x1C1406), 0);
+    lv_obj_set_style_bg_opa(s_post_box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_post_box, 2, 0);
+    lv_obj_set_style_border_color(s_post_box, lv_color_hex(0xF59E0B), 0);
+    lv_obj_remove_flag(s_post_box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_post_box, LV_OBJ_FLAG_EVENT_BUBBLE);
+    s_post_l1 = mk_label(s_post_box, &ab_font_hanken_14, 0xFCD34D, 10);
+    s_post_l2 = mk_label(s_post_box, &ab_font_hanken_14, 0xD1D5DB, 32);
+    s_post_btn = lv_obj_create(s_post);
+    lv_obj_remove_style_all(s_post_btn);
+    lv_obj_set_size(s_post_btn, 190, 48);
+    lv_obj_align(s_post_btn, LV_ALIGN_TOP_MID, 0, 286);
+    lv_obj_set_style_radius(s_post_btn, 24, 0);
+    lv_obj_set_style_bg_opa(s_post_btn, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_post_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_post_btn, on_post_btn, LV_EVENT_CLICKED, nullptr);
+    s_post_btn_lbl = lv_label_create(s_post_btn);
+    lv_obj_set_style_text_font(s_post_btn_lbl, &ab_font_hanken_16, 0);
+    lv_obj_center(s_post_btn_lbl);
+    s_post_hint = lv_label_create(s_post);
+    lv_obj_set_style_text_font(s_post_hint, &ab_font_hanken_14, 0);
+    lv_obj_set_style_text_color(s_post_hint, lv_color_hex(0x6B7280), 0);
+    lv_obj_align(s_post_hint, LV_ALIGN_BOTTOM_MID, 0, -48);
+    lv_label_set_text(s_post_hint, "");
+    lv_obj_add_flag(s_post, LV_OBJ_FLAG_HIDDEN);
+
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
 
     /* 2. Global BLE passkey pill on lv_layer_sys (visible even if screen locked or closed) */
@@ -335,6 +492,32 @@ void init()
     lv_obj_center(s_banner_lbl);
     lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
 
+    /* 5. 0.5.6 persistent compact pill (dot + words) on lv_layer_sys */
+    s_pill = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_style_all(s_pill);
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s_pill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_pill, kPillW, kPillH);
+    lv_obj_set_style_radius(s_pill, kPillH / 2, 0);
+    lv_obj_set_style_bg_color(s_pill, lv_color_hex(0x18181B), 0);
+    lv_obj_set_style_bg_opa(s_pill, LV_OPA_90, 0);
+    lv_obj_set_style_border_width(s_pill, 2, 0);
+    lv_obj_set_style_border_color(s_pill, lv_color_hex(0xEF4444), 0);
+    lv_obj_t *pd = lv_obj_create(s_pill);
+    lv_obj_remove_style_all(pd);
+    lv_obj_set_size(pd, 10, 10);
+    lv_obj_set_style_radius(pd, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(pd, lv_color_hex(0xEF4444), 0);
+    lv_obj_set_style_bg_opa(pd, LV_OPA_COVER, 0);
+    lv_obj_align(pd, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_t *pl = lv_label_create(s_pill);
+    lv_label_set_text(pl, tr(T_ESC_BANNER));
+    lv_obj_set_style_text_font(pl, &ab_font_hanken_14, 0);
+    lv_obj_set_style_text_color(pl, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_align(pl, LV_ALIGN_LEFT_MID, 34, 0);
+    place_pill(0);
+    lv_obj_add_flag(s_pill, LV_OBJ_FLAG_HIDDEN);
+
     s_poll = lv_timer_create(poll_cb, 250, nullptr);
 }
 
@@ -347,6 +530,7 @@ void open()
     ab_esc_info_t in;
     ab_escuchar_info(&in);
     refresh_screen(in);
+    refresh_post(in);
     ESP_UTILS_LOGI("escuchar: open");
 }
 
