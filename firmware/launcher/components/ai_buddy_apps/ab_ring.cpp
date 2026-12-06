@@ -29,6 +29,7 @@
 #include "ab_world.h"
 #include "ab_world_ui.h"
 #include "ab_pokepet.h"
+#include "ab_dice_ui.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -48,7 +49,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -80,6 +81,7 @@ static const Stop kGames[] = {
     {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_SOON},
     {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SOON},
     {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON}, {T_R_POKEPET, AB_GLYPH_GAMES, A_POKEPET},
+    {T_LK_N_DICE, AB_GLYPH_GAMES, A_DICE},   /* 0.6.0-b (t417u): Dados moved here from the lock cycle */
 };
 #else
 enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES, A_ESCUCHAR };
@@ -577,6 +579,22 @@ static void agent_talk()
     ab_sfx_play(AB_SFX_ERROR);
     toast(tr(T_R_SOON));
 }
+static void office_cycle(int d)   /* t422u: next / previous office in patio door order, wrapping over the 16 */
+{
+    const int n = ab_wui_door_count();
+    if (n <= 0) { return; }
+    int cur = 0;
+    for (int i = 0; i < n; i++) { if (ab_wui_pet_index(ab_wui_patio_door(i)) == s_idx_ag) { cur = i; break; } }
+    for (int k = 1; k <= n; k++) {
+        const int i = ((cur + d * k) % n + n) % n;
+        const int pi = ab_wui_pet_index(ab_wui_patio_door(i));
+        if (pi >= 0) { s_idx_ag = pi; ESP_UTILS_LOGI("AbWorld office %s -> door %d of %d", d > 0 ? "next" : "prev", i + 1, n); break; }
+    }
+    s_off_i = 0;
+    ab_sfx_play(AB_SFX_TICK);
+    paint();
+    ab_wui_office_slide(d);
+}
 static void world_tap(int x, int y)
 {
     int arg = -1;
@@ -585,6 +603,8 @@ static void world_tap(int x, int y)
     case AB_WUI_ACT_OPEN_OFFICE:
         if (arg < 0) { ab_sfx_play(AB_SFX_ERROR); return; }
         s_idx_ag = arg; s_from_patio = true; s_off_i = 0; s_level = OFFICE; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
+    case AB_WUI_ACT_PREV: office_cycle(-1); return;
+    case AB_WUI_ACT_NEXT: office_cycle(+1); return;
     case AB_WUI_ACT_STATS: ab_sfx_play(AB_SFX_TICK); ab_wui_office_stats_toggle(); return;
     case AB_WUI_ACT_AGENT:
         if (s_level == POKEPET) { if (arg >= 0 && arg < ab_pets_count()) { s_pp.skin = arg; ab_sfx_play(AB_SFX_TICK); pp_refresh(); } return; }
@@ -676,6 +696,7 @@ void open()
     case A_GAMES: enter(GAMES); break;
     case A_HUB: open_hub(); break;
     case A_PATIO: s_world_back = s_level; s_level = PATIO; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_DICE: dice::open(); break;
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
         const int i = index();

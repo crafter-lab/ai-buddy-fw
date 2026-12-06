@@ -18,6 +18,7 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_ring.hpp"
+#include "ab_dice_ui.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
@@ -48,7 +49,8 @@ static bool s_locked;
 static bool s_aod_view;   /* 0.5.7: side-button cycle step "AOD" (digital clock, always-on look) without touching the saved setting */
 /* 0.5.9-c (sheet 04 "Ciclo de boton lateral en LOCK"): while locked each short PWR press goes Reloj -> Cara -> Temporizador -> Dados -> Reloj.
  * Temporizador shows the Focus session (tap = start / pause / resume); Dados rolls two dice on a tap. Swipes still move between the lock screens. */
-static constexpr int kCycN = 4, kViewTimer = sys::LOCK_COUNT, kViewDice = sys::LOCK_COUNT + 1;
+static constexpr int kCycN = 3,   /* 0.6.0-b (t417u): Dados left the cycle, it lives in Juegos now */
+                     kViewTimer = sys::LOCK_COUNT, kViewDice = sys::LOCK_COUNT + 1;
 static int s_cyc = -1;                                  /* cycle step 0..3, -1 = not cycling (swipe navigation) */
 static lv_obj_t *s_cyc_lbl, *s_cara_t, *s_cara_d, *s_cara_eye[2], *s_tmr, *s_tmr_ring, *s_tmr_hd, *s_tmr_big, *s_tmr_hint, *s_dice, *s_dice_sum, *s_dice_hd, *s_dice_hint, *s_pip[2][9];
 static int s_dv[2] = {5, 3}, s_tmr_pct = 100; static uint32_t s_tmr_col = 0x34D399;
@@ -150,7 +152,7 @@ static void roll_dice();
 static void paint_cyc()
 {
     if (!s_cyc_lbl) { return; }
-    static const int kName[kCycN] = {T_LK_N_CLOCK, T_LK_N_FACE, T_LK_N_TIMER, T_LK_N_DICE};
+    static const int kName[kCycN] = {T_LK_N_CLOCK, T_LK_N_FACE, T_LK_N_TIMER};
     if (s_cyc < 0) { lv_obj_add_flag(s_cyc_lbl, LV_OBJ_FLAG_HIDDEN); return; }
     lv_label_set_text_fmt(s_cyc_lbl, tr(T_LK_CYC_FMT), s_cyc + 1, tr(kName[s_cyc]));
     lv_obj_set_style_text_color(s_cyc_lbl, lv_color_hex(s_cyc >= 2 ? 0xF59E0B : sys::accent()), 0);   /* sheet: the two proposed steps are amber */
@@ -452,6 +454,7 @@ void on_pwr_short()
     if (energy::wake()) { ESP_UTILS_LOGI("PWR short press -> wake (dim/off), lock screen stays"); return; }   /* 0.5.9-b: sheet 04 "Despertar PWR" */
     if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
     if (alarm::on_pwr()) { return; }                     /* 0.5.9-e: PWR short while the alarm rings = Posponer */
+    dice::hide();
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */
     focus::hide();      /* a Focus timer keeps counting */
@@ -459,12 +462,12 @@ void on_pwr_short()
     uso::hide();
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
     if (s_locked) {
-        const int base = s_cyc >= 0 ? s_cyc : (s_cur == sys::LOCK_FACE ? 1 : s_cur == kViewTimer ? 2 : s_cur == kViewDice ? 3 : 0);
+        const int base = s_cyc >= 0 ? s_cyc : (s_cur == sys::LOCK_FACE ? 1 : s_cur == kViewTimer ? 2 : 0);
         s_cyc = (base + 1) % kCycN;
         s_aod_view = false;
-        static const int kScr[kCycN] = {-1, sys::LOCK_FACE, kViewTimer, kViewDice};
+        static const int kScr[kCycN] = {-1, sys::LOCK_FACE, kViewTimer};
         apply_screen(s_cyc == 0 ? (sys::lock_default() == sys::LOCK_DIGITAL ? (int)sys::LOCK_DIGITAL : (int)sys::LOCK_ANALOG) : kScr[s_cyc]);
-        ESP_UTILS_LOGI("PWR short press -> cycle %d/4: %s", s_cyc + 1, s_cyc == 0 ? "reloj" : s_cyc == 1 ? "cara" : s_cyc == 2 ? "temporizador" : "dados");
+        ESP_UTILS_LOGI("PWR short press -> cycle %d/%d: %s", s_cyc + 1, kCycN, s_cyc == 0 ? "reloj" : s_cyc == 1 ? "cara" : "temporizador");
         ab_sfx_play(AB_SFX_TICK);
     } else {
         ESP_UTILS_LOGI("PWR short press -> lock screen");

@@ -2,6 +2,13 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.6.0-b - 2026-12-05 (Ignacio t417u, t422u)
+
+- **Dark second lock stage:** after 15 s idle on the lock screen the screen goes fully black (with or without USB-C). No charge ring, no text; only the battery indicator stays, and while charging its icon turns into a lightning bolt (the percentage stays).
+- **Dados moved to Juegos:** the side-button lock cycle is now Reloj, Cara, Temporizador (3 steps). Juegos > Dados opens a full-screen dice app: tap rolls, swipe down, the left-edge back or PWR closes.
+- **Juegos label:** the tilt game shows its real name, Tilt-a-Tron (was "Echo"; display label only).
+- **Office arrows:** a 44 px arrow at the left and right edge of every office jumps to the previous / next office in patio door order, wrapping over all 16, with a 150 ms ease-out slide (room and agent, light parallax).
+
 ## 0.5.9 - in progress (phase 1 close-out; steps a to e done, waiting for the device check)
 
 - **Step b, energy (#11, #18, vision sheet 04):** after 15 s without touch or turn the AMOLED backlight drops to ~15 % of the user's brightness; after 45 s idle it goes to 0 (OFF, the device keeps running, no light sleep) and the lock screen is shown so a wake lands on it. USB-C present (AXP2101 reg 0x00 bit 5, read-only) pauses both steps and the lock screen shows a charge ring, bolt, "USB-C - NN %" and "Pausa USB: no se apaga". A short PWR press or a touch wakes (the touch that wakes from OFF is swallowed). Voice, Escuchar and the power menu keep the screen awake. A turn of the body counts as activity. Policy is pure C (`ab_energy_pol.c`, host test `tests/energy/t_energy.c`). Not measured on the device: wake time and real current (#46 is Ignacio's).

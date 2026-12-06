@@ -1,4 +1,5 @@
 /* ai-buddy 0.5.9-b: system gestures (see ab_sysgest.hpp). Project code. */
+#include "ab_dice_ui.hpp"
 #include <cstdlib>
 #include "lvgl.h"
 #ifdef ESP_UTILS_LOG_TAG
@@ -78,6 +79,7 @@ static void do_recent()
 }
 static void do_back()
 {
+    if (dice::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close dados)"); ab_sfx_play(AB_SFX_BACK); dice::hide(); return; }
     if (foreground() != APP_NONE) { ESP_UTILS_LOGI("gesture: left edge -> back (close app)"); ab_sfx_play(AB_SFX_BACK); close_foreground(); }
     else if (ring::visible() && ring::level() > 0) { ESP_UTILS_LOGI("gesture: left edge -> back (ring up)"); ab_sfx_play(AB_SFX_BACK); ring::back(); }
 }

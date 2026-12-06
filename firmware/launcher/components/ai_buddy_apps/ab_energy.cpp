@@ -90,14 +90,11 @@ static void paint_usb(bool on)
 {
     if (!s_usb) { return; }
     if (!on) { lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN); return; }
-    const int pct = batt::percent();
-    char b[48];
-    if (pct >= 0) { snprintf(b, sizeof b, "USB-C \xC2\xB7 %d %%", pct); } else { snprintf(b, sizeof b, "USB-C"); }
-    lv_label_set_text(s_l1, b);
-    lv_label_set_text(s_l2, tr(T_EN_USB_HOLD));
-    s_pct = pct < 0 ? 100 : pct;
-    lv_obj_invalidate(s_arc);
-    lv_obj_set_style_text_color(s_l1, lv_color_hex(sys::accent()), 0);
+    /* 0.6.0-b (Ignacio t417u): the second lock stage is fully dark. No ring, no text, also on USB; only the battery
+     * indicator (lv_layer_sys, raised by batt every 150 ms) stays, and while charging it shows the bolt glyph. */
+    s_pct = batt::percent() < 0 ? 100 : batt::percent();
+    lv_obj_add_flag(s_arc, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_bolt, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_l1, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_l2, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s_usb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_usb);
 }
@@ -112,7 +109,7 @@ static void tick(lv_timer_t *)
 #endif
     const uint32_t idle = s_sim_idle >= 0 ? (uint32_t)s_sim_idle : lv_display_get_inactive_time(nullptr);
     set_state(ab_en_decide(idle, s_usb_now ? 1 : 0, keep_awake() ? 1 : 0));
-    const bool hold = s_usb_now && s_st == AB_EN_ACTIVE && lock::locked() && idle >= AB_EN_DIM_MS && !keep_awake();
+    const bool hold = lock::locked() && idle >= AB_EN_DIM_MS && !keep_awake();   /* 0.6.0-b: dark stage with or without USB */
     if (hold != (s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN))) { paint_usb(hold); }
 }
 
@@ -156,6 +153,8 @@ void init()
     s_usb = lv_obj_create(top);
     lv_obj_remove_style_all(s_usb);
     lv_obj_set_size(s_usb, 466, 466);
+    lv_obj_set_style_bg_color(s_usb, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_usb, LV_OPA_COVER, 0);
     lv_obj_remove_flag(s_usb, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     s_arc = lv_obj_create(s_usb);
     lv_obj_remove_style_all(s_arc);

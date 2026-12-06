@@ -33,6 +33,7 @@ static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble
 static const char *s_door_fmt = "%d";
 static char s_hint_fmt[48];
 /* office */
+static lv_obj_t *s_arrow[2];   /* 0.6.0-b: previous / next office */
 static lv_obj_t *s_off_pet, *s_off_shadow, *s_off_arc, *s_sub, *s_badge, *s_btn[4], *s_btn_l[4], *s_stat_l[4];
 static lv_image_dsc_t s_off_dsc;
 static int s_off_idx = -1, s_off_stats[4];
@@ -234,6 +235,8 @@ static void show_only(ab_wui_scene_t sc)
     hide(s_off_pet, !of); hide(s_off_shadow, !of); hide(s_sub, !of); hide(s_badge, !of);
     hide(s_off_arc, !of);
     for (int i = 0; i < 4; i++) { hide(s_btn[i], !of); hide(s_stat_l[i], !(of && s_stats_on)); }
+    for (int i = 0; i < 2; i++) { if (s_arrow[i]) { hide(s_arrow[i], !of); } }
+    if (!of) { lv_anim_delete(s_view, NULL); lv_obj_set_style_translate_x(s_view, 0, 0); lv_anim_delete(s_off_pet, NULL); lv_obj_set_style_translate_x(s_off_pet, 0, 0); }
     hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !pp); hide(s_pp_z, true);
     hide(s_pp_arc, !pp);
     for (int i = 0; i < 4; i++) { hide(s_pp_chip[i], !pp); }
@@ -313,6 +316,18 @@ void ab_wui_init(lv_obj_t *parent)
         }
         lv_label_set_text(s_btn_l[i], kBtnT[i]);
         lv_obj_center(s_btn_l[i]);
+    }
+
+    /* 0.6.0-b (Ignacio t422u): office edge arrows, 44 px tap targets, sheet-11 dark chip + amber glyph */
+    for (int i = 0; i < 2; i++) {
+        s_arrow[i] = mk_box(s_root, 44, 44, 0x15171B, LV_RADIUS_CIRCLE);
+        lv_obj_set_style_bg_opa(s_arrow[i], 210, 0);
+        lv_obj_set_style_border_width(s_arrow[i], 1, 0);
+        lv_obj_set_style_border_color(s_arrow[i], lv_color_hex(0x2A2D33), 0);
+        lv_obj_set_pos(s_arrow[i], i == 0 ? 12 : S - 12 - 44, C - 22);
+        lv_obj_t *g = mk_label(s_arrow[i], &lv_font_montserrat_22, 0xFFB124);
+        lv_label_set_text(g, i == 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
+        lv_obj_center(g);
     }
 
     /* PokePET (sheet 18 entry 9) */
@@ -447,6 +462,21 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     lv_obj_center(s_btn_l[1]);
 }
 void ab_wui_office_stats_toggle(void) { s_stats_on = !s_stats_on; office_stats_paint(); }
+int ab_wui_door_count(void) { return door_n(); }
+static void slide_cb(void *o, int32_t v) { lv_obj_set_style_translate_x((lv_obj_t *)o, v, 0); }
+void ab_wui_office_slide(int d)
+{
+    if (!s_root || s_scene != AB_WUI_OFFICE) { return; }
+    lv_obj_t *objs[2] = {s_view, s_off_pet};
+    for (int i = 0; i < 2; i++) {
+        lv_anim_delete(objs[i], slide_cb);
+        lv_anim_t a; lv_anim_init(&a);
+        lv_anim_set_var(&a, objs[i]); lv_anim_set_exec_cb(&a, slide_cb);
+        lv_anim_set_values(&a, d * (i ? 120 : 72), 0);   /* the pet travels a bit further than the room: light parallax */
+        lv_anim_set_duration(&a, 150); lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_start(&a);
+    }
+}
 
 /* ---- PokePET API ---- */
 static void pp_chips(void)
@@ -524,6 +554,8 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         return AB_WUI_ACT_OPEN_OFFICE;
     }
     case AB_WUI_OFFICE:
+        if (s_arrow[0] && in_obj(s_arrow[0], x, y, 4)) { return AB_WUI_ACT_PREV; }
+        if (s_arrow[1] && in_obj(s_arrow[1], x, y, 4)) { return AB_WUI_ACT_NEXT; }
         if (in_obj(s_btn[0], x, y, 6)) { return AB_WUI_ACT_STATS; }
         if (in_obj(s_btn[1], x, y, 6)) { return AB_WUI_ACT_AGENT; }
         if (in_obj(s_btn[2], x, y, 6)) { return AB_WUI_ACT_TALK; }

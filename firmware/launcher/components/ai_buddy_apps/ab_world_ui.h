@@ -12,6 +12,7 @@ typedef enum { AB_WUI_NONE = 0, AB_WUI_PATIO, AB_WUI_OFFICE, AB_WUI_POKEPET } ab
 typedef enum {
     AB_WUI_ACT_NONE = 0, AB_WUI_ACT_OPEN_OFFICE, /* arg = pet index */
     AB_WUI_ACT_STATS, AB_WUI_ACT_AGENT, AB_WUI_ACT_TALK, AB_WUI_ACT_APPROVE, AB_WUI_ACT_CARESS, AB_WUI_ACT_FEED,
+    AB_WUI_ACT_PREV, AB_WUI_ACT_NEXT,   /* 0.6.0-b: office edge arrows */
 } ab_wui_act_t;
 
 void ab_wui_init(lv_obj_t *parent);            /* full-screen layer, hidden; create it last so it covers the ring */
@@ -30,6 +31,8 @@ const char *ab_wui_patio_door(int i);          /* pet id of door i, NULL */
  * (Comida, Ánimo, Energía, Orden), alert = pending approval badge, initial = letter on the agent button. */
 void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial);
 void ab_wui_office_stats_toggle(void);
+int ab_wui_door_count(void);                   /* doors on the patio (16) */
+void ab_wui_office_slide(int d);              /* 0.6.0-b: quick ease-out slide after switching office, d = +1 next, -1 prev */
 
 /* PokePET with skin pp->skin. Call refresh every second (and after every action). */
 void ab_wui_show_pokepet(ab_pokepet_t *pp, const char *title, const char *hint);

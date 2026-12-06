@@ -12,7 +12,8 @@ namespace ai_buddy::batt {
 
 static constexpr int kBodyW = 18, kBodyH = 9, kTop = 3;
 static constexpr uint32_t kBase = 0x8B95A7, kLow = 0xFF6B5E, kChg = 0x2EE6A6;
-static lv_obj_t *s_root, *s_body, *s_fill, *s_nub, *s_lbl;
+static lv_obj_t *s_root, *s_body, *s_fill, *s_nub, *s_lbl, *s_bolt;   /* 0.6.0-b: bolt replaces the icon while charging */
+static constexpr int kBoltW = 10;
 static int s_pct = -1; static bool s_chg, s_dim;
 static lv_timer_t *s_tm;
 
@@ -40,6 +41,17 @@ static void paint()
     /* centre icon + text as one group */
     lv_obj_update_layout(s_root);
     const int tw = (int)lv_obj_get_width(s_lbl);
+    if (s_bolt) {
+        if (s_chg) { lv_obj_add_flag(s_body, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_nub, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_bolt, LV_OBJ_FLAG_HIDDEN); }
+        else { lv_obj_remove_flag(s_body, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_nub, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_bolt, LV_OBJ_FLAG_HIDDEN); }
+        if (s_chg) {
+            const int total = kBoltW + 4 + tw;
+            lv_obj_set_pos(s_bolt, (466 - total) / 2, 1);
+            lv_obj_set_pos(s_lbl, (466 - total) / 2 + kBoltW + 4, 0);
+            lv_obj_invalidate(s_bolt);
+            return;
+        }
+    }
     const int total = kBodyW + 2 + 4 + tw;
     lv_obj_set_pos(s_body, (466 - total) / 2, kTop);
     lv_obj_set_pos(s_nub, (466 - total) / 2 + kBodyW, kTop + 3);
@@ -63,6 +75,20 @@ static void tick(lv_timer_t *)
     /* other layer_sys UIs created later (or shown later) never cover it */
     const bool dim = lock::locked() && (sys::lock_aod() || lock::aod_view());
     if (dim != s_dim) { s_dim = dim; paint(); }
+}
+
+static void draw_bolt(lv_event_t *e)   /* small lightning bolt, 10 x 15, charge colour */
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a; lv_obj_get_coords(o, &a);
+    const int x = a.x1, y = a.y1;
+    lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t);
+    t.color = lv_color_hex(kChg); t.opa = LV_OPA_COVER;
+    t.p[0].x = x + 7; t.p[0].y = y;     t.p[1].x = x + 1; t.p[1].y = y + 8;  t.p[2].x = x + 6; t.p[2].y = y + 8;
+    lv_draw_triangle(layer, &t);
+    t.p[0].x = x + 4; t.p[0].y = y + 6; t.p[1].x = x + 9; t.p[1].y = y + 6;  t.p[2].x = x + 3; t.p[2].y = y + 15;
+    lv_draw_triangle(layer, &t);
 }
 
 static lv_obj_t *plain(lv_obj_t *p, int w, int h)
@@ -91,6 +117,9 @@ void init()
     s_nub = plain(s_root, 2, 3);
     lv_obj_set_style_bg_opa(s_nub, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_nub, 1, 0);
+    s_bolt = plain(s_root, kBoltW, 16);
+    lv_obj_add_event_cb(s_bolt, draw_bolt, LV_EVENT_DRAW_MAIN_END, nullptr);
+    lv_obj_add_flag(s_bolt, LV_OBJ_FLAG_HIDDEN);
     s_lbl = lv_label_create(s_root);
     lv_obj_set_style_text_font(s_lbl, &ab_font_hanken_14, 0);
     lv_label_set_text(s_lbl, "");
