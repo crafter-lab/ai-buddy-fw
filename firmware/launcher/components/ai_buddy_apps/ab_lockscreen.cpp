@@ -21,6 +21,7 @@
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
+#include "ab_uso_ui.hpp"
 #include "ab_sfx.h"
 #include "ab_energy.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
@@ -53,11 +54,11 @@ static int s_dv[2] = {5, 3}, s_tmr_pct = 100; static uint32_t s_tmr_col = 0x34D3
 static lv_point_t s_p0;
 static uint32_t s_t0;
 
-/* ---------------------------------------------------------------- Uso acumulado (sample data, flow sheet v3) */
-struct UsoRow { const char *name; int pct; uint32_t col; bool service; };
+/* ---------------------------------------------------------------- Uso acumulado (example data; 0.5.9-d: sheet 15 "Bloqueo 4a vista",
+ * same numbers as the Uso app: top 4 agents + the rest) */
+struct UsoRow { const char *name; int pct; uint32_t col; };
 static const UsoRow kUso[] = {
-    {"Claude", 62, 0xD77858, false}, {"Codex", 18, 0x7A9DFF, true}, {"Grok", 35, 0xF5F5F7, false},
-    {"Antigravity", 71, 0x3186FF, true}, {"Cue \xC2\xB7 Manus", 40, 0x429DFA, false}, {"xiaozhi", 12, 0x8F86C9, false},
+    {"Claude Code", 74, 0xD97757}, {"Grok Bot", 58, 0xF5F5F7}, {"Orca", 34, 0x9CA3AF}, {"Meta Muse", 24, 0x6EC6F0}, {"Resto (4)", 18, 0x8B7FD6},
 };
 static lv_obj_t *txt(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c)
 {
@@ -80,30 +81,27 @@ static lv_obj_t *box(lv_obj_t *p, int w, int h, uint32_t c, int r)
 }
 static void build_uso(lv_obj_t *p)
 {
-    lv_obj_t *t = txt(p, tr(T_USO_TITLE), &ab_font_hanken_22, 0xE5E7EB);
-    lv_obj_set_style_text_letter_space(t, 3, 0);
-    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 40);
-    lv_obj_t *st = txt(p, tr(T_USO_SUB), &ab_font_hanken_14, 0x9CA3AF);
-    lv_obj_align(st, LV_ALIGN_TOP_MID, 0, 70);
-    for (int i = 0; i < 6; i++) {
+    const bool en = language() == LANG_EN;
+    lv_obj_t *t = txt(p, en ? "USAGE SO FAR" : "USO ACUMULADO", &ab_font_hanken_16, 0xE5E7EB);
+    lv_obj_set_style_text_letter_space(t, 1, 0);
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 104);
+    lv_obj_t *st = txt(p, en ? "Dec \xC2\xB7 via Hub \xC2\xB7 2 m ago \xC2\xB7 Example" : "dic \xC2\xB7 v\xC3\xAD" "a Hub \xC2\xB7 hace 2 m \xC2\xB7 Ejemplo", &ab_font_hanken_14, 0x2BD99F);
+    lv_obj_align(st, LV_ALIGN_TOP_MID, 0, 128);
+    for (int i = 0; i < 5; i++) {
         const UsoRow &r = kUso[i];
-        const int y = 104 + i * 46;
-        /* own simple mark: brand-colour dot (filled = agent, ring = subscription service) */
-        lv_obj_t *m = box(p, 20, 20, r.col, LV_RADIUS_CIRCLE);
-        if (r.service) { lv_obj_set_style_bg_opa(m, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(m, 4, 0); lv_obj_set_style_border_color(m, lv_color_hex(r.col), 0); }
-        lv_obj_align(m, LV_ALIGN_TOP_LEFT, 92, y + 2);
-        lv_obj_t *n = txt(p, r.name, &ab_font_hanken_16, 0xFFFFFF);
-        lv_obj_align(n, LV_ALIGN_TOP_LEFT, 122, y);
-        char b[8]; snprintf(b, sizeof(b), "%d %%", r.pct);
-        lv_obj_t *v = txt(p, b, &ab_font_hanken_16, 0xE5E7EB);
-        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -92, y);
-        lv_obj_t *tr = box(p, 252, 8, 0x262B33, 4);
-        lv_obj_align(tr, LV_ALIGN_TOP_LEFT, 122, y + 26);
-        lv_obj_t *bar = box(tr, 252 * r.pct / 100, 8, r.col, 4);
+        const int y = 166 + i * 42;
+        lv_obj_t *m = box(p, 18, 18, r.col, LV_RADIUS_CIRCLE);   /* own coloured dot, no mascot art */
+        lv_obj_align(m, LV_ALIGN_TOP_LEFT, 96, y + 1);
+        lv_obj_t *n = txt(p, r.name, &ab_font_hanken_14, 0xFFFFFF);
+        lv_obj_align(n, LV_ALIGN_TOP_LEFT, 124, y + 1);
+        lv_obj_t *tr = box(p, 92, 8, 0x262B33, 4);
+        lv_obj_align(tr, LV_ALIGN_TOP_LEFT, 232, y + 6);
+        lv_obj_t *bar = box(tr, 92 * r.pct / 100, 8, r.col, 4);
         lv_obj_align(bar, LV_ALIGN_LEFT_MID, 0, 0);
+        char b[8]; snprintf(b, sizeof(b), "%d%%", r.pct);
+        lv_obj_t *v = txt(p, b, &ab_font_hanken_14, 0xE5E7EB);
+        lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -98, y + 1);
     }
-    lv_obj_t *d = txt(p, tr(T_USO_SAMPLE), &ab_font_hanken_14, 0x6B7280);
-    lv_obj_align(d, LV_ALIGN_TOP_MID, 0, 384);
 }
 
 /* ---------------------------------------------------------------- core */
@@ -456,6 +454,7 @@ void on_pwr_short()
     music::hide();      /* the music keeps playing under the lock */
     focus::hide();      /* a Focus timer keeps counting */
     desk::hide();
+    uso::hide();
     escuchar::hide();   /* recording keeps running under the lock with red dot visible */
     if (s_locked) {
         const int base = s_cyc >= 0 ? s_cyc : (s_cur == sys::LOCK_FACE ? 1 : s_cur == kViewTimer ? 2 : s_cur == kViewDice ? 3 : 0);

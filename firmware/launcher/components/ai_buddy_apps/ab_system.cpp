@@ -55,6 +55,7 @@
 #include "ab_sfx.h"
 #include "ab_batt_ui.hpp"
 #include "ab_desk_ui.hpp"
+#include "ab_uso_ui.hpp"
 #if AB_V6_FLOW
 #include <cmath>
 #include "ab_imu.h"
@@ -937,6 +938,7 @@ void home_all()
     music::hide();
     focus::hide();
     desk::hide();
+    uso::hide();
     escuchar::hide();
     ring::hide_approve();
     if (lock::locked()) { lock::unlock(); }

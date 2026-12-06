@@ -22,6 +22,7 @@
 #include "ab_i18n.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
+#include "ab_uso_ui.hpp"
 #include "ab_icons.h"
 #if AB_V6_FLOW
 #include "ab_imu.h"
@@ -551,7 +552,7 @@ void open()
 #endif
     case A_SETTINGS: ab_sfx_play(AB_SFX_APP_SETTINGS); start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
-    case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
+    case A_USAGE: uso::open(); break;   /* 0.5.9-d: the Uso app (sheet 15); the lock carousel keeps its Uso view */
     case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_APP_AGENTS); paint(); break;
     case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_APP_FACES); paint(); break;
     case A_MUSIC: ab_sfx_play(AB_SFX_APP_MUSIC); music::open(); break;
