@@ -1,5 +1,8 @@
 /* ai-buddy 0.4.8: system sounds player (see ab_sfx.h). Project code. */
 #include "ab_sfx.h"
+static volatile bool s_enabled = true;
+void ab_sfx_set_enabled(bool on) { s_enabled = on; }
+bool ab_sfx_enabled(void) { return s_enabled; }
 #if defined(AB_QEMU) || defined(AB_HOST_PREVIEW) || !defined(ESP_PLATFORM)
 void ab_sfx_play(ab_sfx_t s) { (void)s; }
 void ab_sfx_stop(void) {}
@@ -14,6 +17,7 @@ bool ab_sfx_busy(void) { return false; }
 #include "esp_codec_dev.h"
 #include "ab_xz.h"
 #include "ab_music.h"
+#include "ab_audio_out.h"
 
 #define SFX_RATE 16000
 #define SFX_CHUNK 160            /* 10 ms: the voice check runs between chunks */
@@ -26,6 +30,8 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_creating;
 static volatile int s_pending = -1;
 static volatile bool s_stop, s_open, s_abandon;   /* s_abandon: ab_sfx_stop gave up waiting; the worker must not touch the codec again */
+static uint32_t s_gen;                     /* 0.5.7: volume generation applied to the codec */
+static ab_aout_t s_out;
 static volatile TickType_t s_mute_until;   /* ab_sfx_stop(): no new sound for 5 s, so nothing reopens the codec while xiaozhi is still starting */
 
 static int16_t ulaw_to_pcm(uint8_t u)
@@ -56,7 +62,8 @@ static bool out_open(void)
         xSemaphoreGive(s_owner);
         return false;
     }
-    esp_codec_dev_set_out_vol(spk, ab_xz_volume());
+    ab_xz_apply_volume(spk);
+    s_gen = ab_aout_vol_gen();
     s_open = true;
     return true;
 }
@@ -77,12 +84,17 @@ static void task(void *arg)
         const int id = __atomic_exchange_n(&s_pending, -1, __ATOMIC_ACQ_REL);   /* a request written meanwhile is never erased */
         if (id < 0 || id >= AB_SFX_COUNT || !out_open()) { continue; }
         const int gain = SFX_LEVEL * (970 + (int)(esp_random() % 61)) / 1000;   /* +-3 % per step, so a fast scroll never sounds like a machine gun of identical clicks */
-        const ab_sfx_clip_t *c = &ab_sfx_clips[id];
+        const ab_sfx_clip_t lock = { ab_sfx_lock_ulaw, ab_sfx_lock_n };
+        const ab_sfx_clip_t *c = id == AB_SFX_LOCK ? &lock : &ab_sfx_clips[id];
+        if (ab_aout_vol_gen() != s_gen) { s_gen = ab_aout_vol_gen(); ab_xz_apply_volume(ab_xz_speaker()); }
+        ab_aout_reset(&s_out);
+        s_out.fade_in = 0;   /* the clips start on silence; a fade would soften the click attack */
         for (uint32_t i = 0; i < c->n; i += SFX_CHUNK) {
             if (s_stop || ab_xz_state() != AB_XZ_OFF) { break; }      /* voice wins at once */
             if (__atomic_load_n(&s_pending, __ATOMIC_ACQUIRE) >= 0) { goto restart; }
             const uint32_t n = (c->n - i) < SFX_CHUNK ? (c->n - i) : SFX_CHUNK;
             for (uint32_t k = 0; k < n; k++) { buf[k] = (int16_t)((int32_t)ulaw_to_pcm(c->ulaw[i + k]) * gain / 1024); }
+            ab_aout_process(&s_out, buf, (int)n);
             esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, (int)(n * 2));
         }
         if (s_stop || ab_xz_state() != AB_XZ_OFF) { out_close(); s_stop = false; }
@@ -92,7 +104,7 @@ static void task(void *arg)
 
 void ab_sfx_play(ab_sfx_t s)
 {
-    if ((int)s < 0 || s >= AB_SFX_COUNT || voice_or_music()) { return; }
+    if ((int)s < 0 || s >= AB_SFX_COUNT || !s_enabled || voice_or_music()) { return; }
     if ((int32_t)(s_mute_until - xTaskGetTickCount()) > 0) { return; }
     if (!s_task) {   /* first call creates the worker; a concurrent first caller just skips its sound */
         taskENTER_CRITICAL(&s_mux);

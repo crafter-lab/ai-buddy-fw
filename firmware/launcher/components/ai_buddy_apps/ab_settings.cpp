@@ -28,6 +28,7 @@
 #include "ab_icons.h"
 #include "ab_escuchar_store.h"
 #include "ab_sfx.h"
+#include "ab_xz.h"
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
 LV_FONT_DECLARE(ab_font_hanken_22)
@@ -694,7 +695,7 @@ void SettingsApp::buildSound()
     lv_obj_t *s = slider_page(_page, tr(T_VOLUME), 10, 100, sys::volume(), &v);   /* xiaozhi treats 0 as 10 */
     _status = label(_page, sys::nvs_ok() ? tr(T_VOLUME_NOTE) : tr(T_CANT_SAVE), &ab_font_hanken_14,
                     sys::nvs_ok() ? kDim : kErr);
-    lv_obj_align(_status, LV_ALIGN_CENTER, 0, 90);
+    lv_obj_align(_status, LV_ALIGN_CENTER, 0, 150);
     if (!sys::nvs_ok()) { lv_obj_add_state(s, LV_STATE_DISABLED); }
     lv_obj_add_event_cb(s, [](lv_event_t *e) {
         lv_event_code_t code = lv_event_get_code(e);
@@ -702,10 +703,16 @@ void SettingsApp::buildSound()
         lv_obj_t *sl = lv_event_get_target_obj(e);
         int val = lv_slider_get_value(sl);
         lv_label_set_text_fmt(static_cast<lv_obj_t *>(lv_event_get_user_data(e)), "%d %%", val);
-        if (code == LV_EVENT_RELEASED && !sys::set_volume(val)) {
-            ESP_UTILS_LOGW("volume not saved");
-        }
+        if (code == LV_EVENT_VALUE_CHANGED) { ab_xz_set_volume(val); return; }   /* 0.5.7: live while dragging (Música follows) */
+        if (!sys::set_volume(val)) { ESP_UTILS_LOGW("volume not saved"); }
+        ab_sfx_play(AB_SFX_TICK);   /* hear the new level */
     }, LV_EVENT_ALL, v);
+    /* 0.5.7: mute switch for the system sounds (ring tick, lock, confirm...); voice and Música are not affected */
+    switch_row(_page, tr(T_SYS_SOUNDS), 300, sys::sfx_on(), [](lv_event_t *e) {
+        const bool on = lv_obj_has_state(lv_event_get_target_obj(e), LV_STATE_CHECKED);
+        if (!sys::set_sfx_on(on)) { ESP_UTILS_LOGW("system sounds switch not saved"); }
+        if (on) { ab_sfx_play(AB_SFX_CONFIRM); }
+    });
 }
 
 /* ---------------------------------------------------------------- about */

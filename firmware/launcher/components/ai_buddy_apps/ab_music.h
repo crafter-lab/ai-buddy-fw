@@ -28,6 +28,8 @@ bool ab_music_speaker_busy(void);
 int ab_music_current(void);
 int ab_music_pos_ms(void);
 int ab_music_error(void);          /* 0 ok, 1 speaker busy (voice), 2 audio open failed */
+bool ab_music_voice_paused(void);  /* 0.5.7: paused while xiaozhi talks; resumes on its own afterwards */
+void ab_music_yield_to_voice(void);/* 0.5.7: pause for a conversation (instead of stop) and wait until the speaker is free */
 
 #ifdef __cplusplus
 }

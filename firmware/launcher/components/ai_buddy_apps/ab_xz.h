@@ -35,6 +35,7 @@ bool ab_xz_is_speaking(void);                       /* 0.5.0: true while TTS aud
 typedef void (*ab_xz_tts_cb_t)(bool speaking);
 void ab_xz_set_tts_cb(ab_xz_tts_cb_t cb);
 int ab_xz_volume(void);  /* 10..100, applied to the speaker (Ajustes > Sonido) */
+void ab_xz_apply_volume(void *dev);   /* 0.5.7: write the DAC part of the volume to an open speaker codec (ab_audio_out.h) */
 #ifdef AB_QEMU
 void ab_xz_sim_state(ab_xz_state_t st);                   /* QEMU scenario: drive the UI without network or audio */
 void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text);

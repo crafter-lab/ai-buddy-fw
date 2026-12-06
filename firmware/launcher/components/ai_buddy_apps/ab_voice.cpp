@@ -174,7 +174,7 @@ void start(Origin from)
     if (s_close_tm) { lv_timer_delete(s_close_tm); s_close_tm = nullptr; }
     if (music::visible()) { music::hide(); }
     if (escuchar::visible()) { escuchar::hide(); }
-    ab_music_stop();                            /* one speaker: the conversation wins */
+    ab_music_yield_to_voice();                  /* one speaker: the conversation wins; 0.5.7 resumes the music afterwards */
 #if CONFIG_AB_SERIAL_SHOT
     s_activation_message = false;
 #endif

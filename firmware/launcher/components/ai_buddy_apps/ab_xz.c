@@ -5,6 +5,7 @@
 #include "ab_xz.h"
 #include "ab_shot.h"
 #include "ab_xz_proto.h"
+#include "ab_audio_out.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,7 +34,6 @@ static void notify_tts(bool speaking)
 }
 bool ab_xz_is_speaking(void) { return s_state == AB_XZ_SPEAKING; }
 void ab_xz_set_tts_cb(ab_xz_tts_cb_t cb) { s_tts_cb = cb; }
-static volatile int s_volume = 70;
 static char s_act_code[16];
 static char *s_uuid, *s_url, *s_token;   /* PSRAM copies; s_token is secret */
 static int s_ws_version = 1;
@@ -98,7 +98,8 @@ bool ab_xz_has_activation(void) { return s_uuid != NULL; }
 ab_xz_state_t ab_xz_state(void) { return s_state; }
 bool ab_xz_poll(ab_xz_event_t *ev) { return s_evq && xQueueReceive(s_evq, ev, 0) == pdTRUE; }
 const char *ab_xz_activation_code(void) { return s_act_code; }
-void ab_xz_set_volume(int pct) { s_volume = pct < 10 ? 10 : pct > 100 ? 100 : pct; }
+void ab_xz_set_volume(int pct) { ab_aout_set_volume(pct); }   /* 0.5.7: one volume for voice, Música and system sounds */
+int ab_xz_volume(void) { return ab_aout_volume(); }
 
 #ifdef AB_QEMU
 /* ------------------------------------------------------------ QEMU: UI only, the scenario plays the server */
@@ -111,6 +112,7 @@ void ab_xz_sim_text(ab_xz_ev_kind_t kind, const char *text) { post(kind, s_state
 int ab_xz_level(void) { return 0; }
 int ab_xz_codec_open(void *dev, int sample_rate) { (void)dev; (void)sample_rate; return 0; }
 int ab_xz_codec_close(void *dev) { (void)dev; return 0; }
+void ab_xz_apply_volume(void *dev) { (void)dev; }
 #else
 /* ------------------------------------------------------------ device */
 #include "esp_mac.h"
@@ -170,7 +172,7 @@ static const char *msg_name(int t)
 static void on_json(const char *js, int n)
 {
     static xz_msg_t m;   /* ws task only */
-    xz_parse(js, n, s_session, s_volume, &m);
+    xz_parse(js, n, s_session, ab_aout_volume(), &m);
     ESP_LOGI(TAG, "rx %s (state %d, audio pkts %d)", msg_name(m.type), s_state, s_st_rx_audio);
     switch (m.type) {
     case XZ_MSG_HELLO: snprintf(s_session, sizeof s_session, "%s", m.session_id); cmd(C_HELLO); break;
@@ -221,6 +223,8 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     s_rx_len = 0;
 }
 
+static ab_aout_t s_tts_out;          /* 0.5.7: output stage state of the TTS stream (play_task only) */
+static uint32_t s_tts_gen;
 static bool audio_open(void)
 {
     if (s_audio_open) return true;
@@ -233,7 +237,8 @@ static bool audio_open(void)
         ab_xz_codec_close(s_spk);
         return false;
     }
-    esp_codec_dev_set_out_vol(s_spk, s_volume);
+    ab_xz_apply_volume(s_spk);
+    ab_aout_reset(&s_tts_out); s_tts_gen = ab_aout_vol_gen();
     if (!s_enc) {
         esp_opus_enc_config_t ec = {.sample_rate = ESP_AUDIO_SAMPLE_RATE_16K, .channel = ESP_AUDIO_MONO, .bits_per_sample = ESP_AUDIO_BIT16,
             .bitrate = ESP_OPUS_BITRATE_AUTO, .frame_duration = ESP_OPUS_ENC_FRAME_DURATION_60_MS, .application_mode = ESP_OPUS_ENC_APPLICATION_AUDIO,
@@ -284,7 +289,11 @@ int ab_xz_codec_close(void *dev)
     return ret;
 }
 void *ab_xz_speaker(void) { if (!s_spk) s_spk = bsp_audio_codec_speaker_init(); return s_spk; }
-int ab_xz_volume(void) { return s_volume; }
+/* 0.5.7: DAC part of the volume (<= 0 dB, see ab_audio_out.h); the software part is applied per buffer by ab_aout_process */
+void ab_xz_apply_volume(void *dev)
+{
+    if (dev) esp_codec_dev_set_out_vol((esp_codec_dev_handle_t)dev, ab_aout_codec_vol(ab_aout_volume()));
+}
 
 static void audio_close(void)
 {
@@ -333,7 +342,12 @@ static void play_task(void *arg)
             esp_audio_dec_in_raw_t raw = {.buffer = p->data, .len = p->len};
             esp_audio_dec_out_frame_t of = {.buffer = (uint8_t *)pcm, .len = FRAME_SAMPLES * 2 * 2};
             esp_audio_dec_info_t info;
-            if (esp_opus_dec_decode(s_dec, &raw, &of, &info) == ESP_AUDIO_ERR_OK && of.decoded_size > 0) esp_codec_dev_write(s_spk, pcm, of.decoded_size);
+            if (esp_opus_dec_decode(s_dec, &raw, &of, &info) == ESP_AUDIO_ERR_OK && of.decoded_size > 0) {
+                const uint32_t gen = ab_aout_vol_gen();
+                if (gen != s_tts_gen) { s_tts_gen = gen; ab_xz_apply_volume(s_spk); }   /* volume changed mid-conversation */
+                ab_aout_process(&s_tts_out, pcm, (int)(of.decoded_size / 2));
+                esp_codec_dev_write(s_spk, pcm, of.decoded_size);
+            }
         }
         free(p);
     }
@@ -559,7 +573,7 @@ void ab_xz_debug_hook(void)
 
 void ab_xz_start(void)
 {
-    ab_music_stop();   /* 0.4.9: ensure USB "xz start" also yields the speaker from Música */
+    ab_music_yield_to_voice();   /* 0.5.7: pause (resumes after the conversation); 0.4.9: USB "xz start" also yields the speaker */
     ab_sfx_stop();     /* 0.4.8: one speaker, the conversation cuts any system sound at once */
     ensure_queue();
     if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }
