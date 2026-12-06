@@ -373,17 +373,30 @@ static void paint_example()
 }
 static void dial_val(char *b, size_t n) { snprintf(b, n, "%d", s_dmode ? s_vol : s_bright); }
 
-static void hub_tick(lv_timer_t *)   /* 0.6.1: repaint the pairing screen when the link state or PIN changes */
+static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKit when link state, PIN or Mac ctlstate changes */
 {
-    if (!s_hub_ops || !s_root || lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN) || s_scr != S_PAIR) { return; }
+    if (!s_hub_ops || !s_root || lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN)) { return; }
     const int st = s_hub_ops->state();
-    if (st != s_hub_seen || (st == AB_HUB_PIN && s_hub_ops->pin() != s_pin_seen)) { paint(); }
+    if (s_scr == S_PAIR) {
+        if (st != s_hub_seen || (st == AB_HUB_PIN && s_hub_ops->pin() != s_pin_seen)) { paint(); }
+    } else if (s_scr == S_DIAL) {
+        bool dirty = (st != s_hub_seen);
+        if (!s_drag && s_hub_ops->ctl_poll) {
+            ab_hub_ctl_t c = {0, 0, 0, 0};
+            if (s_hub_ops->ctl_poll(&c) && c.valid) {
+                s_bright = c.bright; s_vol = c.vol; s_muted = (c.muted != 0);
+                dirty = true;
+            }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    }
 }
 static void paint()
 {
     if (s_hub_ops && s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN)) { s_hub_ops->pair_mode(s_scr == S_PAIR || s_scr == S_QR); }
     if (!s_root) { return; }
     hide_all();
+    lv_obj_set_style_text_color(s_foot, lv_color_hex(kDim), 0);
     char b[64];
     lv_obj_set_style_image_recolor_opa(s_glyph, s_scr == S_HUB ? LV_OPA_COVER : LV_OPA_TRANSP, 0);   /* the missing-host monitor is drawn dim, as on the sheet */
     lv_obj_set_style_image_recolor(s_glyph, lv_color_hex(0x6B7280), 0);
@@ -434,7 +447,24 @@ static void paint()
         dial_val(b, sizeof b); lv_label_set_text(s_big, b); lv_obj_set_width(s_big, 200); lv_obj_align(s_big, LV_ALIGN_TOP_MID, 0, 150); show(s_big, true);
         put(s_sub, s_dmode ? (s_muted ? L("silenciado \xC2\xB7 toca = sonido", "muted \xC2\xB7 tap = sound") : L("toca = silenciar", "tap = mute")) : tr(T_D_DIAL_FOOT), 244); show(s_sub, true);
         lv_label_set_text(s_chip_l, tr(T_D_DIAL_CHIP)); lv_obj_set_size(s_chip, 170, 38); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 292); show(s_chip, true);
-        put(s_foot, tr(T_D_NOCTRL), 346); show(s_foot, true);
+        if (s_hub_ops && s_hub_ops->ctl_send) {
+            const int st = s_hub_ops->state();
+            s_hub_seen = st;
+            if (st == AB_HUB_SESSION) {
+                put(s_foot, L("Mac conectado \xC2\xB7 en vivo", "Mac connected \xC2\xB7 live"), 346);
+                lv_obj_set_style_text_color(s_foot, lv_color_hex(kGreen), 0);
+            } else if (s_hub_ops->paired()) {
+                put(s_foot, L("Esperando al Mac...", "Waiting for Mac..."), 346);
+                lv_obj_set_style_text_color(s_foot, lv_color_hex(kAmber), 0);
+            } else {
+                put(s_foot, L("Empareja tu Mac primero", "Pair your Mac first"), 346);
+                lv_obj_set_style_text_color(s_foot, lv_color_hex(kDim), 0);
+            }
+        } else {
+            put(s_foot, tr(T_D_NOCTRL), 346);
+            lv_obj_set_style_text_color(s_foot, lv_color_hex(kDim), 0);
+        }
+        show(s_foot, true);
         break;
     case S_TS: {
         put(s_hdr, tr(T_D_TS_HDR), 62); show(s_hdr, true);
@@ -478,7 +508,9 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
     if (s_scr == S_PAIR) { const int m = code_mod(); s_code[s_cur] = (s_code[s_cur] + d + m) % m; ab_sfx_play(AB_SFX_TICK); paint(); }
     else if (s_scr == S_DIAL) {
         int &v = s_dmode ? s_vol : s_bright;
-        const int n = v + 2 * d; v = n < 0 ? 0 : n > 100 ? 100 : n;
+        const int step = (s_hub_ops && s_hub_ops->ctl_send) ? 5 : 2;
+        const int n = v + step * d; v = n < 0 ? 0 : n > 100 ? 100 : n;
+        if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send(s_dmode ? "vol" : "bright", v); }
         ab_sfx_play(AB_SFX_TICK); paint();
     }
     else if (s_scr == S_TERM) { s_term_off = (s_term_off + (d > 0 ? 1 : 2)) % 3; ab_sfx_play(AB_SFX_TICK); paint(); }
@@ -521,7 +553,11 @@ static void tap()
         const int row = (s_p0.y - 130) / 56;
         if (row == 0 || row == 1) { s_home_on[row] = !s_home_on[row]; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (row == 2) { s_scr = S_HOMEACT; s_opened = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
-    } else if (s_scr == S_DIAL && s_dmode == 1) { s_muted = !s_muted; ab_sfx_play(AB_SFX_TICK); paint(); }
+    } else if (s_scr == S_DIAL && s_dmode == 1) {
+        s_muted = !s_muted;
+        if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send("mute", s_muted ? 1 : 0); }
+        ab_sfx_play(AB_SFX_TICK); paint();
+    }
 }
 void on_gesture(int dx, int dy, int dt_ms)
 {
@@ -637,7 +673,14 @@ void open(int stop)
     switch (stop) {
     case 0: s_scr = S_HUB; break;
     case 1: s_scr = S_PAIR; s_cur = 0; s_code[0] = s_code[1] = s_code[2] = 0; break;
-    case 2: s_scr = S_DIAL; break;
+    case 2:
+        s_scr = S_DIAL;
+        if (s_hub_ops && s_hub_ops->ctl_poll) {
+            ab_hub_ctl_t c = {0, 0, 0, 0};
+            s_hub_ops->ctl_poll(&c);
+            if (c.valid) { s_bright = c.bright; s_vol = c.vol; s_muted = (c.muted != 0); }
+        }
+        break;
     case 3: s_scr = S_TRACK; break;
     case 4: s_scr = S_TS; break;
     case 5: s_scr = S_TERM; s_term_off = 0; break;
@@ -663,7 +706,7 @@ static int fk_paired(void) { return 0; }
 /* Host sim only: pretend the hub backend is in link state `st` (ab_hub_state_t) with Bluetooth PIN `pin`, to render those frames. */
 void sim_hub(int st, unsigned pin)
 {
-    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired };
+    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }
     s_scr = S_PAIR; paint();

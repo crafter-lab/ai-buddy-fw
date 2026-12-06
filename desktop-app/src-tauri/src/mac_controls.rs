@@ -5,7 +5,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Clone, Debug, Serialize)]
@@ -24,23 +24,53 @@ pub struct MacControlsStateView {
     pub running_apps: Vec<String>,
 }
 
+#[derive(Default)]
+struct PendingAudio {
+    vol: Option<u8>,
+    mute: Option<bool>,
+}
+
 pub struct MacControlsHub {
     pub app_switcher_enabled: AtomicBool,
     pub apply_virtual_to_host: AtomicBool,
     pub last_brightness: Mutex<Option<u8>>,
     pub last_volume: Mutex<u8>,
     pub last_muted: AtomicBool,
+    audio_q: Arc<(Mutex<PendingAudio>, Condvar)>,
 }
 
 pub type MacControlsState = Arc<MacControlsHub>;
 
 pub fn new_state() -> MacControlsState {
+    let audio_q = Arc::new((Mutex::new(PendingAudio::default()), Condvar::new()));
+    let worker_q = Arc::clone(&audio_q);
+    // Dedicated coalescing audio worker: spinning the puck's bezel NEVER blocks BLE notifications
+    // and never queues stale osascript bursts (always applies the latest target volume/mute).
+    std::thread::spawn(move || {
+        let (lock, cv) = &*worker_q;
+        loop {
+            let (vol, mute) = {
+                let mut g = lock.lock().unwrap();
+                while g.vol.is_none() && g.mute.is_none() {
+                    g = cv.wait(g).unwrap();
+                }
+                (g.vol.take(), g.mute.take())
+            };
+            if let Some(v) = vol {
+                let _ = macos_hw::set_volume(v);
+            }
+            if let Some(m) = mute {
+                let _ = macos_hw::set_muted(m);
+            }
+        }
+    });
     Arc::new(MacControlsHub {
         app_switcher_enabled: AtomicBool::new(false),
         apply_virtual_to_host: AtomicBool::new(false),
-        last_brightness: Mutex::new(None),
-        last_volume: Mutex::new(50),
+        last_brightness: Mutex::new(macos_hw::get_brightness()),
+        last_volume: Mutex::new(macos_hw::get_volume().0),
         last_muted: AtomicBool::new(false),
+        audio_q,
     })
 }
 
@@ -342,7 +372,8 @@ pub fn snapshot(st: &MacControlsHub) -> MacControlsStateView {
 }
 
 /// Applies one `@ctl k=... v=...` message received from the device (or virtual sim when opted in).
-/// Returns `(bright, vol, mute)` for pushing `@ctlstate` back to the device.
+/// Fast non-blocking hot path: C DisplayServices brightness (~1 ms) + coalesced audio worker for
+/// volume/mute, emitting lightweight cached UI state so spinning the puck's bezel stays instant.
 pub fn apply_device_ctl(
     app: &AppHandle,
     st: &MacControlsHub,
@@ -367,7 +398,11 @@ pub fn apply_device_ctl(
             if let Ok(n) = val.parse::<u8>() {
                 let clamped = n.min(100);
                 if allow_host {
-                    let _ = macos_hw::set_volume(clamped);
+                    let (lock, cv) = &*st.audio_q;
+                    if let Ok(mut q) = lock.lock() {
+                        q.vol = Some(clamped);
+                        cv.notify_one();
+                    }
                 }
                 if let Ok(mut v) = st.last_volume.lock() {
                     *v = clamped;
@@ -377,20 +412,43 @@ pub fn apply_device_ctl(
         "mute" => {
             let m = val == "1" || val == "true";
             if allow_host {
-                let _ = macos_hw::set_muted(m);
+                let (lock, cv) = &*st.audio_q;
+                if let Ok(mut q) = lock.lock() {
+                    q.mute = Some(m);
+                    cv.notify_one();
+                }
             }
             st.last_muted.store(m, Ordering::SeqCst);
         }
         "media" => {
             if allow_host {
-                let _ = macos_hw::send_media_action(val);
+                let act = val.to_string();
+                std::thread::spawn(move || {
+                    let _ = macos_hw::send_media_action(&act);
+                });
             }
         }
         _ => {}
     }
-    let view = snapshot(st);
+    let bright = st.last_brightness.lock().ok().and_then(|g| *g);
+    let vol = st.last_volume.lock().map(|g| *g).unwrap_or(50);
+    let muted = st.last_muted.load(Ordering::SeqCst);
+    let view = MacControlsStateView {
+        supported_os: cfg!(target_os = "macos"),
+        brightness: bright,
+        brightness_supported: bright.is_some(),
+        volume: vol,
+        muted,
+        now_playing_title: String::new(),
+        now_playing_artist: String::new(),
+        now_playing_app: String::new(),
+        now_playing_playing: false,
+        app_switcher_enabled: st.app_switcher_enabled.load(Ordering::SeqCst),
+        apply_virtual_to_host: st.apply_virtual_to_host.load(Ordering::SeqCst),
+        running_apps: Vec::new(),
+    };
     let _ = app.emit("mac_controls", &view);
-    (view.brightness.unwrap_or(70), view.volume, view.muted)
+    (bright.unwrap_or(70), vol, muted)
 }
 
 pub fn send_media_key_for_remote(key: &str) -> Result<String, String> {

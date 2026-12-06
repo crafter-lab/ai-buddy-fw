@@ -3,6 +3,7 @@
  * while Desktop > Emparejar Mac is open. The key K is kept in NVS (namespace "ab_hub") and never logged. */
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -26,6 +27,9 @@ static int s_mode, s_we_enabled;
 /* 0.6.2-a: approval asks from the Mac, handed to the UI thread through a small mailbox (spinlock, no LVGL here) */
 static portMUX_TYPE s_ask_mux = portMUX_INITIALIZER_UNLOCKED;
 static ab_hub_ask_t s_ask_box; static volatile int s_ask_flag;
+/* 0.6.3-a: Mac brightness/volume/mute state received via @ctlstate (protected by s_ask_mux) */
+static ab_hub_ctl_t s_ctl_box = {72, 44, 0, 0};
+static volatile int s_ctl_dirty;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -95,6 +99,20 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         copy_kv(a.id, sizeof a.id, kv, n, "id");
         portENTER_CRITICAL(&s_ask_mux); s_ask_box = a; s_ask_flag = AB_HUB_ASK_CANCEL; portEXIT_CRITICAL(&s_ask_mux);
         ESP_LOGI(TAG, "ask cancelled by the Mac");
+        return;
+    }
+    if (!strcmp(type, "ctlstate")) {   /* 0.6.3-a: DialKit state sync from Mac (bright, vol, mute) */
+        const char *sb = ab_kv_get(kv, n, "bright"); if (!sb) { sb = ab_kv_get(kv, n, "b"); }
+        const char *sv = ab_kv_get(kv, n, "vol");    if (!sv) { sv = ab_kv_get(kv, n, "v"); }
+        const char *sm = ab_kv_get(kv, n, "mute");   if (!sm) { sm = ab_kv_get(kv, n, "m"); }
+        portENTER_CRITICAL(&s_ask_mux);
+        if (sb) { int v = atoi(sb); s_ctl_box.bright = v < 0 ? 0 : v > 100 ? 100 : v; }
+        if (sv) { int v = atoi(sv); s_ctl_box.vol = v < 0 ? 0 : v > 100 ? 100 : v; }
+        if (sm) { s_ctl_box.muted = atoi(sm) ? 1 : 0; }
+        s_ctl_box.valid = 1;
+        s_ctl_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "ctlstate rx bright=%d vol=%d mute=%d", s_ctl_box.bright, s_ctl_box.vol, s_ctl_box.muted);
         return;
     }
     if (!strcmp(type, "rc")) {   /* Control from the Mac: k = up..play_pause, optional t = target id */
@@ -189,6 +207,37 @@ static void op_answer(const char *id, int ok)
     xSemaphoreGive(s_mx);
     ESP_LOGI(TAG, "answer %s %s", ok ? "allow" : "deny", r == 0 ? "sent" : "NOT sent (no session)");
 }
+static int op_ctl_send(const char *kind, int val)
+{
+    if (!kind || !kind[0]) { return 0; }
+    if (!strcmp(kind, "mute")) { val = val ? 1 : 0; }
+    else { val = val < 0 ? 0 : val > 100 ? 100 : val; }
+    char vs[8]; snprintf(vs, sizeof vs, "%d", val);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "ctl", "k", kind, "v", vs, NULL) : -1;
+    xSemaphoreGive(s_mx);
+    if (r == 0) {
+        portENTER_CRITICAL(&s_ask_mux);
+        if (!strcmp(kind, "bright")) { s_ctl_box.bright = val; }
+        else if (!strcmp(kind, "vol")) { s_ctl_box.vol = val; }
+        else if (!strcmp(kind, "mute")) { s_ctl_box.muted = val; }
+        s_ctl_box.valid = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "ctl tx %s=%d ok", kind, val);
+        return 1;
+    }
+    ESP_LOGI(TAG, "ctl tx %s=%d skipped (no session)", kind, val);
+    return 0;
+}
+static int op_ctl_poll(ab_hub_ctl_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int d = s_ctl_dirty;
+    if (out) { *out = s_ctl_box; }
+    s_ctl_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return d;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -221,12 +270,12 @@ static void hub_task(void *arg)
 
 void ab_hub_register(void)
 {
-    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer };
+    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer, op_ctl_send, op_ctl_poll };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.2-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.3-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

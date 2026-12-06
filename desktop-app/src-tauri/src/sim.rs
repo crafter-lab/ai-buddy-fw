@@ -239,13 +239,13 @@ impl VirtualDevice {
                         }
                         let _ = self.link.send("hid", &[("k", &k), ("ok", "1")]);
                     } else if ty == "ctlstate" {
-                        if let Some(b) = kv.iter().find(|(a, _)| a == "b").and_then(|(_, v)| v.parse::<u8>().ok()) {
+                        if let Some(b) = kv.iter().find(|(a, _)| a == "bright" || a == "b").and_then(|(_, v)| v.parse::<u8>().ok()) {
                             self.snap.brightness = b.min(100);
                         }
-                        if let Some(v) = kv.iter().find(|(a, _)| a == "v").and_then(|(_, v)| v.parse::<u8>().ok()) {
+                        if let Some(v) = kv.iter().find(|(a, _)| a == "vol" || a == "v").and_then(|(_, v)| v.parse::<u8>().ok()) {
                             self.snap.volume = v.min(100);
                         }
-                        if let Some(m) = kv.iter().find(|(a, _)| a == "m").map(|(_, v)| v == "1") {
+                        if let Some(m) = kv.iter().find(|(a, _)| a == "mute" || a == "m").map(|(_, v)| v == "1") {
                             self.snap.muted = m;
                         }
                     } else if ty == "cfg_set" {
@@ -484,7 +484,7 @@ mod tests {
                 && kv.iter().any(|(k, v)| k == "k" && v == "vol")
                 && kv.iter().any(|(k, v)| k == "v" && v == "64")
         )));
-        mac.send("ctlstate", &[("b", "80"), ("v", "64"), ("m", "1")]).unwrap();
+        mac.send("ctlstate", &[("bright", "80"), ("vol", "64"), ("mute", "1")]).unwrap();
         pump_pair(&mut mac, &mut dev);
         assert_eq!(dev.snap.brightness, 80);
         assert_eq!(dev.snap.volume, 64);

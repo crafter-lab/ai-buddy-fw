@@ -21,6 +21,8 @@ typedef enum {
 /* 0.6.2-a: an approval request from the Mac (hub/PROTOCOL.md `ask`), short text only. */
 typedef struct { char id[17]; char agent[25]; char title[100]; char body[100]; } ab_hub_ask_t;
 enum { AB_HUB_ASK_NONE = 0, AB_HUB_ASK_NEW = 1, AB_HUB_ASK_CANCEL = 2 };
+/* 0.6.3-a: Mac brightness/volume/mute state pushed via `@ctlstate` (hub/PROTOCOL.md). */
+typedef struct { int bright; int vol; int muted; int valid; } ab_hub_ctl_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
@@ -29,6 +31,8 @@ typedef struct {
     int (*paired)(void);                  /* a Mac is remembered */
     int (*ask_poll)(ab_hub_ask_t *out);   /* 0.6.2-a, UI thread: AB_HUB_ASK_NEW (out filled), AB_HUB_ASK_CANCEL (out->id) or NONE */
     void (*answer)(const char *id, int ok);  /* 0.6.2-a: only from a physical tap on the device; ok 0 = denied / timed out */
+    int (*ctl_send)(const char *kind, int val); /* 0.6.3-a: DialKit -> Mac (`bright`/`vol` 0..100, `mute` 0/1); 1 = sent */
+    int (*ctl_poll)(ab_hub_ctl_t *out);   /* 0.6.3-a, UI thread: fills *out with latest cached ctlstate; returns 1 if changed */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

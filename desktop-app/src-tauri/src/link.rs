@@ -381,7 +381,7 @@ pub fn send_msg(app: &AppHandle, hub: &LinkHub, ty: &str, kv: &[(&str, &str)]) -
     Ok(())
 }
 
-/// Pushes current Mac brightness/volume/mute state to the connected device (`@ctlstate`).
+/// Pushes current Mac brightness/volume/mute state to the connected device (`@ctlstate`, hub/PROTOCOL.md).
 pub fn push_ctlstate(app: &AppHandle, hub: &LinkHub, bright: u8, vol: u8, mute: bool) -> Result<(), String> {
     if !session_is_up(hub) {
         return Ok(());
@@ -389,7 +389,7 @@ pub fn push_ctlstate(app: &AppHandle, hub: &LinkHub, bright: u8, vol: u8, mute: 
     let bs = bright.min(100).to_string();
     let vs = vol.min(100).to_string();
     let ms = if mute { "1" } else { "0" };
-    send_msg(app, hub, "ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)])
+    send_msg(app, hub, "ctlstate", &[("bright", &bs), ("vol", &vs), ("mute", ms)])
 }
 
 fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
@@ -518,7 +518,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     let bs = view.brightness.unwrap_or(70).to_string();
                     let vs = view.volume.to_string();
                     let ms = if view.muted { "1" } else { "0" };
-                    let _ = hub.link.lock().unwrap().send("ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)]);
+                    let _ = hub.link.lock().unwrap().send("ctlstate", &[("bright", &bs), ("vol", &vs), ("mute", ms)]);
                 }
                 status_dirty = true;
                 json!({"kind": "session", "up": true})
@@ -577,11 +577,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     let v = kv.iter().find(|(a, _)| a == "v").map(|(_, v)| v.as_str()).unwrap_or("");
                     if let Some(mc) = app.try_state::<crate::mac_controls::MacControlsState>() {
                         let from_virtual = hub.virtual_mode.load(Ordering::SeqCst);
-                        let (b, vol, m) = crate::mac_controls::apply_device_ctl(app, &mc, k, v, from_virtual);
-                        let bs = b.to_string();
-                        let vs = vol.to_string();
-                        let ms = if m { "1" } else { "0" };
-                        let _ = hub.link.lock().unwrap().send("ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)]);
+                        let _ = crate::mac_controls::apply_device_ctl(app, &mc, k, v, from_virtual);
                     }
                 } else if ty == "agent" {
                     let a = kv.iter().find(|(k, _)| k == "a").map(|(_, v)| v.as_str()).unwrap_or("");
