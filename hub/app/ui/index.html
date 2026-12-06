@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Buddy Hub</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="Secciones">
+    <div class="search">Buscar</div>
+    <button class="nav" data-v="estado" aria-current="page"><span class="chip">◉</span>Estado</button>
+    <button class="nav" data-v="emparejar"><span class="chip">⌁</span>Emparejar aparato</button>
+    <button class="nav" data-v="modulos"><span class="chip">▦</span>Módulos</button>
+    <button class="nav" data-v="mando"><span class="chip">✛</span>Mando HY300</button>
+    <h6>Hub</h6>
+    <button class="nav" data-v="ajustes"><span class="chip">⚙</span>Ajustes</button>
+    <div class="foot">AI Buddy Hub · <span id="ver">0.6.0-dev</span><br><span id="foot-link">Sin enlace</span></div>
+  </nav>
+  <main class="main">
+    <header class="titlebar"><h1 id="title">AI Buddy Hub · Mac</h1><span class="pill" id="pill"><i class="dot" id="pill-dot"></i><span id="pill-t">Sin enlace</span></span></header>
+
+    <section class="view on" id="v-estado">
+      <div class="group-t">Enlace con el aparato</div>
+      <div class="card">
+        <div class="row"><span class="lbl"><i class="dot" id="d-link"></i><span id="t-link">Sin enlace</span></span><span class="val" id="t-lat">Simulador 127.0.0.1:7421</span></div>
+        <div class="row"><span class="lbl">Batería del aparato · <span id="t-bat" style="color:var(--accent)">—</span></span><span class="bar"><i id="b-bat" style="width:0"></i></span></div>
+        <div class="row"><span class="lbl"><i class="dot" id="d-pair"></i><span id="t-pair">Sin emparejar</span></span><span class="val" id="t-peer">—</span></div>
+        <div class="row"><span class="lbl">Capa de contexto (#73)</span><span class="val">En pausa · Ej.</span></div>
+      </div>
+      <div class="btns"><button class="btn primary" id="b-connect">Conectar</button><button class="btn" id="b-hello">Reconectar</button></div>
+      <p class="note">El Hub solo consulta: ninguna acción externa corre sin un «Permitir» tocado en el aparato. Datos marcados Ej. son de ejemplo.</p>
+    </section>
+
+    <section class="view" id="v-emparejar">
+      <div class="seg" role="group"><button aria-pressed="true">Giro a números (SAS)</button><button aria-pressed="false" disabled title="Fase 2.0-b">Alternativa · Código QR</button></div>
+      <div class="card pair">
+        <div>
+          <div class="cap">Gira el aparato a estos 3 números y toca</div>
+          <div class="sas idle" id="sas"><span>––</span><span>––</span><span>––</span></div>
+          <div class="ex" id="sas-hint">Pulsa Emparejar con el aparato en Desktop › Emparejar</div>
+          <p class="note">Si los números coinciden en el Mac y en el aparato, nadie está en medio. Un número equivocado cancela el intento y la clave anterior sigue igual.</p>
+        </div>
+        <svg class="qr" viewBox="0 0 29 29" aria-label="QR de ejemplo" id="qr"></svg>
+      </div>
+      <div class="steps"><div class="step" id="st1">1. Enlace</div><div class="step" id="st2">2. SAS</div><div class="step" id="st3">3. Llavero OK</div></div>
+      <div class="btns"><button class="btn primary" id="b-pair">Emparejar</button><button class="btn" id="b-unpair">Olvidar aparato</button></div>
+    </section>
+
+    <section class="view" id="v-modulos">
+      <div class="group-t">Módulos del Hub · interruptores locales</div>
+      <div class="card" id="mods"></div>
+    </section>
+
+    <section class="view" id="v-mando">
+      <div class="group-t">Mando del proyector (BLE HID desde el aparato) · vista previa</div>
+      <div class="remote">
+        <div>
+          <div class="dpad">
+            <button class="u" data-k="up" aria-label="Arriba">▲</button><button class="l" data-k="left" aria-label="Izquierda">◀</button>
+            <button class="ok" data-k="ok">OK</button>
+            <button class="r" data-k="right" aria-label="Derecha">▶</button><button class="d" data-k="down" aria-label="Abajo">▼</button>
+          </div>
+          <div class="keys"><button class="btn" data-k="back">Atrás</button><button class="btn" data-k="home">Inicio</button><button class="btn" data-k="menu">Menú</button>
+            <button class="btn" data-k="vol_down">Vol −</button><button class="btn" data-k="mute">Silencio</button><button class="btn" data-k="vol_up">Vol +</button></div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="row"><span class="lbl">Proyector</span><span class="val">HY300 · Ej.</span></div>
+            <div class="row"><span class="lbl">Vía</span><span class="val">BLE HID (teclado + consumo + ratón)</span></div>
+            <div class="row"><span class="lbl">Encender</span><span class="val">Solo IR (módulo externo opcional)</span></div>
+          </div>
+          <div class="group-t">Eventos del aparato</div>
+          <div class="card log" id="log"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="v-ajustes">
+      <div class="group-t">Aparato</div>
+      <div class="card">
+        <div class="row"><span class="lbl">Transporte<span class="sub">BLE NUS en el aparato real; TCP local con el simulador</span></span><span class="val">Simulador</span></div>
+        <div class="row"><span class="lbl">Reconectar solo<span class="sub">tras caída, cada 5 s</span></span><input type="checkbox" class="sw" checked></div>
+        <div class="row"><span class="lbl">Avisar con batería baja<span class="sub">bajo 20 %</span></span><input type="checkbox" class="sw" checked></div>
+      </div>
+      <div class="group-t">Privacidad</div>
+      <div class="card">
+        <div class="row"><span class="lbl">Audio solo en este Mac</span><input type="checkbox" class="sw" checked></div>
+        <div class="row"><span class="lbl">Enviar títulos al aparato<span class="sub">nunca contenido de ventanas</span></span><input type="checkbox" class="sw"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
