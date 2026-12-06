@@ -20,7 +20,7 @@ int main(void)
     float m = p.mood; CHECK(ab_pp_caress(&p)); CHECK(p.mood > m); CHECK(!ab_pp_caress(&p));
     ab_pp_tick(&p, 700, false, 12); CHECK(ab_pp_caress(&p));
     ab_pp_tick(&p, 1000, true, 12); CHECK(p.asleep); CHECK(ab_pp_mood(&p) == AB_PP_SLEEP); CHECK(!ab_pp_feed(&p));
-    ab_pp_tick(&p, 1000, false, 2); CHECK(p.asleep);
+    ab_pp_tick(&p, 1000, false, 2); CHECK(!p.asleep); CHECK(ab_pp_feed(&p) || p.food >= 95.0f);   /* 0.6.0-e: night does not force sleep */
     ab_pp_tick(&p, 1000, false, 9); CHECK(!p.asleep);
     p.energy = 5; ab_pp_tick(&p, 3 * 3600000u, true, 9); CHECK(p.energy > 99.0f);
     for (int i = 0; i < 100; i++) { ab_pp_tick(&p, 3600000u, false, 12); }
@@ -36,6 +36,16 @@ int main(void)
     ab_pp_tick(&r, 3 * 3600000u, false, 12); CHECK(!r.nap && !r.asleep && r.energy > 99.0f);   /* rested: wakes by itself */
     ab_pp_nap(&r, true); CHECK(ab_pp_nap(&r, false) && !r.asleep);
     ab_pp_tick(&r, 1000, true, 12); CHECK(r.asleep && !ab_pp_nap(&r, false));   /* under the lock it stays asleep */
+    {   /* 0.6.0-e: office care: Orden drops with play/feed, recovers asleep; per-agent snapshot round trip with nap */
+        ab_pokepet_t o; ab_pp_init(&o, 0); ab_pp_tick(&o, 1000, false, 3);
+        float or0 = o.order; CHECK(ab_pp_play(&o) && o.order < or0);
+        o.food = 40; or0 = o.order; CHECK(ab_pp_feed(&o) && o.order < or0);
+        o.order = 20; ab_pp_tick(&o, 2000, false, 12); CHECK(ab_pp_mood(&o) == AB_PP_MESSY);
+        ab_pp_nap(&o, true); ab_pp_tick(&o, 3600000u, false, 12); CHECK(o.order > 30.0f);
+        ab_pokepet_t c; ab_pp_init(&c, 0); o.food = 42; o.energy = 77; o.mood = 13; o.order = 66;
+        ab_pp_unpack_care(&c, ab_pp_pack_care(&o)); CHECK(ab_pp_pct(c.food) == 42 && ab_pp_pct(c.energy) == 77 && ab_pp_pct(c.mood) == 13 && ab_pp_pct(c.order) == 66 && c.nap == o.nap);
+        ab_pp_unpack_care(&c, 0x123); CHECK(ab_pp_pct(c.order) == 66);
+    }
 
     /* world: no pack */
     CHECK(ab_world_office("claude") == NULL); CHECK(ab_world_hit_door(0, 100, 150) == -1);

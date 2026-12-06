@@ -235,7 +235,9 @@ static void anim_cb(lv_timer_t *t)
         const int bob = s_pp->asleep ? 0 : played ? (((lv_tick_get() / 200) & 1) ? -14 : 0) : (((lv_tick_get() / 600) & 1) ? -4 : 0);
         lv_obj_set_y(s_pp_pet, 196 - 84 + bob);
     } else if (s_scene == AB_WUI_OFFICE) {
-        const int bob = ((lv_tick_get() / 700) & 1) ? -2 : 0;
+        /* 0.6.0-e: the office pet follows its care state: still asleep, a hop after playing */
+        const bool asleep = s_pp && s_pp->asleep, played = s_pp && ab_pp_mood(s_pp) == AB_PP_PLAYED;
+        const int bob = asleep ? 0 : played ? (((lv_tick_get() / 200) & 1) ? -12 : 0) : (((lv_tick_get() / 700) & 1) ? -2 : 0);
         lv_obj_set_y(s_off_pet, 269 - 72 + bob);
     }
 }
@@ -252,7 +254,14 @@ static void show_only(ab_wui_scene_t sc)
     for (int i = 0; i < 4; i++) { hide(s_btn[i], !of); hide(s_stat_l[i], !(of && s_stats_on)); }
     for (int i = 0; i < 2; i++) { if (s_arrow[i]) { hide(s_arrow[i], !of); } }
     if (!of) { lv_anim_delete(s_view, NULL); lv_obj_set_style_translate_x(s_view, 0, 0); lv_anim_delete(s_off_pet, NULL); lv_obj_set_style_translate_x(s_off_pet, 0, 0); }
-    hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !pp); hide(s_pp_z, true); hide(s_pp_ball, !pp); hide(s_pp_moon, !pp);
+    hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !(pp || of)); hide(s_pp_z, true); hide(s_pp_ball, !(pp || of)); hide(s_pp_moon, !(pp || of));
+    if (of) {   /* 0.6.0-e: the care loop lives in the office: bowl right of the pet's feet, ball left, moon top-left */
+        lv_obj_set_pos(s_pp_bowl, C + 66, 326); lv_obj_set_pos(s_pp_ball, C - 118, 292); lv_obj_set_pos(s_pp_moon, C - 140, 140);
+        lv_obj_set_pos(s_pp_z, C + 58, 196);
+    } else if (pp) {
+        lv_obj_set_pos(s_pp_bowl, C + 84, 258); lv_obj_set_pos(s_pp_ball, C - 134, 238); lv_obj_set_pos(s_pp_moon, C + 88, 190);
+        lv_obj_set_pos(s_pp_z, C + 70, 120);
+    }
     hide(s_pp_arc, !pp);
     for (int i = 0; i < 4; i++) { hide(s_pp_chip[i], !pp); }
     hide(s_hint, sc == AB_WUI_OFFICE);
@@ -515,6 +524,7 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     if (img && s_obuf && ab_world_decode(img, s_obuf)) { view_up(s_obuf, 120, 120, 4, 0, 7); }
     else { view_fill(0x2124); lv_obj_invalidate(s_view); }
     if (idx != s_off_idx) { set_pet(s_off_pet, idx, 6, 144, &s_off_dsc); s_off_idx = idx; }
+    lv_obj_set_style_image_opa(s_off_pet, LV_OPA_COVER, 0);
     for (int i = 0; i < 4; i++) { s_off_stats[i] = stats ? stats[i] : 50; }
     office_stats_paint();
     place_title(pill, 75);
@@ -527,6 +537,27 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     hide(s_badge, !alert);
     lv_label_set_text(s_btn_l[1], initial ? initial : "");
     lv_obj_center(s_btn_l[1]);
+}
+void ab_wui_office_care(ab_pokepet_t *pp, const char *status)
+{
+    if (!s_root || s_scene != AB_WUI_OFFICE || !pp) { return; }
+    s_pp = pp;
+    s_off_stats[0] = ab_pp_pct(pp->food); s_off_stats[1] = ab_pp_pct(pp->mood);
+    s_off_stats[2] = ab_pp_pct(pp->energy); s_off_stats[3] = ab_pp_pct(pp->order);
+    office_stats_paint();
+    if (status && *status) {
+        hide(s_sub, false);
+        lv_label_set_text(s_sub, status);
+        lv_obj_update_layout(s_sub);
+        lv_obj_set_pos(s_sub, C - lv_obj_get_width(s_sub) / 2, 115 - lv_obj_get_height(s_sub) / 2);
+    }
+    hide(s_pp_z, !pp->asleep);
+    lv_obj_set_style_image_opa(s_off_pet, pp->asleep ? 150 : LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_pp_moon, lv_color_hex(pp->asleep ? s_acc : 0x2A2D33), 0);
+    lv_obj_set_style_border_width(s_pp_moon, pp->asleep ? 3 : 1, 0);
+    lv_obj_set_style_bg_opa(s_pp_ball, pp->asleep ? 110 : LV_OPA_COVER, 0);
+    lv_obj_move_foreground(s_pp_bowl); lv_obj_move_foreground(s_pp_ball); lv_obj_move_foreground(s_pp_moon); lv_obj_move_foreground(s_pp_z);
+    lv_obj_move_foreground(s_title);
 }
 void ab_wui_office_stats_toggle(void) { s_stats_on = !s_stats_on; office_stats_paint(); }
 int ab_wui_door_count(void) { return door_n(); }
@@ -631,6 +662,9 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         if (in_obj(s_btn[2], x, y, 6)) { return AB_WUI_ACT_TALK; }
         if (in_obj(s_btn[3], x, y, 6)) { return AB_WUI_ACT_APPROVE; }
         if (in_obj(s_badge, x, y, 6)) { return AB_WUI_ACT_APPROVE; }
+        if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }   /* 0.6.0-e: office care */
+        if (in_obj(s_pp_ball, x, y, 8)) { return AB_WUI_ACT_PLAY; }
+        if (in_obj(s_pp_moon, x, y, 8)) { return AB_WUI_ACT_NAP; }
         return AB_WUI_ACT_CARESS;
     case AB_WUI_POKEPET:
         if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }

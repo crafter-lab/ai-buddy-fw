@@ -40,6 +40,9 @@ const char *ab_wui_patio_door(int i);          /* pet id of door i, NULL */
  * (Comida, Ánimo, Energía, Orden), alert = pending approval badge, initial = letter on the agent button. */
 void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial);
 void ab_wui_office_stats_toggle(void);
+/* 0.6.0-e: the office's own pet care (bars Comida, Ánimo, Energía, Orden from pp; status in the sub pill; bowl, ball and
+ * moon in the room). Call after ab_wui_show_office and after every action / tick. */
+void ab_wui_office_care(ab_pokepet_t *pp, const char *status);
 int ab_wui_door_count(void);                   /* doors on the patio (16) */
 void ab_wui_office_slide(int d);              /* 0.6.0-b: quick ease-out slide after switching office, d = +1 next, -1 prev */
 
