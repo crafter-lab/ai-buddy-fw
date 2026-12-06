@@ -1,4 +1,5 @@
 mod hub;
+mod link;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -525,6 +526,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_blec::init())
         .manage(state)
+        .manage(link::new_state())
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -532,7 +534,15 @@ pub fn run() {
             stop_ble_client,
             set_autostart,
             notion_dry_run_preview,
-            open_logs_dir
+            open_logs_dir,
+            link::link_status,
+            link::link_connect_sim,
+            link::link_connect_ble,
+            link::link_disconnect,
+            link::link_pair,
+            link::link_hello,
+            link::link_unpair,
+            link::link_send_remote
         ]);
 
     #[cfg(desktop)]

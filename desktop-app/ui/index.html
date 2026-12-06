@@ -28,6 +28,13 @@
     li { margin: 2px 0; font-size: 12px; }
     pre { background: #0b0d11; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 11px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
     .mods { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .hidden { display: none !important; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .mt { margin-top: 8px; }
+    .sas { display: flex; gap: 10px; margin-top: 8px; }
+    .sas span { font: 600 28px ui-monospace, Menlo, monospace; background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-width: 64px; text-align: center; color: var(--accent); }
+    .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin-top: 8px; }
+    .pad button { height: 40px; font-size: 14px; }
   </style>
 </head>
 <body>
@@ -61,6 +68,39 @@
       </div>
     </div>
     <div class="muted" id="bleStatus" style="margin-top:6px;">Listo para emparejar</div>
+  </div>
+
+  <div class="card" id="linkCard">
+    <div class="row">
+      <strong>Aparato (enlace hub v1)</strong>
+      <span id="linkBadge" class="badge bad">Sin enlace</span>
+    </div>
+    <div class="muted" id="linkPair" style="margin-top:3px;">Sin emparejar</div>
+    <div class="btns">
+      <button id="btnLinkBle" class="primary">Conectar BLE</button>
+      <button id="btnLinkSim">Simulador</button>
+      <button id="btnLinkPair" disabled>Emparejar</button>
+      <button id="btnLinkOff" disabled>Desconectar</button>
+      <button id="btnLinkForget" disabled>Olvidar</button>
+    </div>
+    <div id="sasBox" class="hidden mt">
+      <div class="muted">Gira el bisel del AI Buddy hasta estos tres números y toca para confirmar:</div>
+      <div class="sas"><span id="sas0">--</span><span id="sas1">--</span><span id="sas2">--</span></div>
+    </div>
+    <div class="muted mt" id="linkStatus">En el aparato: Desktop › Emparejar Mac, luego Conectar.</div>
+  </div>
+
+  <div class="card" id="mandoCard">
+    <div class="row">
+      <strong>Mando HY300</strong>
+      <span class="muted">vía el aparato · sin verificar con el proyector</span>
+    </div>
+    <div class="pad">
+      <button data-k="home">⌂</button><button data-k="up">▲</button><button data-k="menu">☰</button>
+      <button data-k="left">◀</button><button data-k="ok">OK</button><button data-k="right">▶</button>
+      <button data-k="back">↩</button><button data-k="down">▼</button><button data-k="play_pause">⏯</button>
+      <button data-k="vol_down">−</button><button data-k="mute">Silencio</button><button data-k="vol_up">+</button>
+    </div>
   </div>
 
   <div class="card">
@@ -180,6 +220,44 @@
 
     refresh();
     setInterval(refresh, 4000);
+    // ---- hub link (0.6.1): connection, pairing (3 SAS numbers), Mando. Keys stay in Rust + Keychain.
+    const L = { conn: false, paired: false, up: false };
+    const $ = (id) => document.getElementById(id);
+    function renderLink(msg) {
+      $("linkBadge").textContent = L.up ? "Sesión OK" : L.conn ? "Conectado" : "Sin enlace";
+      $("linkBadge").className = "badge " + (L.up ? "ok" : L.conn ? "planned" : "bad");
+      $("linkPair").textContent = L.paired ? "Emparejado con este Mac (clave en el Llavero)" : "Sin emparejar";
+      $("btnLinkPair").disabled = !L.conn || L.paired;
+      $("btnLinkOff").disabled = !L.conn;
+      $("btnLinkForget").disabled = !L.paired;
+      document.querySelectorAll("#mandoCard button").forEach((b) => (b.disabled = !L.up));
+      if (msg) $("linkStatus").textContent = msg;
+    }
+    async function linkCall(cmd, args, busyMsg) {
+      if (!invoke) return;
+      if (busyMsg) renderLink(busyMsg);
+      try { await invoke(cmd, args || {}); } catch (e) { renderLink(String(e)); }
+      try { Object.assign(L, await invoke("link_status")); } catch (_) {}
+      renderLink();
+    }
+    $("btnLinkBle").onclick = () => linkCall("link_connect_ble", {}, "Buscando el AI Buddy…");
+    $("btnLinkSim").onclick = () => linkCall("link_connect_sim", { port: 7421 }, "Conectando al simulador…");
+    $("btnLinkPair").onclick = () => linkCall("link_pair", {}, "Emparejando…");
+    $("btnLinkOff").onclick = () => linkCall("link_disconnect");
+    $("btnLinkForget").onclick = () => { if (confirm("¿Olvidar el aparato en este Mac?")) linkCall("link_unpair", {}, "Emparejamiento borrado del Llavero."); };
+    document.querySelectorAll("#mandoCard button").forEach((b) => (b.onclick = () => linkCall("link_send_remote", { key: b.dataset.k })));
+    window.__TAURI__?.event?.listen("link", ({ payload: p }) => {
+      if (p.kind === "conn") { L.conn = p.on; if (!p.on) L.up = false; renderLink(p.on ? "Conectado (" + p.via + ")" : "Enlace cerrado"); }
+      else if (p.kind === "pairing") { L.paired = p.paired; renderLink(); }
+      else if (p.kind === "sas") { $("sasBox").classList.remove("hidden"); p.sas.forEach((n, i) => ($("sas" + i).textContent = String(n).padStart(2, "0"))); renderLink("Marca los números en el aparato"); }
+      else if (p.kind === "paired") { $("sasBox").classList.add("hidden"); L.paired = true; renderLink("¡Emparejado!"); }
+      else if (p.kind === "pair_failed") { $("sasBox").classList.add("hidden"); renderLink("No coincidieron los números; vuelve a intentarlo."); }
+      else if (p.kind === "session") { L.up = p.up; renderLink(p.up ? "Sesión autenticada" : p.why === "not_paired" ? "El aparato no conoce este Mac: empareja de nuevo." : "Sesión rechazada"); }
+      else if (p.kind === "msg" && p.ty === "pong") { renderLink("pong"); }
+    });
+    if (invoke) invoke("link_status").then((s) => { Object.assign(L, s); renderLink(); });
+    renderLink();
+
   </script>
 </body>
 </html>
