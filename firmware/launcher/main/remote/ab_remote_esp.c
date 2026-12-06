@@ -161,7 +161,7 @@ static void adv_start(void)
     f.uuids16 = &hid; f.num_uuids16 = 1; f.uuids16_is_complete = 1;
     if (ble_gap_adv_set_fields(&f) != 0) { ESP_LOGW(TAG, "adv fields failed"); return; }
     struct ble_hs_adv_fields r = {0};
-    static const char name[] = "AI Buddy Mando";
+    static const char name[] = "AI Buddy Control";
     r.name = (const uint8_t *)name; r.name_len = sizeof name - 1; r.name_is_complete = 1;
     ble_gap_adv_rsp_set_fields(&r);
     struct ble_gap_adv_params p = {0};
@@ -194,7 +194,7 @@ static void init_internal(void *arg)   /* on ab_flash (internal stack), same as 
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_svc_gap_init();
     ble_svc_gatt_init();
-    ble_svc_gap_device_name_set("AI Buddy Mando");
+    ble_svc_gap_device_name_set("AI Buddy Control");
     ble_svc_gap_device_appearance_set(0x03C0);
     int rc = ble_gatts_count_cfg(ab_remote_gatt_svcs);
     if (rc == 0) rc = ble_gatts_add_svcs(ab_remote_gatt_svcs);
@@ -210,7 +210,7 @@ static bool rmt_start(void)
         /* 0.6.2-a: only an Escuchar audio stream keeps Bluetooth. The hub link (advertising for the paired Mac, or its
          * control session) yields to Mando; the hub advertises again by itself when Mando is closed. */
         if (es.audio_subscribed) { ESP_LOGW(TAG, "Bluetooth busy (Escuchar audio stream)"); s_err = AB_RMT_BUSY; return false; }
-        if (es.connected || es.advertising) { ESP_LOGI(TAG, "Mando takes Bluetooth from the hub link (it comes back when Mando closes)"); }
+        if (es.connected || es.advertising) { ESP_LOGI(TAG, "Control takes Bluetooth from the hub link (it comes back when Control closes)"); }
         const bool en = ab_escuchar_ble_is_enabled();
         ab_escuchar_ble_teardown();   /* idle Escuchar stack: free it, Escuchar brings it back up when a session starts */
         ab_escuchar_ble_set_enabled(en);   /* teardown clears the flag (its RAM fallback); keep the user's choice */
@@ -269,7 +269,32 @@ static int rmt_gesture(int mode, int g)
     ESP_LOGI(TAG, "HID action %d (mode %d gesture %d)", (int)a, mode, g);
     return ab_remote_hid_action(a);
 }
-static const ab_remote_ops_t kOps = { rmt_start, rmt_stop, rmt_teardown, rmt_state, rmt_gesture, ab_remote_hid_mouse, ab_rc_accel };
+static size_t s_target_idx = 0;
+static size_t rmt_target_count(void) { return ab_rc_target_count(); }
+static const char *rmt_target_name(size_t idx)
+{
+    const ab_rc_target_t *t = ab_rc_target_at(idx);
+    return t ? t->name : "Control";
+}
+static size_t rmt_active_target(void) { return s_target_idx; }
+static bool rmt_select_target(const char *id)
+{
+    if (!id || !id[0]) return false;
+    for (size_t i = 0; i < ab_rc_target_count(); i++) {
+        const ab_rc_target_t *t = ab_rc_target_at(i);
+        if (t && strcmp(t->id, id) == 0) { s_target_idx = i; return true; }
+    }
+    return false;
+}
+static void rmt_next_target(void)
+{
+    const size_t n = ab_rc_target_count();
+    if (n > 1) { s_target_idx = (s_target_idx + 1) % n; }
+}
+static const ab_remote_ops_t kOps = {
+    rmt_start, rmt_stop, rmt_teardown, rmt_state, rmt_gesture, ab_remote_hid_mouse, ab_rc_accel,
+    rmt_target_count, rmt_target_name, rmt_active_target, rmt_select_target, rmt_next_target
+};
 void ab_remote_register(void) { ab_remote_set_ops(&kOps); }
 
 /* ---- IR (optional external LED module) ---- */

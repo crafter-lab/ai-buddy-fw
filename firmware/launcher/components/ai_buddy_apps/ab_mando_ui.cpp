@@ -1,4 +1,5 @@
 /* ai-buddy 0.6.0-d: Mando app (see ab_mando_ui.hpp). Own vector UI, sheet-09 palette (dark pads, accent ring). */
+#include <cstdio>
 #include <cstdlib>
 #include "lvgl.h"
 #include "esp_lib_utils.h"
@@ -64,9 +65,9 @@ static void paint_status()
     const ab_rmt_state_t st = s_ops && s_ops->state ? s_ops->state() : AB_RMT_ERROR;
     const char *t;
     uint32_t c = sys::accent();
-    if (!s_ops) { t = L("Mando no incluido en esta build", "Remote not in this build"); c = 0x9CA3AF; }
-    else if (st == AB_RMT_CONNECTED) { t = L("Conectado al proyector", "Connected to the projector"); }
-    else if (st == AB_RMT_ADV) { t = L("Empareja \"AI Buddy Mando\" en el proyector", "Pair \"AI Buddy Mando\" on the projector"); c = 0xFFB124; }
+    if (!s_ops) { t = L("Control no incluido en esta build", "Control not in this build"); c = 0x9CA3AF; }
+    else if (st == AB_RMT_CONNECTED) { t = L("Conectado al dispositivo", "Connected to device"); }
+    else if (st == AB_RMT_ADV) { t = L("Empareja \"AI Buddy Control\"", "Pair \"AI Buddy Control\""); c = 0xFFB124; }
     else if (st == AB_RMT_BUSY) { t = L("Bluetooth en uso por Escuchar", "Bluetooth busy (Escuchar)"); c = 0xFF508F; }
     else if (st == AB_RMT_ERROR) { t = L("Bluetooth no disponible", "Bluetooth unavailable"); c = 0xFF508F; }
     else { t = L("Bluetooth apagado", "Bluetooth off"); c = 0x9CA3AF; }
@@ -81,7 +82,11 @@ static void paint()
     static const int kRot[5] = {900, 900, 0, 0, 0};
     static const char *kV[5] = {"+", "-", LV_SYMBOL_PLAY, LV_SYMBOL_LIST, nullptr};
     const uint32_t acc = sys::accent();
-    lv_label_set_text(s_title, L("MANDO \xC2\xB7 HY300", "REMOTE \xC2\xB7 HY300"));
+    char hdr[48];
+    const char *tname = (s_ops && s_ops->target_name && s_ops->active_target) ? s_ops->target_name(s_ops->active_target()) : nullptr;
+    if (tname && tname[0]) { snprintf(hdr, sizeof hdr, "CONTROL \xC2\xB7 %s", tname); }
+    else { snprintf(hdr, sizeof hdr, "CONTROL"); }
+    lv_label_set_text(s_title, hdr);
     lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 56);
     for (int k = 0; k < 5; k++) {
         if (s_m == M_POINTER) { lv_obj_add_flag(s_key[k], LV_OBJ_FLAG_HIDDEN); continue; }
@@ -156,6 +161,12 @@ static void on_input(lv_event_t *e)
     }
     if (code != LV_EVENT_RELEASED || s_long) { return; }
     const int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
+    if (std::abs(dx) < 20 && std::abs(dy) < 20 && p.y >= 40 && p.y <= 82 && s_ops && s_ops->next_target && s_ops->target_count && s_ops->target_count() > 1) {
+        s_ops->next_target();
+        ab_sfx_play(AB_SFX_TICK);
+        paint();
+        return;
+    }
     for (int i = 0; i < 3; i++) {
         if (std::abs(dx) < 20 && std::abs(dy) < 20 && in_box(s_mode[i], p.x, p.y)) {
             s_m = i; ab_sfx_play(AB_SFX_TICK); ESP_UTILS_LOGI("mando: mode %d", i); paint(); return;

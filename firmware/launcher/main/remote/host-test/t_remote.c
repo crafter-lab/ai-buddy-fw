@@ -48,6 +48,9 @@ int main(void)
     uint16_t t[80]; int k = ab_rc_nec_timings(0xEB14FF00u, t, 80); long tot = 0; for (int i = 0; i < k; i++) tot += t[i];
     CHECK(k == 67 && t[0] == 9000 && t[2] == 560 && t[3] == 560 && t[2 + 2*8 + 1] == 1690, "NEC timings: header, 0 and 1 bits");
     CHECK(tot > 60000 && tot < 70000, "NEC frame ~67.5 ms");
+    CHECK(ab_rc_target_count() >= 2, "target device registry has >= 2 targets");
+    CHECK(ab_rc_target_find("hy300") != NULL && (ab_rc_target_find("hy300")->transports & AB_RC_XPORT_BLE_HID), "hy300 target registered");
+    CHECK(ab_rc_target_find("android_tv") != NULL && ab_rc_target_find("missing") == NULL, "android_tv target registered and unknown returns NULL");
     printf(fails ? "%d remote tests FAILED\n" : "all remote tests passed\n", fails);
     return fails != 0;
 }

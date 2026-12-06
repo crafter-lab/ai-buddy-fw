@@ -94,6 +94,23 @@ int ab_rc_accel(int d)
     return d < 0 ? -v : v;
 }
 
+/* Target device registry: device-agnostic list so new targets can be added without hardcoding one model. */
+static const ab_rc_target_t kTargets[] = {
+    { "hy300",      "HY300",      "projector", AB_RC_XPORT_BLE_HID | AB_RC_XPORT_IR_NEC, 0x00 },
+    { "android_tv", "Android TV", "tv_box",    AB_RC_XPORT_BLE_HID,                      0x00 },
+};
+
+size_t ab_rc_target_count(void) { return sizeof kTargets / sizeof kTargets[0]; }
+const ab_rc_target_t *ab_rc_target_at(size_t index) { return index < ab_rc_target_count() ? &kTargets[index] : NULL; }
+const ab_rc_target_t *ab_rc_target_find(const char *id)
+{
+    if (!id || !id[0]) return NULL;
+    for (size_t i = 0; i < ab_rc_target_count(); i++) {
+        if (strcmp(kTargets[i].id, id) == 0) return &kTargets[i];
+    }
+    return NULL;
+}
+
 /* HY300 stock IR remote, NEC address 0x00 (decoded as 0x..FF00). Source: irplus-codes issue #666 (decoded with an Arduino). */
 int ab_rc_ir_hy300(ab_rc_action_t a)
 {

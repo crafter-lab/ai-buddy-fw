@@ -50,6 +50,24 @@ ab_rc_action_t ab_rc_map(ab_rc_mode_t mode, int axis_vertical, ab_rc_gesture_t g
 /* Pointer acceleration for trackpad mode: finger delta in px per frame -> mouse counts (sign kept, gentle curve). */
 int ab_rc_accel(int d_px);
 
+/* ---- target device registry (English identifiers; extensible beyond a single projector) ---- */
+typedef enum {
+    AB_RC_XPORT_BLE_HID = 1 << 0,
+    AB_RC_XPORT_IR_NEC  = 1 << 1,
+} ab_rc_transport_t;
+
+typedef struct {
+    const char *id;         /* stable English key, e.g. "hy300", "android_tv" */
+    const char *name;       /* short display label that fits the round screen */
+    const char *category;   /* "projector", "tv_box", ... */
+    uint8_t transports;     /* bitmask of ab_rc_transport_t */
+    uint8_t ir_addr;        /* NEC address when AB_RC_XPORT_IR_NEC is set */
+} ab_rc_target_t;
+
+size_t ab_rc_target_count(void);
+const ab_rc_target_t *ab_rc_target_at(size_t index);
+const ab_rc_target_t *ab_rc_target_find(const char *id);
+
 /* ---- IR NEC ---- */
 /* NEC address/command for the HY300 stock remote, or -1 when the action has no IR code. */
 int ab_rc_ir_hy300(ab_rc_action_t a);

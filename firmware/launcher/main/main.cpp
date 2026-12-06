@@ -131,9 +131,9 @@ extern "C" void app_main(void)
     display_config.touch_flags.mirror_x = 1;
     display_config.touch_flags.mirror_y = 1;
 
-    /* 0.5.1: 2x20-row double draw buffers in internal DMA SRAM (37.3 KB fixed at boot; saves 7.5 KB internal DMA
-     * vs 24 rows so NimBLE startup transient min stays >= 45 KB while keeping CO5300 2-px alignment). */
-    constexpr uint16_t AB_DRAW_BUF_ROWS = 20;
+    /* 0.6.2-a: 2x16-row double draw buffers in internal DMA SRAM (29.8 KB fixed at boot; saves 7.5 KB internal DMA
+     * vs 20 rows so NimBLE reconnect-advertising startup transient min stays >= 40 KB floor while keeping CO5300 2-px alignment). */
+    constexpr uint16_t AB_DRAW_BUF_ROWS = 16;
     static_assert(AB_DRAW_BUF_ROWS >= 12 && (AB_DRAW_BUF_ROWS % 2) == 0, "even rows >= 12 to stay in DMA DRAM and match CO5300 alignment");
     ESP_UTILS_CHECK_ERROR_EXIT(esp_lv_adapter_init(&lv_adapter_config), "Init LVGL adapter failed");
     const bsp_display_config_t panel_bus_cfg = {

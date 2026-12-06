@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -96,14 +97,16 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         ESP_LOGI(TAG, "ask cancelled by the Mac");
         return;
     }
-    if (!strcmp(type, "rc")) {   /* Mando from the Mac: k = up..play_pause, same order as ab_rc_action_t from AB_RC_UP */
+    if (!strcmp(type, "rc")) {   /* Control from the Mac: k = up..play_pause, optional t = target id */
         static const char *const kKeys[] = {"up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"};
         const char *k = ab_kv_get(kv, n, "k");
+        const char *t = ab_kv_get(kv, n, "t");
         for (int i = 0; k && i < (int)(sizeof kKeys / sizeof kKeys[0]); i++) {
             if (!strcmp(k, kKeys[i])) {
                 const ab_remote_ops_t *ro = ab_remote_ops();
+                if (ro && t && ro->select_target) { ro->select_target(t); }
                 int sent = (ro && ro->gesture && ro->state && ro->state() == AB_RMT_CONNECTED) ? (ro->gesture(-1, i + 1) == 0) : 0;
-                ESP_LOGI(TAG, "rc %s -> %s", k, sent ? "projector" : "no projector link");
+                ESP_LOGI(TAG, "rc %s -> %s", k, sent ? "target" : "no target link");
                 break;
             }
         }
@@ -237,6 +240,7 @@ void ab_hub_register(void)
     memset(&st, 0, sizeof st);
     ab_escuchar_ble_set_hub(on_rx, on_conn);
     ab_hub_set_ops(&kOps);
-    xTaskCreate(hub_task, "ab_hub", 4096, NULL, 3, NULL);
+    /* 0.6.2-a heap floor: hub_task never accesses NVS/flash directly (BLE init goes through ab_flash), so its stack lives in PSRAM. */
+    xTaskCreatePinnedToCoreWithCaps(hub_task, "ab_hub", 4096, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "hub link v%d ready (%s)", AB_LINK_VERSION, s_l.paired ? "paired" : "not paired");
 }
