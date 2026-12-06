@@ -27,10 +27,26 @@ const OMI_SVC: Uuid = Uuid::from_u128(0x19b10000_e8f2_537e_4f6c_d104768a1214);
 enum Conn {
     Sim(TcpStream),
     Ble(String),
+    Virtual(std::sync::mpsc::Sender<crate::sim::SimCmd>),
 }
 pub struct LinkHub {
     link: Mutex<Link>,
     conn: Mutex<Option<Conn>>,
+    /// Stable Mac id loaded once at startup (reused by embedded virtual device without re-reading Keychain).
+    mac_id_str: String,
+    /// True while embedded `ab-sim` virtual mode is active (pauses real BLE supervisor and isolates real Keychain pairing).
+    virtual_mode: AtomicBool,
+    /// True when the user clicked "Simular caída" in Virtual mode.
+    virtual_dropped: AtomicBool,
+    /// Preserves the real Keychain pairing in memory while Virtual mode runs with an ephemeral key.
+    real_pairing_backup: Mutex<Option<Pairing>>,
+    /// Latest snapshot from the embedded virtual device.
+    virtual_snap: Arc<Mutex<crate::sim::SimSnapshot>>,
+    /// Last Control remoto key & target sent (shown on the circular device mirror in both Real and Virtual modes).
+    last_remote_key: Mutex<String>,
+    last_remote_target: Mutex<String>,
+    /// Remaining SAS confirmation attempts in the current pairing wizard session (starts at 3).
+    sas_attempts_left: AtomicU8,
     /// 0 idle, 1 pair1 sent (waiting for the device), 2 numbers shown (waiting for the dial), 3 finished.
     phase: AtomicU8,
     /// Bumped on every new connection, so old watchdogs stop.
@@ -165,10 +181,19 @@ fn save_pairing(p: &Option<Pairing>) -> bool {
 pub fn new_state(stopping: Arc<AtomicBool>) -> LinkState {
     let pairing = load_pairing();
     let has_pairing = pairing.is_some();
-    let link = Link::new(Role::Mac, &mac_id(), "Mac (AI Buddy)", env!("CARGO_PKG_VERSION"), pairing, os_rng());
+    let mid = mac_id();
+    let link = Link::new(Role::Mac, &mid, "Mac (AI Buddy)", env!("CARGO_PKG_VERSION"), pairing.clone(), os_rng());
     Arc::new(LinkHub {
         link: Mutex::new(link),
         conn: Mutex::new(None),
+        mac_id_str: mid,
+        virtual_mode: AtomicBool::new(false),
+        virtual_dropped: AtomicBool::new(false),
+        real_pairing_backup: Mutex::new(pairing),
+        virtual_snap: Arc::new(Mutex::new(crate::sim::SimSnapshot::default())),
+        last_remote_key: Mutex::new(String::new()),
+        last_remote_target: Mutex::new(String::new()),
+        sas_attempts_left: AtomicU8::new(3),
         phase: AtomicU8::new(0),
         epoch: AtomicU64::new(0),
         enc: AtomicBool::new(false),
@@ -270,9 +295,12 @@ fn compute_state(
 
 pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
     let l = hub.link.lock().unwrap();
+    let vmode = hub.virtual_mode.load(Ordering::SeqCst);
+    let vdrop = hub.virtual_dropped.load(Ordering::SeqCst);
     let via = match hub.conn.lock().unwrap().as_ref() {
         Some(Conn::Sim(_)) => "sim",
         Some(Conn::Ble(_)) => "ble",
+        Some(Conn::Virtual(_)) => if vdrop { "" } else { "virtual" },
         None => "",
     };
     let paired = l.pairing.is_some();
@@ -280,7 +308,11 @@ pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
     let conn = !via.is_empty();
     let manual = hub.manual_disconnect.load(Ordering::SeqCst);
     let connecting = hub.connecting.load(Ordering::SeqCst);
-    let reconnecting = paired && !up && !manual && (hub.reconnecting.load(Ordering::SeqCst) || connecting);
+    let reconnecting = if vmode {
+        vdrop
+    } else {
+        paired && !up && !manual && (hub.reconnecting.load(Ordering::SeqCst) || connecting)
+    };
     let fail_streak = hub.fail_streak.load(Ordering::SeqCst);
     let bat = hub.battery_pct.load(Ordering::SeqCst);
     let chg = hub.battery_chg.load(Ordering::SeqCst);
@@ -296,8 +328,14 @@ pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
     );
     let state = compute_state(paired, up, conn, connecting, reconnecting, manual, fail_streak, blocking_err);
     let compat = fw_compatible(&l.peer_fw);
+    let last_rk = hub.last_remote_key.lock().map(|g| g.clone()).unwrap_or_default();
+    let last_rt = hub.last_remote_target.lock().map(|g| g.clone()).unwrap_or_default();
+    let sim_snap = hub.virtual_snap.lock().map(|g| g.clone()).unwrap_or_default();
+    let sas_left = hub.sas_attempts_left.load(Ordering::SeqCst);
     json!({
         "kind": "status",
+        "mode": if vmode { "virtual" } else { "real" },
+        "virtual_dropped": vdrop,
         "state": state,
         "conn": conn,
         "via": via,
@@ -315,6 +353,10 @@ pub fn status_payload(hub: &LinkHub) -> serde_json::Value {
         "fw_compatible": compat,
         "last_error_code": err_code,
         "last_error_msg": err_msg,
+        "last_remote_key": last_rk,
+        "last_remote_target": last_rt,
+        "sas_attempts_left": sas_left,
+        "sim": sim_snap,
     })
 }
 
@@ -342,6 +384,12 @@ fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
             for l in lines {
                 llog(&format!("tx {} ({} B) via sim", first_token(&l), l.len()));
                 let _ = s.write_all(format!("{l}\n").as_bytes());
+            }
+        }
+        Some(Conn::Virtual(tx)) => {
+            for l in lines {
+                llog(&format!("tx {} ({} B) via virtual", first_token(&l), l.len()));
+                let _ = tx.send(crate::sim::SimCmd::NetLine(l));
             }
         }
         Some(Conn::Ble(addr)) => {
@@ -391,8 +439,16 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
             }
             Event::Paired => {
                 hub.phase.store(3, Ordering::SeqCst);
+                hub.sas_attempts_left.store(3, Ordering::SeqCst);
                 step(app, "sas", "ok", "El aparato confirmó los números (pair5 verificado)");
-                let ok = save_pairing(&pairing);
+                let ok = if hub.virtual_mode.load(Ordering::SeqCst) {
+                    true
+                } else {
+                    if let Ok(mut b) = hub.real_pairing_backup.lock() {
+                        *b = pairing.clone();
+                    }
+                    save_pairing(&pairing)
+                };
                 if ok {
                     step(app, "keychain", "ok", "Clave guardada en el Llavero de macOS");
                 } else {
@@ -406,15 +462,24 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
             }
             Event::PairFailed => {
                 hub.phase.store(3, Ordering::SeqCst);
+                let left = if why == "numbers" {
+                    let prev = hub.sas_attempts_left.load(Ordering::SeqCst);
+                    let next = prev.saturating_sub(1);
+                    hub.sas_attempts_left.store(next, Ordering::SeqCst);
+                    next
+                } else {
+                    hub.sas_attempts_left.load(Ordering::SeqCst)
+                };
                 let msg = match why.as_str() {
                     "not_pairing" => "El aparato no está en Desktop › Emparejar Mac. Ábrelo, déjalo abierto y pulsa Emparejar.".to_string(),
-                    "numbers" => "Los números que marcaste en el aparato no coinciden con los de aquí. Pulsa Emparejar y vuelve a marcarlos.".to_string(),
+                    "numbers" if left > 0 => format!("Los números no coinciden. Te quedan {left} intentos: pulsa «Pedir nuevos números» y vuelve a marcarlos."),
+                    "numbers" => "Los números fallaron 3 veces. Vuelve al paso 1 para abrir un nuevo emparejamiento.".to_string(),
                     other => format!("El emparejamiento falló ({other}). Pulsa Emparejar para reintentar."),
                 };
                 step(app, "sas", "fail", &msg);
                 fail(app, &msg);
                 status_dirty = true;
-                json!({"kind": "pair_failed", "why": why, "msg": msg})
+                json!({"kind": "pair_failed", "why": why, "msg": msg, "attempts_left": left})
             }
             Event::SessionUp => {
                 hub.was_up.store(true, Ordering::SeqCst);
@@ -581,6 +646,202 @@ fn on_lost(app: &AppHandle, hub: &LinkHub) {
 #[tauri::command]
 pub fn link_status(hub: State<LinkState>) -> serde_json::Value {
     status_payload(&hub)
+}
+
+/// Switches between Real hardware mode (BLE NUS + real Keychain pairing) and embedded Virtual mode
+/// (`ab-sim` running in-process over an in-memory channel with an ephemeral RAM key).
+/// Real Keychain pairing is never modified or deleted when toggling Virtual mode.
+#[tauri::command]
+pub async fn link_set_mode(
+    app: AppHandle,
+    hub: State<'_, LinkState>,
+    mode: String,
+) -> Result<serde_json::Value, String> {
+    let want_virtual = match mode.as_str() {
+        "virtual" => true,
+        "real" => false,
+        _ => return Err("Modo inválido (usa 'real' o 'virtual').".into()),
+    };
+    let already_virtual = hub.virtual_mode.load(Ordering::SeqCst);
+    if want_virtual == already_virtual {
+        return Ok(status_payload(&hub));
+    }
+
+    if want_virtual {
+        llog("mode: switching to embedded virtual ab-sim");
+        hub.virtual_mode.store(true, Ordering::SeqCst);
+        hub.virtual_dropped.store(false, Ordering::SeqCst);
+        hub.reconnecting.store(false, Ordering::SeqCst);
+        hub.fail_streak.store(0, Ordering::SeqCst);
+        clear_error(&hub);
+
+        // Disconnect any live BLE/TCP transport cleanly without firing a link_lost notification.
+        let was_ble = matches!(hub.conn.lock().unwrap().as_ref(), Some(Conn::Ble(_)));
+        hub.was_up.store(false, Ordering::SeqCst);
+        *hub.conn.lock().unwrap() = None;
+        if was_ble {
+            if let Ok(h) = tauri_plugin_blec::get_handler() {
+                let _ = h.disconnect().await;
+            }
+        }
+        if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
+            crate::approve::on_link_lost(&app, &st);
+        }
+
+        // Preserve real Keychain pairing in memory and install an isolated ephemeral RAM pairing.
+        let mut eph_key = [0u8; 32];
+        let _ = getrandom::getrandom(&mut eph_key);
+        {
+            let mut l = hub.link.lock().unwrap();
+            let real_p = l.pairing.clone();
+            if let Ok(mut b) = hub.real_pairing_backup.lock() {
+                *b = real_p;
+            }
+            l.disconnected();
+            l.pairing = Some(Pairing {
+                peer_id: crate::sim::SIM_DEV_ID.into(),
+                peer_name: "AI Buddy (virtual)".into(),
+                key: eph_key,
+            });
+        }
+
+        let hub_out = Arc::clone(&hub);
+        let app_out = app.clone();
+        let app_snap = app.clone();
+        let hub_drop = Arc::clone(&hub);
+        let app_drop = app.clone();
+        let tx = crate::sim::spawn_virtual_device(
+            hub.mac_id_str.clone(),
+            eph_key,
+            Arc::clone(&hub.virtual_snap),
+            move |line| {
+                let hub_c = Arc::clone(&hub_out);
+                let app_c = app_out.clone();
+                tauri::async_runtime::spawn(async move {
+                    if !hub_c.virtual_mode.load(Ordering::SeqCst)
+                        || hub_c.virtual_dropped.load(Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                    hub_c.link.lock().unwrap().feed(format!("{line}\n").as_bytes());
+                    pump(&app_c, &hub_c);
+                });
+            },
+            move |snap| {
+                let _ = app_snap.emit("sim", snap);
+            },
+            move |dropped| {
+                let hub_c = Arc::clone(&hub_drop);
+                let app_c = app_drop.clone();
+                tauri::async_runtime::spawn(async move {
+                    if !hub_c.virtual_mode.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    hub_c.virtual_dropped.store(dropped, Ordering::SeqCst);
+                    if dropped {
+                        hub_c.was_up.store(false, Ordering::SeqCst);
+                        hub_c.link.lock().unwrap().disconnected();
+                        if let Some(st) = app_c.try_state::<crate::approve::ApproveState>() {
+                            crate::approve::on_link_lost(&app_c, &st);
+                        }
+                        emit_status(&app_c, &hub_c);
+                    } else {
+                        hub_c.link.lock().unwrap().disconnected();
+                        hub_c.link.lock().unwrap().mac_hello();
+                        emit_status(&app_c, &hub_c);
+                        pump(&app_c, &hub_c);
+                    }
+                });
+            },
+        );
+
+        *hub.conn.lock().unwrap() = Some(Conn::Virtual(tx));
+        on_connected(&app, &hub, "virtual");
+        Ok(status_payload(&hub))
+    } else {
+        llog("mode: switching back to Real hardware mode");
+        if let Some(Conn::Virtual(tx)) = hub.conn.lock().unwrap().take() {
+            let _ = tx.send(crate::sim::SimCmd::Stop);
+        }
+        hub.virtual_mode.store(false, Ordering::SeqCst);
+        hub.virtual_dropped.store(false, Ordering::SeqCst);
+        hub.was_up.store(false, Ordering::SeqCst);
+        hub.battery_pct.store(-1, Ordering::SeqCst);
+        hub.battery_chg.store(false, Ordering::SeqCst);
+        hub.fail_streak.store(0, Ordering::SeqCst);
+        clear_error(&hub);
+
+        if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
+            crate::approve::on_link_lost(&app, &st);
+        }
+
+        let restored = hub
+            .real_pairing_backup
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .or_else(load_pairing);
+        let has_real = restored.is_some();
+        {
+            let mut l = hub.link.lock().unwrap();
+            l.disconnected();
+            l.peer_fw.clear();
+            l.pairing = restored;
+        }
+        let manual = hub.manual_disconnect.load(Ordering::SeqCst);
+        hub.reconnecting.store(has_real && !manual, Ordering::SeqCst);
+        emit_status(&app, &hub);
+        Ok(status_payload(&hub))
+    }
+}
+
+/// Sends a virtual device tap (Allow) or turn-back+tap (Deny) ONLY when embedded Virtual mode is active.
+/// Strictly rejects calls in Real mode so allowing real hardware prompts remains physical-tap-only.
+#[tauri::command]
+pub fn sim_answer(hub: State<'_, LinkState>, allow: bool) -> Result<(), String> {
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        return Err("Solo disponible en modo Virtual (ab-sim). En modo Real solo el toque físico en el AI Buddy responde.".into());
+    }
+    let g = hub.conn.lock().unwrap();
+    let Some(Conn::Virtual(tx)) = g.as_ref() else {
+        return Err("El simulador embebido no está conectado.".into());
+    };
+    tx.send(crate::sim::SimCmd::Answer(allow))
+        .map_err(|_| "No pude enviar la acción al simulador embebido.".to_string())
+}
+
+#[tauri::command]
+pub fn sim_set_battery(hub: State<'_, LinkState>, pct: u8, charging: bool) -> Result<(), String> {
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        return Err("Cambia al modo Virtual (ab-sim) para simular batería.".into());
+    }
+    let g = hub.conn.lock().unwrap();
+    let Some(Conn::Virtual(tx)) = g.as_ref() else {
+        return Err("El simulador embebido no está conectado.".into());
+    };
+    tx.send(crate::sim::SimCmd::SetBattery(pct.min(100), charging))
+        .map_err(|_| "No pude actualizar la batería simulada.".to_string())
+}
+
+#[tauri::command]
+pub fn sim_toggle_drop(hub: State<'_, LinkState>) -> Result<bool, String> {
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        return Err("Cambia al modo Virtual (ab-sim) para simular desconexión.".into());
+    }
+    let currently_dropped = hub.virtual_dropped.load(Ordering::SeqCst);
+    let next_drop = !currently_dropped;
+    let g = hub.conn.lock().unwrap();
+    let Some(Conn::Virtual(tx)) = g.as_ref() else {
+        return Err("El simulador embebido no está conectado.".into());
+    };
+    let cmd = if next_drop {
+        crate::sim::SimCmd::DisconnectLink
+    } else {
+        crate::sim::SimCmd::ReconnectLink
+    };
+    tx.send(cmd)
+        .map_err(|_| "No pude cambiar el estado de enlace del simulador.".to_string())?;
+    Ok(next_drop)
 }
 
 #[tauri::command]
@@ -856,6 +1117,10 @@ pub fn start_supervisor(app: AppHandle, hub: Arc<LinkHub>, stopping: Arc<AtomicB
         let mut backoff: u64 = 5;
         let mut saw_up = false;
         while !stopping.load(Ordering::SeqCst) {
+            if hub.virtual_mode.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
             let (paired, connected, up, manual, busy) = {
                 let l = hub.link.lock().unwrap();
                 (
@@ -994,8 +1259,14 @@ pub fn link_unpair(app: AppHandle, hub: State<LinkState>) {
     hub.reconnecting.store(false, Ordering::SeqCst);
     hub.needs_repair_sent.store(false, Ordering::SeqCst);
     hub.fail_streak.store(0, Ordering::SeqCst);
+    hub.sas_attempts_left.store(3, Ordering::SeqCst);
     clear_error(&hub);
-    hub.link.lock().unwrap().unpair();
+    if let Ok(mut b) = hub.real_pairing_backup.lock() {
+        *b = None;
+    }
+    if !hub.virtual_mode.load(Ordering::SeqCst) {
+        hub.link.lock().unwrap().unpair();
+    }
     save_pairing(&None);
     let _ = app.emit("link", json!({"kind": "pairing", "paired": false}));
     emit_status(&app, &hub);
@@ -1009,11 +1280,18 @@ pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String, targ
         return Err("tecla desconocida".into());
     }
     let clean_target = target.filter(|t| !t.is_empty() && t.len() <= 24 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    if let Ok(mut rk) = hub.last_remote_key.lock() {
+        *rk = key.clone();
+    }
+    if let Ok(mut rt) = hub.last_remote_target.lock() {
+        *rt = clean_target.clone().unwrap_or_else(|| "hy300".into());
+    }
     if let Some(ref tid) = clean_target {
         hub.link.lock().unwrap().send("rc", &[("k", &key), ("t", tid)]).map_err(|e| e.to_string())?;
     } else {
         hub.link.lock().unwrap().send("rc", &[("k", &key)]).map_err(|e| e.to_string())?;
     }
+    emit_status(&app, &hub);
     pump(&app, &hub);
     Ok(())
 }

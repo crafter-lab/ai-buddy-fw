@@ -4,6 +4,7 @@ mod hub;
 mod link;
 mod notify;
 mod platform;
+mod sim;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -562,6 +563,10 @@ pub fn run() {
             notion_dry_run_preview,
             open_logs_dir,
             link::link_status,
+            link::link_set_mode,
+            link::sim_answer,
+            link::sim_set_battery,
+            link::sim_toggle_drop,
             link::link_connect_sim,
             link::link_connect_ble,
             link::link_reconnect_now,

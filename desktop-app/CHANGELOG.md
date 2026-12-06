@@ -1,6 +1,14 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.4.1`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.4.2`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.4.2] - 2026-12-06
+- **Simulador / Espejo `ab-sim` embebido con selector `Real | Virtual (ab-sim)` (`sim.rs`, `link.rs`, vista Dispositivo):**
+  - Vista circular nativa del aparato dentro de la pestaña **Dispositivo** con selector segmentado **Real** / **Virtual (ab-sim)**.
+  - En modo **Real**, espeja en vivo el enlace Bluetooth, batería, carga, última tecla de **Control remoto** y cualquier tarjeta `¿Permitir?` pendiente (solo lectura; en modo Real únicamente el toque físico en el aparato puede permitir).
+  - En modo **Virtual (ab-sim)**, ejecuta `ab_link::Link` (`Role::Dev`) en un hilo Rust en memoria (sin puertos TCP externos ni terminales) con clave efímera en RAM que deja **intacto el emparejamiento real en el Llavero**. Permite disparar tarjetas de prueba `¿Permitir?`, simular toque Permitir / girar atrás Denegar (con rechazo estricto de `sim_answer` en modo Real), mover la batería virtual (5 % a 100 % y USB-C para probar batería baja) y simular caída/reconexión de enlace.
+- **Contador de 3 intentos de SAS en el asistente:** muestra `Intentos disponibles: N de 3` durante el paso 3 del emparejado.
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a`.
 
 ## [0.4.1] - 2026-12-06
 - **Llavero de macOS sin re-prompts en cada recompilación (`platform.rs`):** `secret_get`, `secret_set` y `secret_del` delegan la lectura/escritura del Llavero en `/usr/bin/security` (binario del sistema firmado por Apple cuya firma no cambia al recompilar la app) usando modo interactivo por `stdin` (`-i`, nunca `argv` ni disco) y `-T /usr/bin/security`, con migración automática única para ítems heredados. También se añade soporte opcional en `scripts/install-mac.sh` para firmar con una identidad local (`AI_BUDDY_SIGN_IDENTITY` o certificado `"AI Buddy Local Dev"`).

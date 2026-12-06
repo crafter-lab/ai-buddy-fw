@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.4.1) · Frontend Controller
+/* AI Buddy Desktop App (0.4.2) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -34,7 +34,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.4.1",
+      app_version: "0.4.2",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -48,6 +48,8 @@
       sessions: [],
     },
     link: {
+      mode: "real",
+      virtual_dropped: false,
       state: "unpaired",
       conn: false,
       via: "",
@@ -65,6 +67,20 @@
       fw_compatible: null,
       last_error_code: null,
       last_error_msg: null,
+      last_remote_key: "",
+      last_remote_target: "",
+      sas_attempts_left: 3,
+      sim: {
+        active: false,
+        connected: false,
+        fw: "0.6.2-a",
+        battery: 84,
+        charging: false,
+        screen: "idle",
+        active_ask: null,
+        last_remote_key: "",
+        last_remote_target: "",
+      },
     },
     approve: {
       listening: false,
@@ -313,12 +329,16 @@
     const A = appState.approve;
 
     let heroText = "Sin emparejar";
+    const isVirtual = L.mode === "virtual";
+    $("heroName").textContent = isVirtual ? "AI Buddy virtual (ab-sim)" : "AI Buddy de escritorio";
     if (L.state === "connected") {
-      heroText = (L.via === "sim" ? "Conectado al simulador local" : "Conectado por Bluetooth") + " · reconexión automática activa";
+      heroText = isVirtual
+        ? "Simulador embebido activo en memoria · clave real intacta"
+        : (L.via === "sim" ? "Conectado al simulador local" : "Conectado por Bluetooth") + " · reconexión automática activa";
     } else if (L.state === "searching") {
       heroText = "Buscando tu AI Buddy por Bluetooth...";
     } else if (L.state === "reconnecting") {
-      heroText = "Reconectando automáticamente en segundo plano...";
+      heroText = isVirtual ? "Enlace virtual en pausa (caída simulada)" : "Reconectando automáticamente en segundo plano...";
     } else if (L.state === "far") {
       heroText = "Aparato fuera de alcance · reintentando en silencio";
     } else if (L.state === "error") {
@@ -377,6 +397,91 @@
       ? "fw " + L.peer_fw + (L.fw_compatible === false ? " (actualizar)" : " compatible")
       : "fw mínimo " + (L.min_fw || "0.6.2-a");
     $("devFootCompat").textContent = "App v" + S.app_version + " · " + compatNote;
+
+    renderMirrorCard();
+  }
+
+  /* ---- Render: Embedded Mirror / Virtual ab-sim (0.4.2) ---- */
+  function renderMirrorCard() {
+    const L = appState.link;
+    const A = appState.approve;
+    const isVirtual = L.mode === "virtual";
+    const sim = L.sim || {};
+
+    $("btnModeReal").classList.toggle("active", !isVirtual);
+    $("btnModeReal").setAttribute("aria-selected", String(!isVirtual));
+    $("btnModeVirtual").classList.toggle("active", isVirtual);
+    $("btnModeVirtual").setAttribute("aria-selected", String(isVirtual));
+
+    $("mirrorRealPanel").classList.toggle("hidden", isVirtual);
+    $("mirrorVirtualPanel").classList.toggle("hidden", !isVirtual);
+
+    const activeAsk = isVirtual ? sim.active_ask || A.pending : A.pending;
+    const bezel = $("mirrorBezel");
+    const screen = $("mirrorScreen");
+    bezel.className = "puck-bezel" + (activeAsk ? " ring-ask" : isVirtual ? " ring-virtual" : "");
+    screen.classList.toggle("dim", !L.up);
+
+    const batEl = $("mirrorScrBat");
+    const hasBat = typeof L.battery === "number" && L.battery >= 0;
+    batEl.className = "puck-scr-bat mono" + (L.low_battery ? " low" : L.charging ? " chg" : "");
+    batEl.textContent = hasBat ? L.battery + "%" + (L.charging ? " USB" : "") : "--";
+
+    const idleBox = $("mirrorScrIdle");
+    const askBox = $("mirrorScrAsk");
+    if (activeAsk && L.up) {
+      idleBox.classList.add("hidden");
+      askBox.classList.remove("hidden");
+      $("mirrorScrAskTitle").textContent = activeAsk.title || "Solicitud pendiente";
+    } else {
+      askBox.classList.add("hidden");
+      idleBox.classList.remove("hidden");
+      const cap = $("mirrorScrCaption");
+      if (L.up) {
+        if (L.last_remote_key) {
+          cap.textContent = "Control: " + L.last_remote_key;
+        } else {
+          cap.textContent = isVirtual ? "Virtual · listo" : "Enlazado";
+        }
+      } else if (isVirtual && L.virtual_dropped) {
+        cap.textContent = "Caída simulada";
+      } else if (L.state === "reconnecting" || L.state === "searching") {
+        cap.textContent = "Buscando...";
+      } else if (L.state === "far") {
+        cap.textContent = "Aparato lejos";
+      } else {
+        cap.textContent = "Sin enlace";
+      }
+    }
+
+    $("mirrorScrFoot").textContent = L.peer_fw
+      ? (isVirtual ? "sim " : "fw ") + L.peer_fw
+      : isVirtual
+        ? "ab-sim"
+        : "fw --";
+
+    const rk = L.last_remote_key
+      ? L.last_remote_key + (L.last_remote_target ? " (" + L.last_remote_target + ")" : "")
+      : "Ninguna";
+    $("mirrorLastRemote").textContent = rk;
+
+    if (isVirtual) {
+      const hasVirtualAsk = !!(sim.active_ask && L.up);
+      $("btnSimTestAsk").disabled = !L.up;
+      $("btnSimAllow").disabled = !hasVirtualAsk;
+      $("btnSimDeny").disabled = !hasVirtualAsk;
+      const batVal = typeof sim.battery === "number" ? sim.battery : (hasBat ? L.battery : 84);
+      $("simBatSlider").value = String(batVal);
+      $("simBatVal").textContent = batVal + " %";
+      $("btnSimCharge").textContent = sim.charging ? "USB-C: Sí" : "USB-C: No";
+      $("btnSimDrop").textContent = L.virtual_dropped ? "Reconectar virtual" : "Simular caída";
+    }
+
+    const attemptsEl = $("wizSasAttempts");
+    if (attemptsEl) {
+      const left = typeof L.sas_attempts_left === "number" ? L.sas_attempts_left : 3;
+      attemptsEl.textContent = "Intentos disponibles: " + left + " de 3";
+    }
   }
 
   /* ---- Render: Control remoto ---- */
@@ -750,6 +855,64 @@
       setView("settings", { openAdvanced: true });
     });
 
+    /* Real / Virtual (ab-sim) toggle & virtual device controls (0.4.2) */
+    const switchMode = async (mode) => {
+      if (!invoke) return;
+      try {
+        const st = await invoke("link_set_mode", { mode });
+        Object.assign(appState.link, st);
+        renderAll();
+      } catch (err) {
+        $("heroSub").textContent = String(err);
+      }
+    };
+    $("btnModeReal").addEventListener("click", () => switchMode("real"));
+    $("btnModeVirtual").addEventListener("click", () => switchMode("virtual"));
+    $("btnQuickVirtual").addEventListener("click", () => switchMode("virtual"));
+
+    $("btnSimTestAsk").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("approve_send_test");
+        refreshApprove();
+      } catch (_) {}
+    });
+    $("btnSimAllow").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("sim_answer", { allow: true });
+      } catch (_) {}
+    });
+    $("btnSimDeny").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("sim_answer", { allow: false });
+      } catch (_) {}
+    });
+    $("simBatSlider").addEventListener("input", async (e) => {
+      const pct = Number(e.target.value);
+      $("simBatVal").textContent = pct + " %";
+      if (!invoke) return;
+      const chg = !!(appState.link.sim && appState.link.sim.charging);
+      try {
+        await invoke("sim_set_battery", { pct, charging: chg });
+      } catch (_) {}
+    });
+    $("btnSimCharge").addEventListener("click", async () => {
+      if (!invoke) return;
+      const pct = Number($("simBatSlider").value) || 84;
+      const nextChg = !(appState.link.sim && appState.link.sim.charging);
+      try {
+        await invoke("sim_set_battery", { pct, charging: nextChg });
+      } catch (_) {}
+    });
+    $("btnSimDrop").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        await invoke("sim_toggle_drop");
+      } catch (_) {}
+    });
+
     /* Autostart toggles */
     ["devAutostart", "setAutostart", "wizAutostart"].forEach((id) => {
       $(id).addEventListener("change", (e) => setAutostart(e.target.checked));
@@ -957,7 +1120,11 @@
         }
         renderAll();
       } else if (p.kind === "pair_failed") {
+        if (typeof p.attempts_left === "number") {
+          appState.link.sas_attempts_left = p.attempts_left;
+        }
         setWizardError(p.msg || "No se completó el emparejamiento.");
+        renderMirrorCard();
       } else if (p.kind === "error") {
         setWizardError(p.msg || "Ocurrió un error en el enlace.");
       } else if (p.kind === "conn") {
@@ -968,6 +1135,12 @@
         appState.link.up = !!p.up;
         renderAll();
       }
+    });
+
+    listen("sim", ({ payload }) => {
+      if (!payload) return;
+      appState.link.sim = payload;
+      renderMirrorCard();
     });
 
     listen("approve", ({ payload }) => {

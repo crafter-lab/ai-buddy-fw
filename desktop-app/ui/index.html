@@ -69,7 +69,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.4.1</div>
+        <div id="sidebarAppVer">AI Buddy v0.4.2</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -79,7 +79,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.1</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.4.2</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -178,6 +178,7 @@
                 <span class="sas-tile" id="wizSas1">--</span>
                 <span class="sas-tile" id="wizSas2">--</span>
               </div>
+              <div class="row-sub sas-attempts-note" id="wizSasAttempts">Intentos disponibles: 3 de 3</div>
               <ul class="check-list" id="wizStepList3"></ul>
               <div class="wizard-err hidden" id="wizErr3"></div>
               <div class="wizard-actions">
@@ -227,7 +228,7 @@
                 <span class="puck-eye"></span>
               </div>
               <div>
-                <div class="hero-name">AI Buddy de escritorio</div>
+                <div class="hero-name" id="heroName">AI Buddy de escritorio</div>
                 <div class="hero-sub" id="heroSub">Comprobando enlace con el aparato...</div>
               </div>
             </div>
@@ -237,6 +238,80 @@
                 <rect class="bat-track" x="0" y="0" width="72" height="6" rx="3" />
                 <rect class="bat-fill" id="heroBatFill" x="0" y="0" width="0" height="6" rx="3" />
               </svg>
+            </div>
+          </div>
+
+          <!-- EMBEDDED MIRROR / AB-SIM DEVICE VIEW (0.4.2) -->
+          <div class="mirror-head">
+            <h2 class="section-heading">Vista del aparato</h2>
+            <div class="segmented" role="tablist" aria-label="Modo del aparato">
+              <button class="seg-btn active" id="btnModeReal" type="button" role="tab" aria-selected="true">Real</button>
+              <button class="seg-btn" id="btnModeVirtual" type="button" role="tab" aria-selected="false">Virtual (ab-sim)</button>
+            </div>
+          </div>
+
+          <div class="group mirror-card">
+            <div class="mirror-stage">
+              <div class="puck-bezel" id="mirrorBezel" aria-label="Pantalla circular del AI Buddy">
+                <div class="puck-screen" id="mirrorScreen">
+                  <div class="puck-scr-bat mono" id="mirrorScrBat">--</div>
+                  <div class="puck-scr-idle" id="mirrorScrIdle">
+                    <div class="puck-scr-eyes">
+                      <span class="puck-scr-eye"></span>
+                      <span class="puck-scr-eye"></span>
+                    </div>
+                    <div class="puck-scr-caption" id="mirrorScrCaption">Sin enlace</div>
+                  </div>
+                  <div class="puck-scr-ask hidden" id="mirrorScrAsk">
+                    <div class="puck-scr-ask-hdr">¿Permitir?</div>
+                    <div class="puck-scr-ask-title" id="mirrorScrAskTitle"></div>
+                    <div class="puck-scr-ask-hint">toca · gira atrás</div>
+                  </div>
+                  <div class="puck-scr-foot mono" id="mirrorScrFoot">fw --</div>
+                </div>
+              </div>
+
+              <div class="mirror-panel">
+                <div id="mirrorRealPanel">
+                  <div class="row-title" id="mirrorRealTitle">Espejo de estado (aparato físico)</div>
+                  <div class="row-sub" id="mirrorRealDesc">Refleja en vivo el enlace Bluetooth, batería, última tecla de Control remoto y solicitudes de Claude Code.</div>
+                  <div class="mirror-meta-list">
+                    <div class="mirror-meta-item">
+                      <span class="row-sub">Última tecla remota</span>
+                      <span class="mono status-text" id="mirrorLastRemote">Ninguna</span>
+                    </div>
+                    <div class="mirror-meta-item">
+                      <span class="row-sub">Simulador sin hardware</span>
+                      <button class="btn" id="btnQuickVirtual" type="button">Probar en modo Virtual</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="mirrorVirtualPanel" class="hidden">
+                  <div class="row-title">Simulador ab-sim embebido (sin puertos)</div>
+                  <div class="row-sub">Habla protocolo hub link v1 real en memoria. Tu clave real del Llavero queda intacta.</div>
+
+                  <div class="sim-controls">
+                    <div class="sim-row">
+                      <span class="row-sub">Tarjeta ¿Permitir?</span>
+                      <div class="row-actions">
+                        <button class="btn" id="btnSimTestAsk" type="button">Probar tarjeta</button>
+                        <button class="btn btn-primary" id="btnSimAllow" type="button" disabled>Tocar: Permitir</button>
+                        <button class="btn btn-danger" id="btnSimDeny" type="button" disabled>Girar atrás: Denegar</button>
+                      </div>
+                    </div>
+
+                    <div class="sim-row">
+                      <span class="row-sub">Batería (<span class="mono" id="simBatVal">84 %</span>)</span>
+                      <div class="row-actions sim-bat-controls">
+                        <input class="sim-slider" id="simBatSlider" type="range" min="5" max="100" value="84" aria-label="Batería simulada" />
+                        <button class="btn" id="btnSimCharge" type="button">USB-C: No</button>
+                        <button class="btn" id="btnSimDrop" type="button">Simular caída</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -285,19 +360,19 @@
             </div>
           </div>
 
-          <h2 class="section-heading">Próxima ola (con firmware)</h2>
+          <h2 class="section-heading">Siguiente en el roadmap</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">Brillo y volumen (DialKit) · Uso de agentes</div>
-                <div class="row-sub">Ajustes remotos, Alarma, Meta Muse y PokePET</div>
+                <div class="row-title">0.5.0 Controles del Mac (DialKit) · 0.6.0 Agentes y PokePET</div>
+                <div class="row-sub">Brillo y volumen del Mac, túnel LAN, 16 agentes con sprites propios (incl. Meta Muse) y ajustes remotos.</div>
               </div>
-              <span class="tag">Ola B</span>
+              <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.4.1 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.4.2 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -485,7 +560,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.4.1</span>
+              <span class="mono status-text" id="setAppVer">v0.4.2</span>
             </div>
 
             <div class="row">
