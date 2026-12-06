@@ -14,3 +14,26 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
 3. Before replacing the installed app: copy it to `~/build/ai-buddy-private/app-backup-<date>/`; do not touch its app data or
    other Keychain items.
 4. `hub/app` stays in the tree as reference until the merge lands, then is removed in a normal commit.
+
+## Done in 0.6.1 (2026-12-06)
+
+- `desktop-app/src-tauri/src/link.rs` is the hub link, Mac role (`ab-link` from `hub/link`). Two transports: BLE Nordic UART
+  to the real device (through the same `tauri-plugin-blec` handler the app already had) and TCP to the simulator
+  (`hub/sim`, `127.0.0.1:7421`, a client connection; the app listens on nothing). Commands: `link_status`,
+  `link_connect_ble`, `link_connect_sim`, `link_disconnect`, `link_pair`, `link_hello`, `link_unpair`, `link_send_remote`.
+- Keychain: generic passwords under service `com.aibuddy.hub.link`, accounts `mac-id` (random id of this Mac) and
+  `device-pairing` (peer id + K). K never reaches the web view, the logs or a file. "Olvidar" deletes that item only.
+- UI: cards "Aparato (enlace hub v1)" (connect, pair, the 3 numbers to dial, forget) and "Mando HY300" (12 keys sent as
+  `rc k=...`; the device forwards them to the projector over its own BLE HID link when Mando is connected).
+- Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1.
+- Installed over `~/Applications/AI Buddy.app` after a backup in `~/build/ai-buddy-private/app-backup-2026-12-06/`.
+  Rollback: quit the app, `ditto` the backup back.
+- Note: the window CSP blocks inline `style=""` attributes (Tauri adds nonces), so new markup uses classes.
+
+### Pairing with the device (firmware 0.6.1, `AB_HUB_LINK` on)
+1. On the device: Desktop › Emparejar Mac. It advertises "AI Buddy" and accepts `pair1` only on that screen.
+2. In the app: "Conectar BLE". macOS asks for the 6-digit Bluetooth PIN the first time; the device shows it on the
+   pairing screen (Escuchar's BLE security: LE Secure Connections with passkey).
+3. "Emparejar": the app shows 3 numbers (0..59). Turn the bezel to each one and tap; after the third tap the device checks
+   them. Green "Emparejado con el Mac" = K saved on both sides; the app then opens the session (`hello`/`auth`).
+This needs a person at the device (dial + taps), by design.
