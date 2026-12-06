@@ -1,8 +1,6 @@
-# Remote (Mando): the AI Buddy as a remote for the HY300 projector
+# Control (device-agnostic remote control)
 
-Status (0.6.0-d, 2026-12-06): **in the firmware build** (`AB_REMOTE` ON by default; size +~11 KB, boot heap unchanged because
-BLE only starts while the Mando app is open). Ring > Desktop > **Mando HY300**. **HY300 Bluetooth HID support is UNVERIFIED**:
-nothing here has been tested against a real HY300; only the projector can tell whether it pairs (see sources below).
+Status (0.6.2-a, 2026-12-06): **in the firmware build** (`AB_REMOTE` ON by default; BLE HID only starts while Control is open). Ring > Desktop > **Control** (UI default code `control`; alternate labels `remotes` = "Mandos" and `remote_control` = "Control remoto" tracked for Ignacio's final choice). Backed by an extensible target device registry (`ab_rc_target_t` in `ab_remote.h` / `ab_remote.c`, English identifiers: `hy300`, `android_tv`, ready for additional devices). **HY300 hardware test is BLOCKED** (external projector not connected at the Mac; opening Control to verify Bluetooth handoff with the Hub does not require the projector).
 
 ## What the projector accepts (sources, read 2026-12-05)
 - Stock remote on HY300 and most HY300 Pro: **infrared**, NEC, address 0x00; Pro+/Ultra ship a Bluetooth air-mouse remote
@@ -34,11 +32,12 @@ leaves apps; latency; IR range and angle from the LED module; coexistence with t
 
 ## Integration as shipped (0.6.0-d)
 - Own NimBLE host in `ab_remote_esp.c` (not shared with the Escuchar/Hub server, so `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` stays 1):
-  HID 0x1812 + Battery 0x180F + Device Information 0x180A (PnP ID), name "AI Buddy Mando", appearance 0x03C0 (Generic HID),
-  Just Works + bonding + LE Secure Connections (a projector has no keyboard for a passkey).
-- One owner of the radio at a time: opening Mando tears down an *idle* Escuchar stack (refused while Escuchar advertises or is
-  connected; status "Bluetooth en uso"); Escuchar tears the remote stack down before its own init (`ab_remote_hook.h`).
-  So the Hub/Escuchar link is never broken by the remote; it is just paused while Mando is open.
+  HID 0x1812 + Battery 0x180F + Device Information 0x180A (PnP ID), name "AI Buddy Control", appearance 0x03C0 (Generic HID),
+  Just Works + bonding + LE Secure Connections.
+- One owner of the radio at a time: opening Control yields the idle/connected hub link (refused only while an Escuchar audio
+  stream is active); when Control closes, `hub_task` resumes reconnect advertising automatically.
+- Target registry (`ab_rc_target_count` / `ab_rc_target_at` / `ab_rc_target_find`): active target shown in the header (`CONTROL · <target>`),
+  tapping the header cycles targets, and the Hub can pass optional `t=<target_id>` on `@rc`.
 - RAM: start refused below 40 KB + 16 KB internal free; the serial log prints `BLE HID up: int free A -> B, min C`.
 - UI (`components/ai_buddy_apps/ab_mando_ui.cpp`): Flechas (D-pad + OK), Volumen (+/−, play/pause, menu, mute), Puntero
   (trackpad: drag = mouse, tap = click). Everywhere: swipe right = Back, hold = Home. Exit: left-edge back or PWR.
