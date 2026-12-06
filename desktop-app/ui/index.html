@@ -53,6 +53,16 @@
           <span class="nav-label">Agentes y Patio</span>
         </button>
 
+        <button class="nav-item" data-view="apps_mcp" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="6" rx="1.5" />
+            <rect x="11" y="3" width="6" height="6" rx="1.5" />
+            <rect x="3" y="11" width="6" height="6" rx="1.5" />
+            <rect x="11" y="11" width="6" height="6" rx="1.5" />
+          </svg>
+          <span class="nav-label">Apps y MCP</span>
+        </button>
+
         <button class="nav-item" data-view="approvals" type="button">
           <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M10 2.5L16.5 5.2V9.8C16.5 13.7 13.7 16.6 10 17.8C6.3 16.6 3.5 13.7 3.5 9.8V5.2L10 2.5Z" stroke-linejoin="round" />
@@ -91,7 +101,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.8.0</div>
+        <div id="sidebarAppVer">AI Buddy v0.9.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -101,7 +111,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.8.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.9.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -470,15 +480,15 @@
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">0.9.0 Apps Túnel y MCP Apps · 1.0.0 App Store y Actualizador seguro</div>
-                <div class="row-sub">Terminal, Lector, Chat/Beeper, Home Automation, pasarela MCP (0 tokens en aparato) y actualizador 0x410000.</div>
+                <div class="row-title">1.0.0 App Store firmado, Actualizador seguro 0x410000 y Juegos WS</div>
+                <div class="row-sub">Verificación ECDSA P-256, actualización segura del aparato y puente opcional para Pong, Tilt-a-Tron y Radar del Dragón.</div>
               </div>
               <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.8.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.9.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -835,6 +845,71 @@
             <div class="empty-row">Cargando sesiones locales...</div>
           </div>
           <pre class="code-preview hidden" id="dryRunOut"></pre>
+
+          <h2 class="section-heading">Diccionario de nombres propios (#31)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Términos de transcripción</div>
+                <div class="row-sub">Se aplican al limpiar transcripciones locales de Escuchar.</div>
+              </div>
+              <div class="row-actions">
+                <input class="qr-input" id="dictTermInput" type="text" placeholder="Ej. Meta Muse" autocomplete="off" aria-label="Nuevo término" />
+                <button class="btn" id="btnDictAdd" type="button">Añadir</button>
+              </div>
+            </div>
+            <div class="modules-wrap" id="escucharDictWrap"></div>
+          </div>
+        </section>
+
+        <!-- SECTION 2D: APPS TÚNEL Y MCP APPS (0.9.0) -->
+        <section class="view hidden" id="view-apps_mcp" aria-label="Apps y MCP">
+          <h2 class="section-heading">Apps Túnel · Terminal 32x16 y Lector (#30, #53)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Terminal segura (grilla 32x16)</div>
+                <div class="row-sub">Formatea salida limpia para la pantalla circular del aparato.</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="btnTermDate" type="button">date</button>
+                <button class="btn" id="btnTermUptime" type="button">uptime</button>
+                <button class="btn" id="btnTermUname" type="button">uname</button>
+              </div>
+            </div>
+            <pre class="code-preview" id="tunnelTermOut"></pre>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Lector paginado (#33)</div>
+                <div class="row-sub" id="tunnelReaderMeta">Texto limpio · 1 página</div>
+              </div>
+              <div class="row-actions">
+                <input class="qr-input" id="readerBodyInput" type="text" placeholder="Pega texto para paginar al aparato..." aria-label="Texto para lector" />
+                <button class="btn" id="btnReaderLoad" type="button">Paginar</button>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="section-heading">Chat / Beeper (#32) y Home Automation (#85) · Toque físico obligatorio</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Borrador Chat / Beeper</div>
+                <div class="row-sub" id="chatQueueSub">Nunca envía desde el Mac: exige toque físico firmado (answer ok=1) en el AI Buddy.</div>
+              </div>
+              <div class="row-actions">
+                <input class="text-input" id="chatRecipInput" type="text" placeholder="Destinatario" aria-label="Destinatario" />
+                <input class="qr-input" id="chatMsgInput" type="text" placeholder="Mensaje borrador..." aria-label="Mensaje borrador" />
+                <button class="btn btn-primary" id="btnChatQueue" type="button">Pedir toque físico</button>
+              </div>
+            </div>
+            <div id="homeDevicesList"></div>
+            <div id="physicalActionsList"></div>
+          </div>
+
+          <h2 class="section-heading">Pasarela MCP Apps · Maritime y Composio (#34, #36, #55 · 0 tokens en aparato)</h2>
+          <div class="group" id="mcpConnectorsList"></div>
         </section>
 
         <!-- SECTION 5: NOTIFICACIONES -->
@@ -929,7 +1004,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.8.0</span>
+              <span class="mono status-text" id="setAppVer">v0.9.0</span>
             </div>
 
             <div class="row">

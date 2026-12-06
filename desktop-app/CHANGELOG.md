@@ -1,6 +1,13 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.8.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.9.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.9.0] - 2026-12-06
+- **Apps Túnel (Fase 5 · `#30`, `#53`, `#84`, `#33`, `#32`, `#54`, `#85`, `tunnel_apps.rs`):** nueva sección **Apps y MCP** con motor de **Terminal segura 32x16**, **Lector paginado**, cola de borradores **Chat / Beeper** y controles **Home Automation**. Toda acción externa o sensible (enviar mensaje Beeper, accionar cerradura) exige `answer ok=1` firmado por toque físico en el AI Buddy (nunca ejecutable desde el Mac).
+- **Pasarela MCP Apps (Fase 6 · `#34`, `#36`, `#55`, `mcp_apps.rs`):** registro Maritime y Composio para los 7 conectores aprobados (`Google Workspace`, `Notion`, `Granola`, `Fathom`, `Firecrawl`, `Exa`, `GitHub`) con **0 tokens enviados al aparato** (solo resumen `@mcp on=...`).
+- **Escuchar (`#31`):** diccionario persistente de nombres propios (`~/.aibuddy/mcp-apps.json`) editable desde la vista **Escuchar** y publicación en Notion mantenida en dry-run por defecto con confirmación explícita.
+- **Módulos del Hub (`hub.rs`):** `Terminal`, `Lector`, `Beeper`, `IoT / Home Assistant`, `MCP Gateway` y `Panel de uso` promovidos a activos.
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (confirmaciones físicas funcionan ya hoy con `0.6.2-a` y `ab-sim`; vistas de túnel completas en firmware `>= 0.7.0`).
 
 ## [0.8.0] - 2026-12-06
 - **Tailscale (`#83`, `tailscale.rs`):** lector local de `tailscale status --json` (solo lectura, 0 llaves en el aparato) que muestra estado de tailnet, IP Tailscale y pares en línea en **Ajustes**, y empuja el resumen `@net ts=on|off peers=<n>` al aparato.

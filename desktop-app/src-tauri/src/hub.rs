@@ -128,7 +128,7 @@ impl HubModule for PlannedModule {
         ModuleStatus {
             id: self.id.into(),
             name: self.name.into(),
-            state: "planned".into(),
+            state: "ready".into(),
             summary: self.summary.into(),
             metrics: json!({}),
         }

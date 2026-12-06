@@ -10,12 +10,14 @@ mod island;
 mod lan;
 mod link;
 mod mac_controls;
+mod mcp_apps;
 mod notify;
 mod platform;
 mod pointer;
 mod qr_pair;
 mod sim;
 mod tailscale;
+mod tunnel_apps;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -566,6 +568,8 @@ pub fn run() {
     let ai_envs_state = ai_envs::new_state();
     let escuchar_rust_state = escuchar_rust::new_state(sessions_for_rust);
     let escuchar_rust_for_setup = Arc::clone(&escuchar_rust_state);
+    let tunnel_apps_state = tunnel_apps::new_state();
+    let mcp_apps_state = mcp_apps::new_state();
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -584,6 +588,8 @@ pub fn run() {
         .manage(island_state)
         .manage(ai_envs_state)
         .manage(escuchar_rust_state)
+        .manage(tunnel_apps_state)
+        .manage(mcp_apps_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -646,6 +652,15 @@ pub fn run() {
             ai_envs::ai_envs_get,
             ai_envs::ai_envs_check,
             escuchar_rust::escuchar_rust_status,
+            tunnel_apps::tunnel_apps_get,
+            tunnel_apps::tunnel_terminal_run,
+            tunnel_apps::tunnel_reader_load,
+            tunnel_apps::tunnel_chat_queue_draft,
+            tunnel_apps::tunnel_home_toggle,
+            mcp_apps::mcp_apps_get,
+            mcp_apps::mcp_connector_toggle,
+            mcp_apps::escuchar_dict_add,
+            mcp_apps::escuchar_dict_remove,
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,

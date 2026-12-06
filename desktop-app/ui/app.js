@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.8.0) · Frontend Controller
+/* AI Buddy Desktop App (0.9.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -14,6 +14,7 @@
     remote_control: "Control remoto",
     mac_controls: "Controles del Mac",
     agents: "Agentes y Patio",
+    apps_mcp: "Apps y MCP",
     approvals: "Aprobaciones",
     listen: "Escuchar",
     notifications: "Notificaciones",
@@ -36,7 +37,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.8.0",
+      app_version: "0.9.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -165,6 +166,8 @@
     tailscale: { installed: false, running: false, backend_state: "", host_name: "", tailscale_ip: "", peers_online: 0, peers_total: 0, note: "" },
     aiEnvs: [],
     escucharRust: { running: false, port: 0, engine: "rust-native", ingested_sessions: 0 },
+    tunnelApps: { terminal_lines: [], reader_title: "", reader_pages: [], reader_page_idx: 0, home_devices: [], actions: [] },
+    mcpApps: { connectors: [], dictionary: [], notion_dry_run_default: true },
     wizardSteps: {},
   };
 
@@ -889,34 +892,141 @@
     const sessions = S.sessions || [];
     if (!sessions.length) {
       list.innerHTML = '<div class="empty-row">Aún no hay sesiones locales guardadas.</div>';
-      return;
+    } else {
+      list.innerHTML = "";
+      for (const s of sessions) {
+        const div = document.createElement("div");
+        div.className = "session-item";
+        const bullets = (s.puntos_clave || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
+        div.innerHTML = `
+          <div class="session-head">
+            <div class="row-title">${escapeHtml(s.title)}</div>
+            <span class="row-sub mono">${Math.round(s.duration_sec || 0)} s · ${escapeHtml(s.status)}</span>
+          </div>
+          <div class="row-sub mono">${escapeHtml(s.session_id)} · ${escapeHtml(s.metodo)}</div>
+          ${bullets ? `<ul class="session-bullets">${bullets}</ul>` : ""}
+        `;
+        if (s.has_notion_payload) {
+          const wrap = document.createElement("div");
+          wrap.className = "session-actions";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn";
+          btn.textContent = "Ver payload dry-run Notion";
+          btn.addEventListener("click", () => previewDryRun(s.session_id));
+          wrap.appendChild(btn);
+          div.appendChild(wrap);
+        }
+        list.appendChild(div);
+      }
     }
 
-    list.innerHTML = "";
-    for (const s of sessions) {
-      const div = document.createElement("div");
-      div.className = "session-item";
-      const bullets = (s.puntos_clave || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
-      div.innerHTML = `
-        <div class="session-head">
-          <div class="row-title">${escapeHtml(s.title)}</div>
-          <span class="row-sub mono">${Math.round(s.duration_sec || 0)} s · ${escapeHtml(s.status)}</span>
-        </div>
-        <div class="row-sub mono">${escapeHtml(s.session_id)} · ${escapeHtml(s.metodo)}</div>
-        ${bullets ? `<ul class="session-bullets">${bullets}</ul>` : ""}
-      `;
-      if (s.has_notion_payload) {
-        const wrap = document.createElement("div");
-        wrap.className = "session-actions";
+    const dictWrap = $("escucharDictWrap");
+    if (dictWrap) {
+      dictWrap.innerHTML = "";
+      for (const term of appState.mcpApps.dictionary || []) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "btn";
-        btn.textContent = "Ver payload dry-run Notion";
-        btn.addEventListener("click", () => previewDryRun(s.session_id));
-        wrap.appendChild(btn);
-        div.appendChild(wrap);
+        btn.className = "tag";
+        btn.textContent = term + " x";
+        btn.title = "Quitar del diccionario";
+        btn.addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.mcpApps, await invoke("escuchar_dict_remove", { term }));
+            renderListenView();
+          } catch (_) {}
+        });
+        dictWrap.appendChild(btn);
       }
-      list.appendChild(div);
+    }
+  }
+
+  /* ---- Render: Apps Túnel y MCP Apps (0.9.0) ---- */
+  function renderAppsMcpView() {
+    const T = appState.tunnelApps;
+    const M = appState.mcpApps;
+    const termOut = $("tunnelTermOut");
+    if (termOut) termOut.textContent = (T.terminal_lines || []).join("\n");
+    const readerMeta = $("tunnelReaderMeta");
+    if (readerMeta) {
+      const n = (T.reader_pages || []).length;
+      const preview = (T.reader_pages && T.reader_pages[0]) ? " · " + T.reader_pages[0].slice(0, 60) : "";
+      readerMeta.textContent = (T.reader_title || "Lector") + " · " + n + " pág." + preview;
+    }
+
+    const homeList = $("homeDevicesList");
+    if (homeList) {
+      homeList.innerHTML = "";
+      for (const d of T.home_devices || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(d.name)}</div>
+            <div class="row-sub">${d.sensitive ? "Acción sensible · exige toque físico en el aparato" : "Control local rápido"}</div>
+          </div>
+          <div class="row-actions">
+            <span class="tag ${d.on ? "ok" : ""}">${d.on ? "Activo" : "Apagado"}</span>
+            <button class="btn" type="button">${d.sensitive ? "Pedir toque" : "Alternar"}</button>
+          </div>
+        `;
+        row.querySelector("button").addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.tunnelApps, await invoke("tunnel_home_toggle", { deviceId: d.id }));
+            renderAppsMcpView();
+          } catch (err) {
+            $("chatQueueSub").textContent = String(err);
+          }
+        });
+        homeList.appendChild(row);
+      }
+    }
+
+    const actList = $("physicalActionsList");
+    if (actList) {
+      actList.innerHTML = "";
+      for (const a of (T.actions || []).slice(0, 4)) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const cls = a.status === "approved" ? "ok" : a.status === "denied" ? "danger" : "warn";
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(a.summary)}</div>
+            <div class="row-sub mono">${escapeHtml(a.ask_id)} · ${escapeHtml(a.kind)}</div>
+          </div>
+          <span class="tag ${cls}">${escapeHtml(a.status)}</span>
+        `;
+        actList.appendChild(row);
+      }
+    }
+
+    const mcpList = $("mcpConnectorsList");
+    if (mcpList) {
+      mcpList.innerHTML = "";
+      for (const c of M.connectors || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(c.name)} <span class="tag">${escapeHtml(c.gateway)}</span></div>
+            <div class="row-sub">${escapeHtml(c.note)}</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" ${c.enabled ? "checked" : ""} />
+            <span class="switch-track"></span>
+          </label>
+        `;
+        row.querySelector("input").addEventListener("change", async (e) => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.mcpApps, await invoke("mcp_connector_toggle", { connectorId: c.id, enabled: e.target.checked }));
+            renderAppsMcpView();
+          } catch (_) {}
+        });
+        mcpList.appendChild(row);
+      }
     }
   }
 
@@ -1008,6 +1118,7 @@
     renderControlView();
     renderMacControlsView();
     renderAgentsView();
+    renderAppsMcpView();
     renderApprovalsView();
     renderListenView();
     renderNotificationsView();
@@ -1125,6 +1236,12 @@
     try {
       const er = await invoke("escuchar_rust_status");
       Object.assign(appState.escucharRust, er);
+    } catch (_) {}
+    try {
+      Object.assign(appState.tunnelApps, await invoke("tunnel_apps_get"));
+    } catch (_) {}
+    try {
+      Object.assign(appState.mcpApps, await invoke("mcp_apps_get"));
     } catch (_) {}
     renderAll();
   }
@@ -1414,6 +1531,50 @@
       try {
         appState.aiEnvs = await invoke("ai_envs_check");
         renderSettingsView();
+      } catch (_) {}
+    });
+
+    /* Apps Túnel, MCP & Escuchar Dictionary (0.9.0) */
+    const runTerm = async (preset) => {
+      if (!invoke) return;
+      try {
+        Object.assign(appState.tunnelApps, await invoke("tunnel_terminal_run", { preset }));
+        renderAppsMcpView();
+      } catch (_) {}
+    };
+    $("btnTermDate").addEventListener("click", () => runTerm("date"));
+    $("btnTermUptime").addEventListener("click", () => runTerm("uptime"));
+    $("btnTermUname").addEventListener("click", () => runTerm("uname"));
+    $("btnReaderLoad").addEventListener("click", async () => {
+      if (!invoke) return;
+      const body = $("readerBodyInput").value.trim();
+      if (!body) return;
+      try {
+        Object.assign(appState.tunnelApps, await invoke("tunnel_reader_load", { title: "Lectura rápida", body }));
+        renderAppsMcpView();
+      } catch (_) {}
+    });
+    $("btnChatQueue").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        Object.assign(appState.tunnelApps, await invoke("tunnel_chat_queue_draft", {
+          recipient: $("chatRecipInput").value,
+          message: $("chatMsgInput").value,
+        }));
+        $("chatQueueSub").textContent = "Solicitud enviada al aparato. Toca el AI Buddy para confirmar envío.";
+        renderAppsMcpView();
+      } catch (err) {
+        $("chatQueueSub").textContent = String(err);
+      }
+    });
+    $("btnDictAdd").addEventListener("click", async () => {
+      if (!invoke) return;
+      const term = $("dictTermInput").value.trim();
+      if (!term) return;
+      try {
+        Object.assign(appState.mcpApps, await invoke("escuchar_dict_add", { term }));
+        $("dictTermInput").value = "";
+        renderListenView();
       } catch (_) {}
     });
 
@@ -1801,6 +1962,19 @@
         appState.wizardDismissed = true;
         setView(payload);
       }
+    });
+
+    listen("tunnel_apps", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.tunnelApps, payload);
+      renderAppsMcpView();
+    });
+
+    listen("mcp_apps", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.mcpApps, payload);
+      renderAppsMcpView();
+      renderListenView();
     });
 
     listen("approve", ({ payload }) => {

@@ -562,8 +562,14 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                 } else if ty == "answer" {
                     if let Some(id) = kv.iter().find(|(k, _)| k == "id").map(|(_, v)| v.as_str()) {
                         let ok = kv.iter().find(|(k, _)| k == "ok").map(|(_, v)| v == "1").unwrap_or(false);
-                        if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
-                            crate::approve::on_answer(app, &st, id, ok);
+                        let handled_ta = app
+                            .try_state::<crate::tunnel_apps::TunnelAppsState>()
+                            .map(|ta| crate::tunnel_apps::on_physical_answer(app, &ta, id, ok))
+                            .unwrap_or(false);
+                        if !handled_ta {
+                            if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
+                                crate::approve::on_answer(app, &st, id, ok);
+                            }
                         }
                     }
                 } else if ty == "ctl" {
