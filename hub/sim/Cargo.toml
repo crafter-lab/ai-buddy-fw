@@ -1,0 +1,9 @@
+[package]
+name = "ab-sim"
+version = "0.1.0"
+description = "AI Buddy device simulator: the device role of hub link v1 over TCP on 127.0.0.1, so the Hub can be tested without flashing"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab-link = { path = "../link" }
