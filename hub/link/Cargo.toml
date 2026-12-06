@@ -1,0 +1,13 @@
+[package]
+name = "ab-link"
+version = "0.1.0"
+description = "AI Buddy hub link v1: line protocol, X25519 + SAS pairing, HMAC-tagged session (both roles)"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+sha2 = "0.10"
+hmac = "0.12"
+getrandom = "0.2"
+subtle = "2"
