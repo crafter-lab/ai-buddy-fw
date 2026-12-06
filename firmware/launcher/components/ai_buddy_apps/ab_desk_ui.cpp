@@ -259,11 +259,13 @@ void on_gesture(int dx, int dy, int dt_ms)
 {
     if (!visible()) { return; }
     const int ax = std::abs(dx), ay = std::abs(dy);
-    if (dy >= kSwipeMin && ay > ax) {
-        if (s_scr == S_QR) { s_scr = S_PAIR; ab_sfx_play(AB_SFX_TICK); paint(); }
-        else { ab_sfx_play(AB_SFX_BACK); hide(); }
-    } else if (-dy >= kSwipeMin && ay > ax && s_scr == S_PAIR) { s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
-    else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { tap(); }
+    const bool down = dy >= kSwipeMin && ay > ax, up = -dy >= kSwipeMin && ay > ax;
+    if (s_scr == S_PAIR || s_scr == S_QR) {   /* sheet 09: swipe down = QR, swipe up = back to the code; up from the code leaves */
+        if (down && s_scr == S_PAIR) { s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
+        else if (up && s_scr == S_QR) { s_scr = S_PAIR; ab_sfx_play(AB_SFX_TICK); paint(); }
+        else if (up || (down && s_scr == S_QR)) { ab_sfx_play(AB_SFX_BACK); hide(); }
+    } else if (down) { ab_sfx_play(AB_SFX_BACK); hide(); }
+    if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { tap(); }
 }
 static void on_input(lv_event_t *e)
 {

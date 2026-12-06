@@ -92,7 +92,7 @@ void init()
     lv_obj_set_style_text_font(s_lbl, &ab_font_hanken_14, 0);
     lv_label_set_text(s_lbl, "");
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
-    s_tm = lv_timer_create(tick, 1000, nullptr);
+    s_tm = lv_timer_create(tick, 150, nullptr);   /* cheap: a no-op while it is already on top */
 #ifdef AB_QEMU
     set(76, false);   /* the simulator has no PMU: fixed, deterministic value for the gate frames */
 #else
