@@ -45,3 +45,20 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
 4. Every step has a line in the app's checklist, every failure a red message, and a line in
    `~/build/escuchar-bridge/logs/hub-link.log` (types and results only). The device logs `link rx/tx @type` on USB.
 This needs a person at the device (dial + taps), by design.
+
+## Done in 0.6.2-a (2026-12-06)
+
+- **BLE auto-reconnect & top status pill:** `link::start_supervisor` runs in the background after startup. Whenever a pairing exists in the secret store and the user did not click "Desconectar", it quietly scans and reconnects every 5 s (backing off to 30 s). With an existing macOS Bluetooth bond, the probe write succeeds on the first try; if unbonded after ~20 s in auto mode, it disconnects quietly and fires a single `needs_repair` notification. `link_status` and the `{"kind":"status",...}` event include `reconnecting`, `battery`, `charging`, and `peer_fw` (`ab-link` reads `fw=` from the device `hello`), rendered in the top status pill in `ui/index.html` using CSS classes only (no inline `style=""`).
+- **Native notifications (`notify.rs`):** uses `tauri-plugin-notification = "2"` (`notification:default` capability) for pending Claude Code approval requests, unexpected link loss (only when a session was authenticated and not manually disconnected), missing Bluetooth bond, and low device battery (`<= 20 %`, once until charging or `> 25 %`).
+- **Claude Code approval bridge (`approve.rs`):** loopback-only `tiny_http` server bound strictly to `127.0.0.1:7431` (never `0.0.0.0`, no tunnels). Authenticates `POST /v1/claude/permission` with constant-time `Authorization: Bearer <token>` comparison against Keychain item `com.aibuddy.hub.bridge` / `hook-token`. Routes one request at a time to the paired device (`ask` < 255 B wire budget, 50 s wait, `cancel` on timeout/override, `{}` fallback when disconnected or busy). The Mac UI displays the active request and a **"Responder en la terminal"** cancel button; allowing is only possible from an authenticated `answer ok=1` tapped on the device. The command hook (`~/.aibuddy/claude-permission-hook.sh`, `0700`) writes stdin to a `0600` temp file, reads the token from Keychain at runtime, passes the header to `curl --config -` via stdin (never argv or env vars), and always exits `0`. The installer backs up `~/.claude/settings.json` to `settings.json.aibuddy-backup-<ts>` before adding/removing only the AI Buddy entry under `hooks.PermissionRequest`.
+
+### Cross-platform portability architecture (Tauri 2)
+
+To keep future Android, Windows, and Linux ports straightforward, the desktop app separates shared core logic from OS-specific adapters:
+
+| Layer | Files | Portability notes |
+|---|---|---|
+| **Shared core (platform-free Rust + TS)** | `hub/link` (`ab-link`), `link.rs` (reconnect supervisor, session state, battery/fw tracking), `notify.rs` (notification policy & hysteresis), `approve.rs` (approval state machine, line-budget formatter, loopback bridge), `ui/index.html` | Zero macOS APIs; compiles cleanly across targets. |
+| **OS adapters** | `desktop-app/src-tauri/src/platform.rs` | Isolates secret storage (`secret_get`/`secret_set`/`secret_del`, backed by `security-framework` on macOS; ready for Android Keystore / Windows Credential Manager / Secret Service) and bridge token provisioning (`/usr/bin/security -i` stdin on macOS). |
+| **Tauri plugins (mobile-ready)** | `tauri-plugin-blec` (BLE central on macOS/Windows/Linux/Android/iOS), `tauri-plugin-notification` (native notifications on desktop & mobile) | Chosen specifically so the same plugin APIs work on Android and iOS without rewriting the core. |
+| **Desktop-only plugins** | `tauri-plugin-autostart` (`#[cfg(desktop)]`), minimal tray menu (`#[cfg(desktop)]`) | Gated behind `#[cfg(desktop)]` so mobile builds exclude them cleanly. Full menu-bar popover remains mockup-only until approved. |

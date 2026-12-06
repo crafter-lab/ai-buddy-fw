@@ -2,6 +2,17 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.6.2-a - 2026-12-06 (phase 2: auto-reconnect, status pill, native notifications, Claude Code approval bridge)
+
+- **BLE auto-reconnect & status pill (#29):**
+  - Firmware: `hub_task` (`main/link/ab_hub_dev.c`) keeps advertising every 5 s while paired and disconnected (skips while Mando BLE HID is active), sends `@bat p chg` on session up and every 60 s, and lets Mando take Bluetooth from an idle or connected hub link (busy only during an Escuchar audio stream).
+  - App: `connect_ble(app, hub, auto)` with background supervisor started at setup (quiet scan/connect every 5 s with backoff to 30 s while paired and not manually disconnected; reuses existing macOS bond immediately; disconnects and sends a one-shot `needs_repair` notification if unbonded for 20 s). Stores device battery %, charging flag, and `peer_fw` (`ab-link`), extends `link_status`, emits `{"kind":"status",...}`, and shows a top status pill in `ui/index.html` (CSS classes only, CSP-clean).
+- **Native notifications (`tauri-plugin-notification` v2):** shared notification policy (`notify.rs`) wired for pending approval requests, unexpected link loss (only when a session was up and not a manual disconnect), missing bond (`needs_repair`), and low battery (<= 20 %, once until > 25 % or charging).
+- **Claude Code approval bridge (#22 / #52):**
+  - Firmware: `ask` / `cancel` -> `¿Permitir?` overlay card (`components/ai_buddy_apps/ab_ask_ui.cpp`, sheet `aprobar`): tap = allow (`answer id ok=1`), bezel turn back 24° -> `¿Denegar?` + tap = deny (`ok=0`), 60 s timeout = deny, Mac `cancel` = cancelled. Only a physical tap sends `answer ok=1`.
+  - App (`approve.rs`): `tiny_http` loopback server bound strictly to `127.0.0.1:7431` with constant-time Bearer token authentication (`com.aibuddy.hub.bridge` / `hook-token`, created via `/usr/bin/security -i` stdin so the token never appears in argv). Routes one `POST /v1/claude/permission` at a time to the device (50 s wait, fallback `{}` when disconnected, busy, timed out, or cancelled via the Mac UI's "Responder en la terminal" button — no allow button in the Mac UI). Includes idempotent hook script (`~/.aibuddy/claude-permission-hook.sh`, 0700, `curl --config -` stdin) and `~/.claude/settings.json` backup/install/uninstall commands.
+- **Cross-platform adapters (`platform.rs`):** secret store and bridge token isolated behind OS adapters so the link, reconnect supervisor, notification policy, and approval state machine remain platform-free for Android / Windows / Linux ports.
+
 ## 0.6.1-b - 2026-12-06 (Ignacio t439u)
 
 - **Pairing no longer fails silently.** Live evidence (macOS bluetoothd, 04:53 Lima): the app connected and subscribed, macOS raised the Bluetooth "Passkey Entry" alert for the app, nobody typed the 6-digit PIN, and ~25 s later the device dropped the link ("Pairing failed ... error 719"). The three 00..99 numbers can only appear after that PIN step (every hub write needs an encrypted link), so Ignacio was dialing numbers on a device that was not in the SAS state and the tap just beeped and reset. Fixes:
