@@ -43,6 +43,16 @@
           <span class="nav-label">Controles del Mac</span>
         </button>
 
+        <button class="nav-item" data-view="agents" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="13" height="10" rx="3" />
+            <circle cx="8" cy="9.5" r="1.1" fill="currentColor" />
+            <circle cx="12" cy="9.5" r="1.1" fill="currentColor" />
+            <line x1="7" y1="16.5" x2="13" y2="16.5" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Agentes y Patio</span>
+        </button>
+
         <button class="nav-item" data-view="approvals" type="button">
           <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M10 2.5L16.5 5.2V9.8C16.5 13.7 13.7 16.6 10 17.8C6.3 16.6 3.5 13.7 3.5 9.8V5.2L10 2.5Z" stroke-linejoin="round" />
@@ -81,7 +91,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.5.0</div>
+        <div id="sidebarAppVer">AI Buddy v0.6.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -91,7 +101,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.5.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.6.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -395,19 +405,80 @@
             </div>
           </div>
 
+          <h2 class="section-heading">Ajustes del aparato, Alarma y Focus</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Brillo AMOLED y audio del aparato</div>
+                <div class="row-sub" id="devCfgSyncSub">Sincronizado vía @cfg_set · LittleFS 412 / 2048 KB</div>
+              </div>
+              <div class="row-actions">
+                <span class="row-sub">Brillo</span>
+                <input class="sim-slider" id="devCfgBright" type="range" min="10" max="100" value="80" aria-label="Brillo del aparato" />
+                <span class="mono status-text" id="devCfgBrightVal">80%</span>
+                <span class="row-sub">Vol</span>
+                <input class="sim-slider" id="devCfgVol" type="range" min="0" max="100" value="65" aria-label="Volumen del aparato" />
+                <span class="mono status-text" id="devCfgVolVal">65%</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Clics, idioma y sensores</div>
+                <div class="row-sub">Clics y tonos, giroscopio, navegar apoyado y pantalla siempre activa.</div>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="btnDevCfgSfx" type="button">Clics: Sí</button>
+                <button class="btn" id="btnDevCfgLang" type="button">Idioma: ES</button>
+                <button class="btn" id="btnDevCfgGyro" type="button">Giro: Sí</button>
+                <button class="btn" id="btnDevCfgAod" type="button">AOD: No</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Alarma local del aparato</div>
+                <div class="row-sub" id="devAlarmSub">Días: L,M,X,J,V</div>
+              </div>
+              <div class="row-actions">
+                <input class="text-input alarm-input" id="devAlarmTime" type="text" value="07:30" maxlength="5" aria-label="Hora de alarma HH:MM" />
+                <label class="switch">
+                  <input type="checkbox" id="devAlarmOn" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Modo Focus</div>
+                <div class="row-sub">Refleja sesiones de enfoque con el aparato (opcional No Molestar en Mac).</div>
+              </div>
+              <div class="row-actions">
+                <select class="select-input" id="devFocusMin" aria-label="Duración Focus">
+                  <option value="15">15 min</option>
+                  <option value="25" selected>25 min</option>
+                  <option value="45">45 min</option>
+                  <option value="60">60 min</option>
+                </select>
+                <button class="btn btn-primary" id="btnDevFocusToggle" type="button">Iniciar Focus</button>
+              </div>
+            </div>
+          </div>
+
           <h2 class="section-heading">Siguiente en el roadmap</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">0.6.0 Agentes, Patio y PokePET · 0.7.0 Puntero, Menú e Isla</div>
-                <div class="row-sub">16 agentes con sprites propios (incl. Meta Muse), ajustes remotos del aparato, trackpad aéreo y overlay superior en macOS.</div>
+                <div class="row-title">0.7.0 Trackpad/Puntero, Contexto, Barra de menú e Isla</div>
+                <div class="row-sub">Puntero aéreo, reglas por app al frente, menú compacto y overlay superior en macOS.</div>
               </div>
               <span class="tag">Roadmap</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.5.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v0.6.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -531,6 +602,70 @@
             </div>
 
             <div class="apps-chip-wrap hidden" id="mcAppsWrap"></div>
+          </div>
+        </section>
+
+        <!-- SECTION 2C: AGENTES, PATIO, POKEPET Y USO (0.6.0) -->
+        <section class="view hidden" id="view-agents" aria-label="Agentes y Patio">
+          <h2 class="section-heading">Patio en vivo (16 agentes)</h2>
+          <div class="group patio-card">
+            <div class="patio-grid" id="patioGrid"></div>
+            <div class="patio-inspector" id="patioInspector">
+              <div class="patio-insp-left">
+                <div class="patio-insp-sprite" id="inspSprite"></div>
+                <div>
+                  <div class="row-title" id="inspName">Claude Code</div>
+                  <div class="row-sub" id="inspRole">Código y aprobaciones físicas</div>
+                </div>
+              </div>
+              <div class="patio-insp-controls">
+                <div class="segmented" role="group" aria-label="Estado del agente">
+                  <button class="seg-btn" id="btnAgIdle" type="button">Idle</button>
+                  <button class="seg-btn" id="btnAgBusy" type="button">Activo</button>
+                  <button class="seg-btn" id="btnAgWait" type="button">Espera</button>
+                </div>
+                <div class="row-actions">
+                  <span class="row-sub">Uso</span>
+                  <input class="sim-slider" id="inspUsageSlider" type="range" min="0" max="100" value="64" aria-label="Uso local del agente" />
+                  <span class="mono status-text" id="inspUsageVal">64 %</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="section-heading">PokePET</h2>
+          <div class="group pet-card">
+            <div class="pet-bars">
+              <div class="pet-bar-row">
+                <span class="row-title">Comida</span>
+                <svg class="pet-meter" viewBox="0 0 120 8" aria-hidden="true"><rect class="bat-track" x="0" y="0" width="120" height="8" rx="4" /><rect class="bat-fill" id="petBarComida" x="0" y="0" width="96" height="8" rx="4" /></svg>
+                <span class="mono status-text" id="petValComida">82 %</span>
+              </div>
+              <div class="pet-bar-row">
+                <span class="row-title">Ánimo</span>
+                <svg class="pet-meter" viewBox="0 0 120 8" aria-hidden="true"><rect class="bat-track" x="0" y="0" width="120" height="8" rx="4" /><rect class="bat-fill" id="petBarAnimo" x="0" y="0" width="104" height="8" rx="4" /></svg>
+                <span class="mono status-text" id="petValAnimo">88 %</span>
+              </div>
+              <div class="pet-bar-row">
+                <span class="row-title">Energía</span>
+                <svg class="pet-meter" viewBox="0 0 120 8" aria-hidden="true"><rect class="bat-track" x="0" y="0" width="120" height="8" rx="4" /><rect class="bat-fill" id="petBarEnergia" x="0" y="0" width="90" height="8" rx="4" /></svg>
+                <span class="mono status-text" id="petValEnergia">76 %</span>
+              </div>
+              <div class="pet-bar-row">
+                <span class="row-title">Orden</span>
+                <svg class="pet-meter" viewBox="0 0 120 8" aria-hidden="true"><rect class="bat-track" x="0" y="0" width="120" height="8" rx="4" /><rect class="bat-fill" id="petBarOrden" x="0" y="0" width="100" height="8" rx="4" /></svg>
+                <span class="mono status-text" id="petValOrden">84 %</span>
+              </div>
+            </div>
+            <div class="pet-actions-bar">
+              <span class="row-sub" id="petMoodNote">Listo en el escritorio</span>
+              <div class="row-actions">
+                <button class="btn" id="btnPetFeed" type="button">Dar comida</button>
+                <button class="btn" id="btnPetPet" type="button">Acariciar</button>
+                <button class="btn" id="btnPetBall" type="button">Jugar</button>
+                <button class="btn" id="btnPetNap" type="button">Descansar</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -690,7 +825,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.5.0</span>
+              <span class="mono status-text" id="setAppVer">v0.6.0</span>
             </div>
 
             <div class="row">
@@ -774,6 +909,7 @@
     </main>
   </div>
 
+  <script src="sprites.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

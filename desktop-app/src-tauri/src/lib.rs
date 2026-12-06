@@ -1,5 +1,7 @@
+mod agents;
 mod approve;
 mod control;
+mod device_cfg;
 mod hub;
 mod lan;
 mod link;
@@ -547,6 +549,8 @@ pub fn run() {
     let approve_for_setup = Arc::clone(&approve_state);
     let control_state = control::new_state();
     let mac_controls_state = mac_controls::new_state();
+    let agents_state = agents::new_state();
+    let device_cfg_state = device_cfg::new_state();
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -558,6 +562,8 @@ pub fn run() {
         .manage(approve_state)
         .manage(control_state)
         .manage(mac_controls_state)
+        .manage(agents_state)
+        .manage(device_cfg_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -598,6 +604,13 @@ pub fn run() {
             mac_controls::mac_controls_media,
             mac_controls::mac_controls_set_prefs,
             mac_controls::mac_controls_activate_app,
+            agents::agents_get,
+            agents::agents_select,
+            agents::agents_set_status,
+            agents::agents_set_usage,
+            agents::pokepet_action,
+            device_cfg::device_cfg_get,
+            device_cfg::device_cfg_update,
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,

@@ -577,6 +577,21 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                         let ms = if m { "1" } else { "0" };
                         let _ = hub.link.lock().unwrap().send("ctlstate", &[("b", &bs), ("v", &vs), ("m", ms)]);
                     }
+                } else if ty == "agent" {
+                    let a = kv.iter().find(|(k, _)| k == "a").map(|(_, v)| v.as_str()).unwrap_or("");
+                    let s = kv.iter().find(|(k, _)| k == "s").map(|(_, v)| v.as_str()).unwrap_or("idle");
+                    if let Some(ag) = app.try_state::<crate::agents::AgentsState>() {
+                        crate::agents::update_agent_status(app, &ag, a, s);
+                    }
+                } else if ty == "pet_state" {
+                    let g = |k: &str| kv.iter().find(|(a, _)| a == k).and_then(|(_, v)| v.parse::<u8>().ok()).unwrap_or(80);
+                    if let Some(ag) = app.try_state::<crate::agents::AgentsState>() {
+                        crate::agents::apply_device_pet_state(app, &ag, g("c"), g("a"), g("e"), g("o"));
+                    }
+                } else if ty == "cfg_state" || ty == "alarm_state" || ty == "focus" {
+                    if let Some(cfg) = app.try_state::<crate::device_cfg::DeviceCfgState>() {
+                        crate::device_cfg::apply_device_msg(app, &cfg, &ty, &kv);
+                    }
                 }
                 json!({"kind": "msg", "ty": ty, "kv": kv})
             }

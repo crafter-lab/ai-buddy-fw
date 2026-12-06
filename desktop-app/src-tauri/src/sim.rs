@@ -248,6 +248,42 @@ impl VirtualDevice {
                         if let Some(m) = kv.iter().find(|(a, _)| a == "m").map(|(_, v)| v == "1") {
                             self.snap.muted = m;
                         }
+                    } else if ty == "cfg_set" {
+                        let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str()).unwrap_or("");
+                        let _ = self.link.send(
+                            "cfg_state",
+                            &[
+                                ("b", get("b")),
+                                ("v", get("v")),
+                                ("sfx", get("sfx")),
+                                ("lang", get("lang")),
+                                ("gyro", get("gyro")),
+                                ("gnav", get("gnav")),
+                                ("aod", get("aod")),
+                                ("su", "412"),
+                                ("st", "2048"),
+                            ],
+                        );
+                    } else if ty == "alarm_set" {
+                        let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str()).unwrap_or("");
+                        let _ = self.link.send(
+                            "alarm_state",
+                            &[("hm", get("hm")), ("on", get("on")), ("days", get("days"))],
+                        );
+                    } else if ty == "focus" {
+                        let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str()).unwrap_or("");
+                        if get("on") == "1" && self.snap.active_ask.is_none() {
+                            self.snap.screen = "focus".into();
+                        } else if self.snap.screen == "focus" {
+                            self.snap.screen = "idle".into();
+                        }
+                        let _ = self.link.send("focus", &[("m", get("m")), ("on", get("on"))]);
+                    } else if ty == "pet_state" {
+                        let get = |k: &str| kv.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str()).unwrap_or("80");
+                        let _ = self.link.send(
+                            "pet_state",
+                            &[("c", get("c")), ("a", get("a")), ("e", get("e")), ("o", get("o"))],
+                        );
                     }
                 }
                 _ => {}

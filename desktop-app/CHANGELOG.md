@@ -1,6 +1,12 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.5.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.6.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [0.6.0] - 2026-12-06
+- **Flota de 16 agentes (incluida Meta Muse), sprites propios MIT y Patio (`#76`, `#77`, `agents.rs`, `sprites.js`):** nueva sección **Agentes y Patio** con la lista aprobada de 16 agentes (`Xiaozhi`, `Grok Bot`, `Claude Code`, `Orca`, `Hermes/Pana`, `T3 Code`, `Instinct`, `Cue`, `OpenBot`, `ZeroClaw`, `NullClaw`, `OpenClaw`, `Codex`, `Antigravity`, **Meta Muse**, `Tu mascota`), 16 sprites pixel-art `12x12` 100 % originales MIT renderizados con píxeles nítidos en SVG (más carga opcional de overlay local `~/.aibuddy/sprites.json`), indicador vivo `idle`/`busy`/`wait` vía `@agent` y cuota local **Uso** (`#86`, `@usage`, sin enviar tokens al aparato).
+- **PokePET (`agents.rs`):** las 4 barras (`Comida`, `Ánimo`, `Energía`, `Orden`) con persistencia local en `~/.aibuddy/pokepet-state.json`, acciones rápidas (`Dar comida`, `Acariciar`, `Jugar`, `Descansar`) y sincronización `@pet_state`.
+- **Ajustes remotos del aparato, Alarma local (`#71`) y Focus (`#66`, `device_cfg.rs`):** controles desde **Dispositivo** para brillo AMOLED, volumen del aparato, clics y tonos, idioma (`ES`/`EN`), giroscopio, AOD, almacenamiento LittleFS (`#67`), alarma (`HH:MM` y encendido) y Focus (`15`/`25`/`45`/`60` min) sincronizados vía `@cfg_set`, `@alarm_set` y `@focus` (probados extremo a extremo en `ab-sim` y con degradación limpia en firmware `0.6.2-a`).
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (sync remoto completo con `>= 0.6.4` y modo Virtual embebido).
 
 ## [0.5.0] - 2026-12-06
 - **Controles del Mac (DialKit `#72`, `mac_controls.rs`):** nueva sección **Controles del Mac** en la barra lateral con brillo de pantalla nativo vía `DisplayServices` (carga dinámica sin SDKs de pago ni binarios externos), volumen y silencio de macOS, reproducción multimedia (**Media del Mac** promovido de planificado a **Listo** en `Control remoto` con pistas en Apple Music / Spotify) y conmutador rápido opcional de apps visibles (solo nombres de apps, nunca títulos de ventanas). Protocolo bidireccional `@ctl` / `@ctlstate` probado extremo a extremo también en el simulador `ab-sim` embebido (aplicar el dial virtual al Mac es opt-in y viene apagado por defecto).

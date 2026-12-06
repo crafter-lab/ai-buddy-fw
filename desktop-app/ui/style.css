@@ -1358,6 +1358,160 @@ html[data-vibrancy="true"] .sidebar {
   object-fit: cover;
 }
 
+/* ---- 0.6.0 Agents, Patio, PokePET & Remote Device Config ---- */
+.alarm-input {
+  width: 74px;
+  text-align: center;
+  letter-spacing: 1px;
+}
+
+.select-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.patio-card {
+  padding: 14px;
+}
+
+.patio-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agent-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-group);
+  background: var(--bg-inset);
+  color: var(--text-1);
+  cursor: pointer;
+  position: relative;
+  transition: background var(--t-fast) var(--ease-std), border-color var(--t-fast) var(--ease-std);
+}
+
+.agent-tile:hover {
+  background: var(--bg-control-hover);
+}
+
+.agent-tile.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.agent-tile-name {
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-tile-meta {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.agent-state-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.agent-state-dot.busy { background: var(--ok); }
+.agent-state-dot.wait { background: var(--warn); }
+
+.pixel-sprite {
+  width: 36px;
+  height: 36px;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.patio-inspector {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.patio-insp-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.patio-insp-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pet-card {
+  padding: 14px;
+}
+
+.pet-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.pet-bar-row {
+  display: grid;
+  grid-template-columns: 62px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+}
+
+.pet-meter {
+  width: 100%;
+  height: 8px;
+  display: block;
+}
+
+.pet-actions-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sep);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 680px) {
+  .patio-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pet-bars {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 680px) {
   .mirror-stage {
     flex-direction: column;

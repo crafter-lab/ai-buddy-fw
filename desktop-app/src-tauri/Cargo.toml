@@ -1,6 +1,6 @@
 [package]
 name = "ai-buddy-hub"
-version = "0.5.0"
+version = "0.6.0"
 description = "AI Buddy multiplatform Hub (Tauri 2: macOS, Windows, Android, iOS)"
 edition = "2021"
 

@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.5.0) · Frontend Controller
+/* AI Buddy Desktop App (0.6.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -13,6 +13,7 @@
     device: "Dispositivo",
     remote_control: "Control remoto",
     mac_controls: "Controles del Mac",
+    agents: "Agentes y Patio",
     approvals: "Aprobaciones",
     listen: "Escuchar",
     notifications: "Notificaciones",
@@ -35,7 +36,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.5.0",
+      app_version: "0.6.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -122,6 +123,31 @@
       port: 7432,
       local_ip: "127.0.0.1",
       url: "ws://127.0.0.1:7432",
+    },
+    agents: {
+      agents: [],
+      pet: { comida: 82, animo: 88, energia: 76, orden: 84, mood_note: "Listo en el escritorio" },
+      selected_agent_id: "claude_code",
+      custom_sprites_loaded: false,
+      custom_sprites: {},
+    },
+    deviceCfg: {
+      brightness: 80,
+      volume: 65,
+      sfx_clicks: true,
+      lang: "ES",
+      gyro_on: true,
+      gyro_nav: false,
+      aod: false,
+      storage_used_kb: 412,
+      storage_total_kb: 2048,
+      alarm_hm: "07:30",
+      alarm_on: false,
+      alarm_days: "L,M,X,J,V",
+      focus_min: 25,
+      focus_active: false,
+      focus_dnd_mac: false,
+      synced_with_device: false,
     },
     wizardSteps: {},
   };
@@ -425,6 +451,85 @@
     $("devFootCompat").textContent = "App v" + S.app_version + " · " + compatNote;
 
     renderMirrorCard();
+    renderDeviceCfgSection();
+  }
+
+  /* ---- Render: Device Remote Settings, Alarm & Focus (0.6.0) ---- */
+  function renderDeviceCfgSection() {
+    const C = appState.deviceCfg;
+    $("devCfgBright").value = String(C.brightness ?? 80);
+    $("devCfgBrightVal").textContent = (C.brightness ?? 80) + "%";
+    $("devCfgVol").value = String(C.volume ?? 65);
+    $("devCfgVolVal").textContent = (C.volume ?? 65) + "%";
+    $("devCfgSyncSub").textContent =
+      (C.synced_with_device ? "Sincronizado con el aparato" : "Guardado local · se enviará al conectar") +
+      " · LittleFS " + (C.storage_used_kb ?? 412) + " / " + (C.storage_total_kb ?? 2048) + " KB";
+    $("btnDevCfgSfx").textContent = C.sfx_clicks ? "Clics: Sí" : "Clics: No";
+    $("btnDevCfgLang").textContent = "Idioma: " + (C.lang || "ES");
+    $("btnDevCfgGyro").textContent = C.gyro_on ? "Giro: Sí" : "Giro: No";
+    $("btnDevCfgAod").textContent = C.aod ? "AOD: Sí" : "AOD: No";
+    if (document.activeElement !== $("devAlarmTime")) {
+      $("devAlarmTime").value = C.alarm_hm || "07:30";
+    }
+    $("devAlarmOn").checked = !!C.alarm_on;
+    $("devAlarmSub").textContent = "Días: " + (C.alarm_days || "L,M,X,J,V") + (C.alarm_on ? " · activa" : " · apagada");
+    $("devFocusMin").value = String(C.focus_min || 25);
+    $("btnDevFocusToggle").textContent = C.focus_active ? "Detener Focus" : "Iniciar Focus";
+  }
+
+  /* ---- Render: 16 Agents, Patio, PokePET & Usage (0.6.0) ---- */
+  function renderAgentsView() {
+    const AG = appState.agents;
+    const list = AG.agents || [];
+    const grid = $("patioGrid");
+    const spriteFn = window.AIBuddySprites?.renderPixelSpriteSvg;
+
+    grid.innerHTML = "";
+    let selected = list.find((a) => a.id === AG.selected_agent_id) || list[0];
+    for (const a of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "agent-tile" + (selected && a.id === selected.id ? " selected" : "");
+      const customRows = AG.custom_sprites ? AG.custom_sprites[a.id] : null;
+      const svg = spriteFn ? spriteFn(a.id, a.accent, customRows) : "";
+      btn.innerHTML = `
+        <span class="agent-state-dot ${escapeHtml(a.status)}"></span>
+        ${svg}
+        <span class="agent-tile-name">${escapeHtml(a.name)}</span>
+        <span class="agent-tile-meta mono">${a.usage_pct}%</span>
+      `;
+      btn.addEventListener("click", () => {
+        appState.agents.selected_agent_id = a.id;
+        invoke && invoke("agents_select", { agentId: a.id }).catch(() => {});
+        renderAgentsView();
+      });
+      grid.appendChild(btn);
+    }
+
+    if (selected) {
+      const customRows = AG.custom_sprites ? AG.custom_sprites[selected.id] : null;
+      $("inspSprite").innerHTML = spriteFn ? spriteFn(selected.id, selected.accent, customRows) : "";
+      $("inspName").textContent = selected.name;
+      $("inspRole").textContent = selected.role;
+      $("btnAgIdle").classList.toggle("active", selected.status === "idle");
+      $("btnAgBusy").classList.toggle("active", selected.status === "busy");
+      $("btnAgWait").classList.toggle("active", selected.status === "wait");
+      $("inspUsageSlider").value = String(selected.usage_pct ?? 0);
+      $("inspUsageVal").textContent = (selected.usage_pct ?? 0) + " %";
+    }
+
+    const pet = AG.pet || {};
+    const setBar = (barId, valId, val) => {
+      const v = Math.max(0, Math.min(100, Number(val) || 0));
+      $(barId).setAttribute("width", String(Math.round((v / 100) * 120)));
+      $(barId).setAttribute("class", "bat-fill" + (v <= 25 ? " danger" : v <= 45 ? " warn" : ""));
+      $(valId).textContent = v + " %";
+    };
+    setBar("petBarComida", "petValComida", pet.comida);
+    setBar("petBarAnimo", "petValAnimo", pet.animo);
+    setBar("petBarEnergia", "petValEnergia", pet.energia);
+    setBar("petBarOrden", "petValOrden", pet.orden);
+    $("petMoodNote").textContent = pet.mood_note || "Listo en el escritorio";
   }
 
   /* ---- Render: Embedded Mirror / Virtual ab-sim (0.4.2) ---- */
@@ -812,6 +917,7 @@
     renderDeviceView();
     renderControlView();
     renderMacControlsView();
+    renderAgentsView();
     renderApprovalsView();
     renderListenView();
     renderNotificationsView();
@@ -892,6 +998,32 @@
       const lan = await invoke("lan_status");
       Object.assign(appState.lan, lan);
       renderMacControlsView();
+    } catch (_) {}
+  }
+
+  async function refreshAgentsAndCfg() {
+    if (!invoke) return;
+    try {
+      const ag = await invoke("agents_get");
+      Object.assign(appState.agents, ag);
+      renderAgentsView();
+    } catch (_) {}
+    try {
+      const cfg = await invoke("device_cfg_get");
+      Object.assign(appState.deviceCfg, cfg);
+      renderDeviceCfgSection();
+    } catch (_) {}
+  }
+
+  async function pushDeviceCfgPatch(partial) {
+    if (!invoke) return;
+    const next = Object.assign({}, appState.deviceCfg, partial);
+    Object.assign(appState.deviceCfg, next);
+    renderDeviceCfgSection();
+    try {
+      const saved = await invoke("device_cfg_update", { patch: next });
+      Object.assign(appState.deviceCfg, saved);
+      renderDeviceCfgSection();
     } catch (_) {}
   }
 
@@ -1107,6 +1239,56 @@
     };
     $("mcAppSwitcherToggle").addEventListener("change", saveMacPrefs);
     $("mcApplyVirtualToggle").addEventListener("change", saveMacPrefs);
+
+    /* Device remote settings, Alarm & Focus (0.6.0) */
+    $("devCfgBright").addEventListener("change", (e) => pushDeviceCfgPatch({ brightness: Number(e.target.value) }));
+    $("devCfgBright").addEventListener("input", (e) => { $("devCfgBrightVal").textContent = e.target.value + "%"; });
+    $("devCfgVol").addEventListener("change", (e) => pushDeviceCfgPatch({ volume: Number(e.target.value) }));
+    $("devCfgVol").addEventListener("input", (e) => { $("devCfgVolVal").textContent = e.target.value + "%"; });
+    $("btnDevCfgSfx").addEventListener("click", () => pushDeviceCfgPatch({ sfx_clicks: !appState.deviceCfg.sfx_clicks }));
+    $("btnDevCfgLang").addEventListener("click", () => pushDeviceCfgPatch({ lang: appState.deviceCfg.lang === "ES" ? "EN" : "ES" }));
+    $("btnDevCfgGyro").addEventListener("click", () => pushDeviceCfgPatch({ gyro_on: !appState.deviceCfg.gyro_on }));
+    $("btnDevCfgAod").addEventListener("click", () => pushDeviceCfgPatch({ aod: !appState.deviceCfg.aod }));
+    $("devAlarmTime").addEventListener("change", (e) => pushDeviceCfgPatch({ alarm_hm: e.target.value.trim() }));
+    $("devAlarmOn").addEventListener("change", (e) => pushDeviceCfgPatch({ alarm_on: e.target.checked }));
+    $("devFocusMin").addEventListener("change", (e) => pushDeviceCfgPatch({ focus_min: Number(e.target.value) }));
+    $("btnDevFocusToggle").addEventListener("click", () => pushDeviceCfgPatch({ focus_active: !appState.deviceCfg.focus_active }));
+
+    /* Agents, Patio, PokePET & Usage (0.6.0) */
+    const setSelectedAgentStatus = async (status) => {
+      if (!invoke) return;
+      const agentId = appState.agents.selected_agent_id || "claude_code";
+      try {
+        const snap = await invoke("agents_set_status", { agentId, status });
+        Object.assign(appState.agents, snap);
+        renderAgentsView();
+      } catch (_) {}
+    };
+    $("btnAgIdle").addEventListener("click", () => setSelectedAgentStatus("idle"));
+    $("btnAgBusy").addEventListener("click", () => setSelectedAgentStatus("busy"));
+    $("btnAgWait").addEventListener("click", () => setSelectedAgentStatus("wait"));
+    $("inspUsageSlider").addEventListener("input", (e) => { $("inspUsageVal").textContent = e.target.value + " %"; });
+    $("inspUsageSlider").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      const agentId = appState.agents.selected_agent_id || "claude_code";
+      try {
+        const snap = await invoke("agents_set_usage", { agentId, pct: Number(e.target.value) });
+        Object.assign(appState.agents, snap);
+        renderAgentsView();
+      } catch (_) {}
+    });
+    const runPetAction = async (action) => {
+      if (!invoke) return;
+      try {
+        const snap = await invoke("pokepet_action", { action });
+        Object.assign(appState.agents, snap);
+        renderAgentsView();
+      } catch (_) {}
+    };
+    $("btnPetFeed").addEventListener("click", () => runPetAction("feed"));
+    $("btnPetPet").addEventListener("click", () => runPetAction("pet"));
+    $("btnPetBall").addEventListener("click", () => runPetAction("ball"));
+    $("btnPetNap").addEventListener("click", () => runPetAction("nap"));
 
     /* QR Pairing validation & optional camera scan (0.5.0, #26) */
     let qrStream = null;
@@ -1407,6 +1589,18 @@
       renderMacControlsView();
     });
 
+    listen("agents", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.agents, payload);
+      renderAgentsView();
+    });
+
+    listen("device_cfg", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.deviceCfg, payload);
+      renderDeviceCfgSection();
+    });
+
     listen("approve", ({ payload }) => {
       if (!payload) return;
       appState.approve.pending = payload.pending || null;
@@ -1430,6 +1624,7 @@
   loadControlTargets();
   loadNotifyPrefs();
   refreshMacControls();
+  refreshAgentsAndCfg();
   setInterval(refreshSnapshot, 4000);
   setInterval(refreshApprove, 5000);
   setInterval(refreshMacControls, 6000);
