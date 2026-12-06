@@ -52,7 +52,7 @@ pub fn bridge_token() -> Option<String> {
     getrandom::getrandom(&mut b).ok()?;
     let t = ab_link::hex(&b);
     let mut child = Command::new("/usr/bin/security")
-        .args(["add-generic-password", "-s", BRIDGE_SERVICE, "-a", BRIDGE_ACCOUNT, "-T", "/usr/bin/security", "-U", "-w"])
+        .arg("-i")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -60,7 +60,11 @@ pub fn bridge_token() -> Option<String> {
         .ok()?;
     {
         let mut si = child.stdin.take()?;
-        let _ = write!(si, "{t}\n{t}\n"); // the password prompt reads it twice from stdin; never on the command line
+        // Interactive mode reads the command from stdin, so the token never appears in argv or ps.
+        let _ = writeln!(
+            si,
+            "add-generic-password -s {BRIDGE_SERVICE} -a {BRIDGE_ACCOUNT} -T /usr/bin/security -U -w {t}"
+        );
     }
     let _ = child.wait();
     read()

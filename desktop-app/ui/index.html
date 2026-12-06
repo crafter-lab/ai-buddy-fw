@@ -46,6 +46,9 @@
     .sas span { font: 600 28px ui-monospace, Menlo, monospace; background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-width: 64px; text-align: center; color: var(--accent); }
     .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin-top: 8px; }
     .pad button { height: 40px; font-size: 14px; }
+    .ask-box { margin-top: 8px; padding: 9px 10px; border-radius: 8px; border: 1px solid rgba(56,189,248,.45); background: #0d1624; }
+    .ask-title { font-weight: 600; font-size: 13px; margin-top: 3px; word-break: break-word; }
+    .ask-body { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-word; }
   </style>
 </head>
 <body>
@@ -114,6 +117,27 @@
     <ul id="linkSteps" class="steps"></ul>
     <div class="err hidden" id="linkErr"></div>
     <div class="muted mt" id="linkStatus">1) En el aparato abre Desktop › Emparejar Mac y déjalo abierto. 2) Pulsa Conectar BLE. 3) Escribe en macOS el PIN de 6 dígitos que muestra el aparato. 4) Gira el bisel a los 3 números que verás aquí. Registro: ~/build/escuchar-bridge/logs/hub-link.log</div>
+  </div>
+
+  <div class="card" id="approveCard">
+    <div class="row">
+      <strong>Aprobaciones · Claude Code</strong>
+      <span id="approveBadge" class="badge planned">Comprobando…</span>
+    </div>
+    <div class="muted mt" id="approveInfo">Puente local 127.0.0.1:7431 · solo el toque en el aparato permite.</div>
+    <div class="btns">
+      <button id="btnHookInstall">Instalar hook</button>
+      <button id="btnHookUninstall" class="hidden">Quitar hook</button>
+    </div>
+    <div id="askPendingBox" class="ask-box hidden">
+      <div class="muted" id="askAgent">Claude Code · Permiso pendiente</div>
+      <div class="ask-title" id="askTitle">—</div>
+      <div class="ask-body" id="askBody"></div>
+      <div class="muted mt">Toca el AI Buddy para permitir, o gira atrás para denegar.</div>
+      <div class="btns">
+        <button id="btnAskCancel">Responder en la terminal</button>
+      </div>
+    </div>
   </div>
 
   <div class="card" id="mandoCard">
@@ -322,6 +346,62 @@
     });
     if (invoke) invoke("link_status").then((s) => { Object.assign(L, s); renderLink(); });
     renderLink();
+
+    // ---- Claude Code approval bridge (0.6.2-a): loopback 127.0.0.1:7431; allowing only from device tap.
+    function renderPending(p) {
+      const box = $("askPendingBox");
+      if (!p) {
+        box.classList.add("hidden");
+        return;
+      }
+      $("askAgent").textContent = (p.agent || "Claude Code") + " · Permiso pendiente";
+      $("askTitle").textContent = p.title || "—";
+      $("askBody").textContent = p.body || "";
+      $("askBody").classList.toggle("hidden", !p.body);
+      box.classList.remove("hidden");
+    }
+    async function refreshApprove() {
+      if (!invoke) return;
+      try {
+        const st = await invoke("approve_status");
+        const b = $("approveBadge");
+        b.textContent = st.listening ? (st.hook_installed ? "Activo · hook listo" : "Activo · sin hook") : "Inactivo";
+        b.className = "badge " + (st.listening && st.hook_installed ? "ok" : st.listening ? "planned" : "bad");
+        $("btnHookInstall").classList.toggle("hidden", !!st.hook_installed);
+        $("btnHookUninstall").classList.toggle("hidden", !st.hook_installed);
+        renderPending(st.pending);
+      } catch (_) {}
+    }
+    $("btnAskCancel").onclick = async () => {
+      if (!invoke) return;
+      try { await invoke("approve_cancel"); } catch (_) {}
+      refreshApprove();
+    };
+    $("btnHookInstall").onclick = async () => {
+      if (!invoke) return;
+      try {
+        await invoke("approve_install_hook");
+        $("approveInfo").textContent = "Hook instalado en ~/.claude/settings.json (respaldo creado).";
+      } catch (e) {
+        $("approveInfo").textContent = "Error instalando hook: " + String(e);
+      }
+      refreshApprove();
+    };
+    $("btnHookUninstall").onclick = async () => {
+      if (!invoke) return;
+      try {
+        await invoke("approve_uninstall_hook");
+        $("approveInfo").textContent = "Hook quitado de ~/.claude/settings.json (respaldo creado).";
+      } catch (e) {
+        $("approveInfo").textContent = "Error quitando hook: " + String(e);
+      }
+      refreshApprove();
+    };
+    window.__TAURI__?.event?.listen("approve", ({ payload }) => {
+      renderPending(payload?.pending || null);
+    });
+    refreshApprove();
+    setInterval(refreshApprove, 5000);
 
   </script>
 </body>

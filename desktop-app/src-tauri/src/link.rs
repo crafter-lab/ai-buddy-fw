@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_blec::models::{ScanFilter, WriteType};
 use uuid::Uuid;
 
@@ -337,6 +337,13 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                         crate::notify::battery(app, pct, chg);
                         status_dirty = true;
                     }
+                } else if ty == "answer" {
+                    if let Some(id) = kv.iter().find(|(k, _)| k == "id").map(|(_, v)| v.as_str()) {
+                        let ok = kv.iter().find(|(k, _)| k == "ok").map(|(_, v)| v == "1").unwrap_or(false);
+                        if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
+                            crate::approve::on_answer(app, &st, id, ok);
+                        }
+                    }
                 }
                 json!({"kind": "msg", "ty": ty, "kv": kv})
             }
@@ -436,6 +443,9 @@ fn on_lost(app: &AppHandle, hub: &LinkHub) {
     }
     if was_up && !manual && !hub.stopping.load(Ordering::SeqCst) {
         crate::notify::link_lost(app);
+    }
+    if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
+        crate::approve::on_link_lost(app, &st);
     }
     hub.reconnecting.store(paired && !manual, Ordering::SeqCst);
     hub.phase.store(0, Ordering::SeqCst);

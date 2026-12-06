@@ -1,3 +1,4 @@
+mod approve;
 mod hub;
 mod link;
 mod notify;
@@ -527,6 +528,8 @@ pub fn run() {
 
     let link_state = link::new_state(Arc::clone(&stopping));
     let link_for_setup = Arc::clone(&link_state);
+    let approve_state = approve::new_state();
+    let approve_for_setup = Arc::clone(&approve_state);
     let stopping_for_setup = Arc::clone(&stopping);
 
     let mut builder = tauri::Builder::default()
@@ -534,6 +537,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(state)
         .manage(link_state)
+        .manage(approve_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -549,7 +553,11 @@ pub fn run() {
             link::link_pair,
             link::link_hello,
             link::link_unpair,
-            link::link_send_remote
+            link::link_send_remote,
+            approve::approve_status,
+            approve::approve_cancel,
+            approve::approve_install_hook,
+            approve::approve_uninstall_hook
         ]);
 
     #[cfg(desktop)]
@@ -563,6 +571,12 @@ pub fn run() {
     let app = builder
         .setup(move |app| {
             link::start_supervisor(app.handle().clone(), Arc::clone(&link_for_setup), Arc::clone(&stopping_for_setup));
+            approve::start_server(
+                app.handle().clone(),
+                Arc::clone(&link_for_setup),
+                Arc::clone(&approve_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
             #[cfg(desktop)]
             {
                 // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).
