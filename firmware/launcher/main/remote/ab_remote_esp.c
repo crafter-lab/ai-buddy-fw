@@ -207,7 +207,10 @@ static bool rmt_start(void)
 {
     ab_esc_ble_status_t es; ab_escuchar_ble_status(&es);
     if (es.running) {
-        if (es.connected || es.advertising) { ESP_LOGW(TAG, "Bluetooth busy (Escuchar/Hub)"); s_err = AB_RMT_BUSY; return false; }
+        /* 0.6.2-a: only an Escuchar audio stream keeps Bluetooth. The hub link (advertising for the paired Mac, or its
+         * control session) yields to Mando; the hub advertises again by itself when Mando is closed. */
+        if (es.audio_subscribed) { ESP_LOGW(TAG, "Bluetooth busy (Escuchar audio stream)"); s_err = AB_RMT_BUSY; return false; }
+        if (es.connected || es.advertising) { ESP_LOGI(TAG, "Mando takes Bluetooth from the hub link (it comes back when Mando closes)"); }
         const bool en = ab_escuchar_ble_is_enabled();
         ab_escuchar_ble_teardown();   /* idle Escuchar stack: free it, Escuchar brings it back up when a session starts */
         ab_escuchar_ble_set_enabled(en);   /* teardown clears the flag (its RAM fallback); keep the user's choice */

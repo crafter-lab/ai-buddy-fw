@@ -18,6 +18,7 @@
 #include "ab_desk_ui.hpp"
 #include "ab_uso_ui.hpp"
 #include "ab_alarm_ui.hpp"
+#include "ab_ask_ui.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_sfx.h"
 
@@ -122,7 +123,7 @@ static void on_left(lv_event_t *e)
 static void tick(lv_timer_t *)
 {
     push(foreground());
-    const bool on = !lock::locked() && !power::visible() && !ring::approve_visible();
+    const bool on = !lock::locked() && !power::visible() && !ring::approve_visible() && !ask::visible();
     lv_obj_t *s[2] = {s_bot, s_left};
     for (lv_obj_t *o : s) {
         if (on) { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(o); } else { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
@@ -149,6 +150,7 @@ void init()
     s_bot = strip((466 - kStripLen) / 2, 466 - kStripThick, kStripLen, kStripThick, on_bottom);
     s_left = strip(0, (466 - kStripLen) / 2, kStripThick, kStripLen, on_left);
     s_tm = lv_timer_create(tick, 250, nullptr);
+    ask::init();   /* 0.6.2-a: the ¿Permitir? card sits above everything sysgest covers */
     tick(nullptr);
 }
 
