@@ -3,7 +3,7 @@
  * screen stays the local 0..9 example. Keys never pass through here. */
 #pragma once
 #include <stdint.h>
-#define AB_HUB_SAS_MOD 60   /* same as AB_SAS_MOD in main/link/ab_link.h */
+#define AB_HUB_SAS_MOD 100  /* same as AB_SAS_MOD in main/link/ab_link.h */
 #ifdef __cplusplus
 extern "C" {
 #endif

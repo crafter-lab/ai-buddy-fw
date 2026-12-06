@@ -44,7 +44,7 @@ static lv_obj_t *s_dig[3], *s_card[3], *s_dot[3], *s_cn[3], *s_cs[3];
 static int s_scr = S_HUB, s_stop;
 static int s_code[3] = {0, 0, 0}, s_cur;
 static int s_hub_seen = -1; static uint32_t s_pin_seen;
-static inline int code_mod() { return s_hub_ops ? AB_HUB_SAS_MOD : 10; }   /* real pairing: 0..59 (PROTOCOL.md) */
+static inline int code_mod() { return s_hub_ops ? AB_HUB_SAS_MOD : 10; }   /* real pairing: 0..99 (PROTOCOL.md) */
 static int s_bright = 72, s_vol = 44, s_dmode;
 static lv_obj_t *s_x;                            /* 0.5.9-d: the example screens are rebuilt in here on every paint and freed on hide */
 static int s_term_off, s_page, s_sent, s_opened;   /* terminal scroll, reader page, chat sent, lock opened (examples) */
@@ -85,7 +85,7 @@ static void draw_cv(lv_event_t *e)
     } else if (s_scr == S_PAIR) {   /* 40 faint marks, the turned position lit; a check under each confirmed digit */
         lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l);
         l.width = 4; l.round_start = 1; l.round_end = 1;
-        const int pos = s_code[s_cur] * 40 / code_mod();   /* 10 digits (example) or 60 numbers over 40 marks */
+        const int pos = s_code[s_cur] * 40 / code_mod();   /* 10 digits (example) or 100 numbers over 40 marks */
         for (int i = 0; i < 40; i++) {
             const int32_t ang = i * 9 - 90;
             const int32_t s = lv_trigo_sin(ang), c = lv_trigo_cos(ang);

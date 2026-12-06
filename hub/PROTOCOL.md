@@ -27,13 +27,13 @@ device as the one that checks. The device only answers `pair1` while the user is
 | 2 | D→M | `@pair2 pk=<PKd> c=SHA256("ab-commit"‖PKm‖PKd‖Nd) id=<device id> fw=<version>` |
 | 3 | M→D | `@pair3 n=<Nm 16B hex>` |
 | 4 | D→M | `@pair4 n=<Nd>`; the Mac checks the commitment |
-| 5 | both | `h = SHA256("ab-pair-v1"‖PKm‖PKd‖Nm‖Nd)`, `t = HMAC(h, "ab-sas")`, numbers `i = BE32(t[4i..4i+3]) mod 60`, i = 0..2 |
+| 5 | both | `h = SHA256("ab-pair-v1"‖PKm‖PKd‖Nm‖Nd)`, `t = HMAC(h, "ab-sas")`, numbers `i = BE32(t[4i..4i+3]) mod 100`, i = 0..2 |
 | 6 | user | the Mac shows the 3 numbers; the user turns the device to each one and taps |
 | 7 | D→M | match: `K = HMAC(X25519(sk, PKpeer), "ab-key"‖h)`, store K + Mac id in NVS, `@pair5 ok=1 p=HMAC(K,"ab-confirm-d")[:16]`; no match: `@pair5 ok=0 why=numbers` and the attempt is over |
 | 8 | Mac | checks `p`, stores K + device id in the Keychain |
 
 A man in the middle has to fix his nonce on one side before seeing the other side's, so he matches the numbers with
-probability 1/216 000 per attempt, and each attempt needs the user to dial on the device. A failed attempt keeps the
+probability 1/1 000 000 per attempt, and each attempt needs the user to dial on the device. A failed attempt keeps the
 previous pairing; a successful one replaces it (one Mac per device, v1).
 
 ## Session

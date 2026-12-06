@@ -69,7 +69,7 @@ int main(void)
     /* 2. pairing: both sides show the same 3 numbers, dialling them pairs both */
     setup(0); ab_link_dev_allow_pairing(&dev, 1); ab_link_mac_pair(&mac); pump();
     CHECK(has_ev(&sd, AB_EV_PAIR_SAS) && has_ev(&sm, AB_EV_PAIR_SAS), "both sides reach the 3-number step");
-    CHECK(!memcmp(dev.sas, mac.sas, 3) && dev.sas[0] < 60 && dev.sas[1] < 60 && dev.sas[2] < 60, "same numbers on both, each 0..59");
+    CHECK(!memcmp(dev.sas, mac.sas, 3) && dev.sas[0] < AB_SAS_MOD && dev.sas[1] < AB_SAS_MOD && dev.sas[2] < AB_SAS_MOD, "same numbers on both, each 0..99");
     printf("     numbers %d %d %d\n", mac.sas[0], mac.sas[1], mac.sas[2]);
     int r = ab_link_dev_dial(&dev, mac.sas[0], mac.sas[1], mac.sas[2]); pump();
     CHECK(r == 1 && dev.paired && mac.paired && !memcmp(dev.key, mac.key, 32), "dialling the numbers pairs both with the same key");
@@ -101,7 +101,7 @@ int main(void)
     /* 5. wrong numbers abort and keep the previous pairing */
     setup(1); uint8_t oldkey[32]; memcpy(oldkey, dev.key, 32);
     ab_link_dev_allow_pairing(&dev, 1); ab_link_mac_pair(&mac); pump();
-    r = ab_link_dev_dial(&dev, (mac.sas[0] + 1) % 60, mac.sas[1], mac.sas[2]); pump();
+    r = ab_link_dev_dial(&dev, (mac.sas[0] + 1) % AB_SAS_MOD, mac.sas[1], mac.sas[2]); pump();
     CHECK(r == 0 && has_ev(&sd, AB_EV_PAIR_FAILED) && has_ev(&sm, AB_EV_PAIR_FAILED), "wrong numbers fail on both sides");
     CHECK(dev.paired && !memcmp(dev.key, oldkey, 32), "device keeps its previous pairing after a failed attempt");
     r = ab_link_dev_dial(&dev, mac.sas[0], mac.sas[1], mac.sas[2]);

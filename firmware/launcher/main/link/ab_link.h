@@ -11,7 +11,7 @@ extern "C" {
 #define AB_LINK_VERSION 1
 #define AB_LINE_MAX 256
 #define AB_KV_MAX 12
-#define AB_SAS_MOD 60   /* each pairing number is 0..59, three of them */
+#define AB_SAS_MOD 100  /* each pairing number is 0..99, three of them */
 
 typedef enum { AB_ROLE_DEV = 'D', AB_ROLE_MAC = 'M' } ab_role_t;
 typedef struct { const char *k, *v; } ab_kv_t;

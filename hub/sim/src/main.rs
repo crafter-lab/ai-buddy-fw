@@ -5,7 +5,7 @@
 //! Flags: `--port N`, `--auto` (accept pairing and dial the right numbers after 1.2 s, like a user would),
 //! `--wrong` (with --auto: dial wrong numbers), `--store PATH` (pairing store, default $TMPDIR/ab-sim-pairing.txt).
 //! Example data only; the store holds a test key for this simulator, never a device key.
-use ab_link::{hex, os_rng, Event, Link, Pairing, Role};
+use ab_link::{hex, os_rng, Event, Link, Pairing, Role, SAS_MOD};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -107,7 +107,7 @@ fn main() {
             In::Net(l) => link.feed(format!("{l}\n").as_bytes()),
             In::AutoDial => {
                 if let Some(s) = link.dev_sas() {
-                    let d = |i: usize| if wrong && i == 0 { (s[i] as i32 + 1) % 60 } else { s[i] as i32 };
+                    let d = |i: usize| if wrong && i == 0 { (s[i] as i32 + 1) % SAS_MOD as i32 } else { s[i] as i32 };
                     eprintln!("DIAL {}", if link.dev_dial(d(0), d(1), d(2)) { "ok" } else { "fail" });
                 }
             }

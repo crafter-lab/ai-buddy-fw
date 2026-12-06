@@ -2,6 +2,10 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.6.1-a - 2026-12-06 (Ignacio t435u)
+
+- **Pairing SAS range 0..99:** hub link v1 now derives the three numbers as `BE32(t[4i..4i+3]) mod 100` (was `mod 60`). The device bezel selector, device-side validation, desktop app hint, `ab-link` (Rust and C) and docs all use 0..99, two digits, wrapping. Firmware 0.6.1-a and the AI Buddy app 0.6.1-a must be used together; 0.6.1 (mod 60) will not agree on the numbers. A man in the middle now matches with probability 1/1 000 000 per attempt.
+
 ## 0.6.0-c - 2026-12-05 (Ignacio t425u)
 
 - **Patio as the 5th lock / home page:** the carousel is Cara, Analógico, Digital, Uso, Patio (five dots). The Patio page borrows the world layer and renders the live Patio as an ambient page at 4 fps (the full world runs at 8); it stops redrawing once the dark lock stage starts (15 s idle) and the dark-stage rule still applies. Lock swipes keep moving between pages (the page has no pan). A tap opens the full Patio as today; back returns to the main ring. The battery indicator stays on top.

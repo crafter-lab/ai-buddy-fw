@@ -14,7 +14,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 pub const VERSION: u32 = 1;
 pub const LINE_MAX: usize = 256;
 pub const KV_MAX: usize = 12;
-pub const SAS_MOD: u32 = 60;
+pub const SAS_MOD: u32 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -695,7 +695,7 @@ mod tests {
         m.mac_pair();
         pump(&mut m, &mut d);
         let s = d.dev_sas().unwrap();
-        assert!(!d.dev_dial(((s[0] + 1) % 60) as i32, s[1] as i32, s[2] as i32));
+        assert!(!d.dev_dial(((s[0] as u32 + 1) % SAS_MOD) as i32, s[1] as i32, s[2] as i32));
         pump(&mut m, &mut d);
         assert!(m.take_events().contains(&Event::PairFailed));
         assert!(m.pairing.is_none() && d.pairing.is_none());

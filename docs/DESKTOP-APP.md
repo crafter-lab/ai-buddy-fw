@@ -15,7 +15,10 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
    other Keychain items.
 4. `hub/app` stays in the tree as reference until the merge lands, then is removed in a normal commit.
 
-## Done in 0.6.1 (2026-12-06)
+## Done in 0.6.1 and 0.6.1-a (2026-12-06)
+
+0.6.1-a (t435u): the three SAS numbers are 0..99 on both sides (was 0..59 in 0.6.1). Upgrade the firmware and the app together.
+
 
 - `desktop-app/src-tauri/src/link.rs` is the hub link, Mac role (`ab-link` from `hub/link`). Two transports: BLE Nordic UART
   to the real device (through the same `tauri-plugin-blec` handler the app already had) and TCP to the simulator
@@ -25,15 +28,15 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
   `device-pairing` (peer id + K). K never reaches the web view, the logs or a file. "Olvidar" deletes that item only.
 - UI: cards "Aparato (enlace hub v1)" (connect, pair, the 3 numbers to dial, forget) and "Mando HY300" (12 keys sent as
   `rc k=...`; the device forwards them to the projector over its own BLE HID link when Mando is connected).
-- Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1.
+- Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1-a (SAS range 0..99; 0.6.1 firmware and app used 0..59 and must be upgraded together).
 - Installed over `~/Applications/AI Buddy.app` after a backup in `~/build/ai-buddy-private/app-backup-2026-12-06/`.
   Rollback: quit the app, `ditto` the backup back.
 - Note: the window CSP blocks inline `style=""` attributes (Tauri adds nonces), so new markup uses classes.
 
-### Pairing with the device (firmware 0.6.1, `AB_HUB_LINK` on)
+### Pairing with the device (firmware 0.6.1-a, `AB_HUB_LINK` on)
 1. On the device: Desktop › Emparejar Mac. It advertises "AI Buddy" and accepts `pair1` only on that screen.
 2. In the app: "Conectar BLE". macOS asks for the 6-digit Bluetooth PIN the first time; the device shows it on the
    pairing screen (Escuchar's BLE security: LE Secure Connections with passkey).
-3. "Emparejar": the app shows 3 numbers (0..59). Turn the bezel to each one and tap; after the third tap the device checks
+3. "Emparejar": the app shows 3 numbers (0..99). Turn the bezel to each one and tap; after the third tap the device checks
    them. Green "Emparejado con el Mac" = K saved on both sides; the app then opens the session (`hello`/`auth`).
 This needs a person at the device (dial + taps), by design.
