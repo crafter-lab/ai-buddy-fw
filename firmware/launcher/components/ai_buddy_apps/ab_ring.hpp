@@ -22,6 +22,8 @@ void set_approval_pending(bool pending);
 void init(esp_brookesia::systems::phone::Phone *phone);   /* BEFORE lock::init (stacking), after attach_ui, LVGL lock held */
 bool visible();
 void back();                       /* one level up; on MAIN: nothing */
+void open_patio();                 /* 0.6.0-c: tap on the lock Patio page: the full Patio, back returns to the main ring */
+void refresh();                    /* repaint the current level (the lock gave the world layer back) */
 void home();                       /* main ring, keep the index */
 void reset();                      /* main ring, first stop (Ajustes) */
 void step(int d);                  /* +1 next, -1 previous, clamped */

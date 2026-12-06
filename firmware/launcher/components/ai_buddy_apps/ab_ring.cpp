@@ -733,6 +733,17 @@ void back()
     ab_sfx_play(AB_SFX_BACK);
     paint();
 }
+void open_patio()
+{
+#if AB_V6_FLOW
+    if (approve_visible()) { return; }
+    if (!is_world()) { s_world_back = MAIN; }
+    s_level = PATIO;
+    ab_sfx_play(AB_SFX_CATEGORY);
+    paint();
+#endif
+}
+void refresh() { paint(); }
 void home() { hide_approve(); s_level = MAIN; paint(); }
 void reset()
 {

@@ -17,6 +17,13 @@ typedef enum {
 
 void ab_wui_init(lv_obj_t *parent);            /* full-screen layer, hidden; create it last so it covers the ring */
 void ab_wui_hide(void);
+/* 0.6.0-c: the lock carousel borrows the world layer for its Patio page (ambient). attach moves the layer under `parent`,
+ * detach hides it and gives it back to the ring. While borrowed, ab_wui_hide() from the ring is ignored. */
+void ab_wui_attach(lv_obj_t *parent);
+void ab_wui_detach(void);
+bool ab_wui_borrowed(void);
+void ab_wui_set_frame_ms(int ms);              /* animation period (default 125 ms, ambient 250 ms) */
+void ab_wui_pause(bool paused);                /* stop redrawing (dark / dim lock stage) */
 ab_wui_scene_t ab_wui_scene(void);
 void ab_wui_set_accent(uint32_t rgb);
 int ab_wui_pet_index(const char *id);          /* roster index of a pet id, -1 */

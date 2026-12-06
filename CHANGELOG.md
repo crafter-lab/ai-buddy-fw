@@ -2,6 +2,10 @@
 
 Times are America/Lima. Versions are the launcher's unless noted.
 
+## 0.6.0-c - 2026-12-05 (Ignacio t425u)
+
+- **Patio as the 5th lock / home page:** the carousel is Cara, Analógico, Digital, Uso, Patio (five dots). The Patio page borrows the world layer and renders the live Patio as an ambient page at 4 fps (the full world runs at 8); it stops redrawing once the dark lock stage starts (15 s idle) and the dark-stage rule still applies. Lock swipes keep moving between pages (the page has no pan). A tap opens the full Patio as today; back returns to the main ring. The battery indicator stays on top.
+
 ## 0.6.0-b - 2026-12-05 (Ignacio t417u, t422u)
 
 - **Dark second lock stage:** after 15 s idle on the lock screen the screen goes fully black (with or without USB-C). No charge ring, no text; only the battery indicator stays, and while charging its icon turns into a lightning bolt (the percentage stays).

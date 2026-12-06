@@ -360,7 +360,32 @@ void ab_wui_init(lv_obj_t *parent)
     show_only(AB_WUI_NONE);
 }
 
-void ab_wui_hide(void) { if (s_root) { show_only(AB_WUI_NONE); } }
+static lv_obj_t *s_home_parent;
+static bool s_borrowed;
+void ab_wui_hide(void) { if (s_root && !s_borrowed) { show_only(AB_WUI_NONE); } }
+void ab_wui_attach(lv_obj_t *parent)
+{
+    if (!s_root || !parent) { return; }
+    if (!s_borrowed) { s_home_parent = lv_obj_get_parent(s_root); }
+    s_borrowed = true;
+    if (lv_obj_get_parent(s_root) != parent) { lv_obj_set_parent(s_root, parent); }
+    lv_obj_move_foreground(s_root);
+}
+void ab_wui_detach(void)
+{
+    if (!s_root || !s_borrowed) { return; }
+    s_borrowed = false;
+    show_only(AB_WUI_NONE);
+    if (s_home_parent) { lv_obj_set_parent(s_root, s_home_parent); lv_obj_move_foreground(s_root); }
+    if (s_anim) { lv_timer_set_period(s_anim, 125); }
+}
+bool ab_wui_borrowed(void) { return s_borrowed; }
+void ab_wui_set_frame_ms(int ms) { if (s_anim && ms > 0) { lv_timer_set_period(s_anim, (uint32_t)ms); } }
+void ab_wui_pause(bool paused)
+{
+    if (!s_anim) { return; }
+    if (paused) { lv_timer_pause(s_anim); } else if (s_scene != AB_WUI_NONE) { lv_timer_resume(s_anim); }
+}
 ab_wui_scene_t ab_wui_scene(void) { return s_scene; }
 
 void ab_wui_set_accent(uint32_t rgb)

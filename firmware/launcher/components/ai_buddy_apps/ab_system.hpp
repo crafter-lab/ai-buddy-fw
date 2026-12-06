@@ -66,7 +66,7 @@ void set_weather_for_test(int kind, int temp_c);
 void set_time_synced_for_test();                /* QEMU: no SNTP there */
 
 /* ---- Ajustes > Pantalla de bloqueo (nvs_ext, launcher only; keys lk_def, clk_sec, lk_aod) ---- */
-enum LockScreen : int { LOCK_FACE = 0, LOCK_ANALOG = 1, LOCK_DIGITAL = 2, LOCK_USAGE = 3, LOCK_COUNT = 4 };
+enum LockScreen : int { LOCK_FACE = 0, LOCK_ANALOG = 1, LOCK_DIGITAL = 2, LOCK_USAGE = 3, LOCK_PATIO = 4, LOCK_COUNT = 5 };   /* 0.6.0-c (t425u): Patio is the 5th page */
 int  lock_default();                          /* LockScreen shown first (default LOCK_FACE) */
 bool set_lock_default(int screen);            /* false: applied in RAM only, nvs_ext write failed */
 bool clock_seconds();                         /* seconds hand / digits on the clock screens (default off) */

@@ -332,6 +332,7 @@ X(T_LK_TMR_NEW, "listo \xC2\xB7 toca", "done \xC2\xB7 tap")
 X(T_LK_DICE_HINT, "toca para tirar", "tap to roll")
 X(T_W_PATIO_TITLE, "8. PATIO", "8. YARD")
 X(T_W_PATIO_HINT, "toca puerta %d o mascota", "tap door %d or a pet")
+X(T_LK_PATIO_HINT, "toca para entrar", "tap to go in")   /* 0.6.0-c: Patio page of the lock carousel */
 X(T_W_DOOR, "Pta %d", "Door %d")
 X(T_W_ERRANDS, "2 encargos \xC2\xB7 Ejemplo", "2 errands \xC2\xB7 Sample")
 X(T_PP_TITLE, "POKEPET \xC2\xB7 SKINS", "POKEPET \xC2\xB7 SKINS")

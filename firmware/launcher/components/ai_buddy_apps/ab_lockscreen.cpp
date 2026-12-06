@@ -26,6 +26,8 @@
 #include "ab_alarm_ui.hpp"
 #include "ab_sfx.h"
 #include "ab_energy.hpp"
+#include "ab_energy_pol.h"
+#include "ab_world_ui.h"
 #include "systems/phone/esp_brookesia_phone.hpp"
 
 LV_FONT_DECLARE(ab_font_digits_64)
@@ -165,6 +167,7 @@ static void apply_screen(int idx)
     if (!s_root) { return; }
     const bool special = idx == kViewTimer || idx == kViewDice;
     s_cur = special ? idx : ((idx % kScreens) + kScreens) % kScreens;
+    if (s_cur != sys::LOCK_PATIO && ab_wui_borrowed()) { ab_wui_detach(); }
     lv_obj_add_flag(s_tmr, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_dice, LV_OBJ_FLAG_HIDDEN);
     if (s_cur != sys::LOCK_FACE) { lv_obj_add_flag(s_cara_t, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_d, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_eye[0], LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_cara_eye[1], LV_OBJ_FLAG_HIDDEN); }
@@ -184,6 +187,16 @@ static void apply_screen(int idx)
         lv_obj_add_flag(s_uso, LV_OBJ_FLAG_HIDDEN);
         if (s_cur == kViewTimer) { lv_obj_remove_flag(s_tmr, LV_OBJ_FLAG_HIDDEN); paint_timer(); }
         else { lv_obj_remove_flag(s_dice, LV_OBJ_FLAG_HIDDEN); paint_dice(); }
+    } else if (s_cur == sys::LOCK_PATIO) {      /* 0.6.0-c (Ignacio t425u): the Patio, live and ambient (4 fps), tap = go in */
+        ab_lockface_set_view(AB_LOCK_CLOCK);
+        lv_obj_add_flag(s_lf, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_uso, LV_OBJ_FLAG_HIDDEN);
+        ab_wui_attach(s_root);
+        ab_wui_set_accent(sys::accent());
+        ab_wui_show_patio(ab_wui_patio_sel(), tr(T_W_PATIO_TITLE), tr(T_LK_PATIO_HINT), tr(T_W_DOOR));
+        ab_wui_set_frame_ms(250);
+        ab_wui_pause(lv_display_get_inactive_time(nullptr) >= AB_EN_DIM_MS);
+        for (int i = 0; i < kScreens; i++) { if (s_dots[i]) { lv_obj_move_foreground(s_dots[i]); } }
     } else if (s_cur == sys::LOCK_USAGE) {
         ab_lockface_set_view(AB_LOCK_CLOCK);             /* releases the face */
         lv_obj_add_flag(s_lf, LV_OBJ_FLAG_HIDDEN);
@@ -208,7 +221,7 @@ static void apply_screen(int idx)
     }
     paint_dots();
     paint_cyc();
-    ESP_UTILS_LOGI("lock screen %d (0 cara, 1 analogico, 2 digital, 3 uso, 4 temporizador, 5 dados) seconds=%d aod=%d", s_cur, sec, aod);
+    ESP_UTILS_LOGI("lock screen %d (0 cara, 1 analogico, 2 digital, 3 uso, 4 patio, 5 temporizador, 6 dados) seconds=%d aod=%d", s_cur, sec, aod);
 }
 
 static void draw_timer_ring(lv_event_t *e)   /* dark track + the remaining part of the session from 12 o'clock, clockwise */
@@ -354,6 +367,7 @@ static void tick_cb(lv_timer_t *)
         return;
     }
     if (s_cur == kViewTimer) { paint_timer(); }
+    if (s_cur == sys::LOCK_PATIO) { ab_wui_pause(lv_display_get_inactive_time(nullptr) >= AB_EN_DIM_MS); return; }   /* dark stage: no redraw */
     if (s_cur != sys::LOCK_USAGE) { push_time(); }
 }
 
@@ -393,6 +407,12 @@ void on_gesture(int dx, int dy, int dt_ms)
         apply_screen(s_cur >= kScreens ? (int)sys::LOCK_ANALOG : s_cur + (dx < 0 ? 1 : -1));
     } else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) {
         if (s_cur == kViewDice) { roll_dice(); }
+        else if (s_cur == sys::LOCK_PATIO) {
+            ESP_UTILS_LOGI("lock: tap on Patio -> unlock, open the Patio");
+            ab_wui_detach();
+            unlock();
+            ring::open_patio();
+        }
         else if (s_cur == kViewTimer) { focus::quick_toggle(); paint_timer(); ab_sfx_play(AB_SFX_TICK); }
         else if (s_cur == sys::LOCK_FACE) {   /* the face reacts, then the lock opens */
             ESP_UTILS_LOGI("lock: tap on face -> smile, unlock");
@@ -431,6 +451,7 @@ void unlock()
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
     if (s_locked) { ab_sfx_play(AB_SFX_UNLOCK); }   /* 0.5.8 */
     s_locked = false;
+    if (ab_wui_borrowed()) { ab_wui_detach(); ring::refresh(); }   /* 0.6.0-c: give the world layer back to the ring */
     ab_lockface_set_view(AB_LOCK_CLOCK);   /* frees the face timer/widgets while hidden */
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_display_trigger_activity(nullptr);  /* restart the auto-lock countdown */
