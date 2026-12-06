@@ -154,7 +154,7 @@ static void build_vol()
     lv_label_set_text(s_vol_sub, tr(T_M_VOL_SUB));
     lv_obj_align(s_vol_sub, LV_ALIGN_CENTER, 0, 52);
     s_vol_lim = vlabel(&ab_font_hanken_14, 0x6B7280);
-    lv_label_set_text(s_vol_lim, tr(T_M_VOL_LIM));
+    lv_label_set_text_fmt(s_vol_lim, "%s %%", tr(T_M_VOL_LIM));
     lv_obj_align(s_vol_lim, LV_ALIGN_CENTER, 0, 104);
     lv_obj_add_flag(s_vol, LV_OBJ_FLAG_HIDDEN);
 }

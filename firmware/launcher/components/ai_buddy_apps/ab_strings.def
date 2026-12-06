@@ -316,7 +316,7 @@ X(T_F_DONE_SND, "aviso sonoro ES8311 (sin motor)", "ES8311 chime (no motor)")
 X(T_F_NEW_TAP, "toca = nueva sesi\xC3\xB3n", "tap = new session")
 X(T_M_VOL_HD, "VOLUMEN \xC2\xB7 SYNTH", "VOLUME \xC2\xB7 SYNTH")
 X(T_M_VOL_SUB, "Ajustes > Sonido", "Settings > Sound")
-X(T_M_VOL_LIM, "tope 10 / 100 %", "limits 10 / 100 %")
+X(T_M_VOL_LIM, "tope 10 / 100", "limits 10 / 100")   /* the " %" is added by the caller: strings stay printf-safe (t_i18n) */
 X(T_LK_CYC_FMT, "%d/4 \xC2\xB7 %s", "%d/4 \xC2\xB7 %s")
 X(T_LK_N_CLOCK, "Reloj", "Clock")
 X(T_LK_N_FACE, "Cara", "Face")
