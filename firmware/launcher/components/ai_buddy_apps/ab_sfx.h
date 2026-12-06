@@ -15,7 +15,7 @@ typedef enum {
     AB_SFX_UNLOCK, AB_SFX_BOOT, AB_SFX_LOW_BATT, AB_SFX_LISTEN_START, AB_SFX_LISTEN_END,
     AB_SFX_FOCUS_END, AB_SFX_BREATH_IN, AB_SFX_BREATH_HOLD, AB_SFX_BREATH_OUT,
     AB_SFX_APP_LISTEN, AB_SFX_APP_MUSIC, AB_SFX_APP_FOCUS, AB_SFX_APP_SETTINGS, AB_SFX_APP_AGENTS, AB_SFX_APP_FACES, AB_SFX_APP_GAMES,
-    AB_SFX_APPROVE, AB_SFX_COUNT
+    AB_SFX_APPROVE, AB_SFX_ALARM /* 0.5.9-e (#70, #71) */, AB_SFX_COUNT
 } ab_sfx_t;
 #define AB_SFX_N_CLIPS 5      /* TICK..ERROR live in ab_sfx_clips[] */
 typedef struct { const uint8_t *ulaw; uint32_t n; } ab_sfx_clip_t;   /* 16 kHz mono, G.711 mu-law */

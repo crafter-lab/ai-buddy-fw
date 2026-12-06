@@ -81,6 +81,7 @@ X(T_FAIL_SECURITY, "Seguridad no compatible: usa WPA2 o WPA2/WPA3", "Unsupported
 X(T_FAIL_WEAK, "Se\xC3\xB1" "al muy d\xC3\xA9" "bil: ac\xC3\xA9rcate", "Signal too weak: move closer")
 X(T_FAIL_CODE, "No se pudo conectar (c\xC3\xB3" "digo %d)", "Could not connect (code %d)")
 X(T_R_CLOCK, "Reloj", "Clock")
+X(T_R_ALARM, "Alarma", "Alarm")   /* 0.5.9-e (#71) */
 X(T_R_MUSIC, "M\xC3\xBAsica", "Music")
 X(T_R_FACES, "Caras", "Faces")
 X(T_R_BREATH, "Respiraci\xC3\xB3n", "Breathing")

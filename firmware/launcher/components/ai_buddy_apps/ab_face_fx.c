@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ab_face_fx.h"
+#include "ab_perf_stats.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include "src/misc/cache/instance/lv_image_header_cache.h"
 #if defined(ESP_PLATFORM)
@@ -176,8 +177,10 @@ static uint32_t s_rf_n, s_draw_us_sum, s_draw_us_max, s_flush_us_sum, s_flush_us
 static uint32_t s_win_int_min, s_win_dma_min;
 static int64_t s_ren_t0, s_fl_t0, s_fw_t0, s_fl_frame_us;
 static lv_display_t *s_perf_disp;
+static ab_perf_series_t s_ser_dt, s_ser_df;   /* 0.5.9-e AbPerf v2 (#69): face frame interval (ms) and draw+flush per refresh (us) */
 static void perf_reset_win(uint32_t now)
 {
+    ab_perf_series_reset(&s_ser_dt); ab_perf_series_reset(&s_ser_df);
     s_win_t0 = now;
     s_n = s_sum = s_worst = s_hitch = 0;
     s_rf_n = s_draw_us_sum = s_draw_us_max = s_flush_us_sum = s_flush_us_max = 0;
@@ -199,6 +202,7 @@ static void perf_render_ready(lv_event_t *e)
     const uint32_t fl = s_fl_frame_us > 0 ? (uint32_t)s_fl_frame_us : 0;
     const uint32_t drw = ren > s_fl_frame_us ? (uint32_t)(ren - s_fl_frame_us) : 0;
     s_rf_n++; s_draw_us_sum += drw; s_flush_us_sum += fl;
+    ab_perf_series_add(&s_ser_df, drw + fl);
     if (drw > s_draw_us_max) { s_draw_us_max = drw; }
     if (fl > s_flush_us_max) { s_flush_us_max = fl; }
 }
@@ -214,6 +218,7 @@ static void perf_refr(lv_event_t *e)
             const uint32_t dt = (uint32_t)(now - s_last_face);
             if (dt < 400) {   /* longer gaps are idle holds (nothing to animate), not dropped frames */
                 s_n++; s_sum += dt; if (dt > s_worst) { s_worst = dt; }
+                ab_perf_series_add(&s_ser_dt, dt);
                 if (dt > 50) { s_hitch++; }   /* > 1.5 x the 33 ms frame */
             }
         }
@@ -245,6 +250,14 @@ static void perf_refr(lv_event_t *e)
                  (unsigned)(f_avg / 1000), (unsigned)((f_avg / 100) % 10),
                  (unsigned)(s_flush_us_max / 1000), (unsigned)((s_flush_us_max / 100) % 10),
                  (unsigned)fi, (unsigned)fmin, (unsigned)wmin, (unsigned)dma, (unsigned)wdma, (unsigned)ps, (int)ab_fx_legacy);
+        {   /* AbPerf v2 (#69): one WARN line (shows at the default log level) with the percentiles and the 30 fps verdict */
+            const uint32_t df_avg = ab_perf_series_avg(&s_ser_df), df_p95 = ab_perf_series_pct(&s_ser_df, 95);
+            ESP_LOGW("AbPerf2", "frames %u dt avg %u p95 %u max %u ms | draw+flush avg %u.%u p95 %u.%u max %u.%u ms (n %u) | int min %u winmin %u | ok30 %d",
+                     (unsigned)s_ser_dt.n, (unsigned)ab_perf_series_avg(&s_ser_dt), (unsigned)ab_perf_series_pct(&s_ser_dt, 95), (unsigned)ab_perf_series_pct(&s_ser_dt, 100),
+                     (unsigned)(df_avg / 1000), (unsigned)((df_avg / 100) % 10), (unsigned)(df_p95 / 1000), (unsigned)((df_p95 / 100) % 10),
+                     (unsigned)(ab_perf_series_pct(&s_ser_df, 100) / 1000), (unsigned)((ab_perf_series_pct(&s_ser_df, 100) / 100) % 10), (unsigned)s_ser_df.n,
+                     (unsigned)fmin, (unsigned)wmin, s_ser_df.n ? (int)ab_perf_ok30(df_avg, df_p95, fmin) : -1);
+        }
 #endif
         perf_reset_win(now);
     }

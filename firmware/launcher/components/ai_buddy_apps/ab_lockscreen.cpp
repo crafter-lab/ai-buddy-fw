@@ -21,6 +21,7 @@
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
+#include "ab_alarm_ui.hpp"
 #include "ab_sfx.h"
 #include "ab_energy.hpp"
 #include "systems/phone/esp_brookesia_phone.hpp"
@@ -452,6 +453,7 @@ void on_pwr_short()
 {
     if (energy::wake()) { ESP_UTILS_LOGI("PWR short press -> wake (dim/off), lock screen stays"); return; }   /* 0.5.9-b: sheet 04 "Despertar PWR" */
     if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
+    if (alarm::on_pwr()) { return; }                     /* 0.5.9-e: PWR short while the alarm rings = Posponer */
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */
     focus::hide();      /* a Focus timer keeps counting */

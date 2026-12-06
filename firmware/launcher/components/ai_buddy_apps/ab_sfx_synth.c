@@ -32,6 +32,8 @@ static const ab_note_t n_app_set[] = {{A4, 0, 90, 200}, {D5, 65, 105, 220}};
 static const ab_note_t n_app_agents[] = {{C5, 0, 80, 190}, {G5, 60, 80, 205}, {E6, 120, 110, 190}};
 static const ab_note_t n_app_faces[] = {{E5, 0, 80, 195}, {G5, 55, 80, 205}, {E5, 110, 110, 215}};
 static const ab_note_t n_app_games[] = {{C5, 0, 90, 180}, {E5, 50, 90, 190}, {G5, 100, 90, 200}, {C6, 150, 120, 225}};
+/* 0.5.9-e alarm (#70): two bright double plucks, repeated by the alarm every 2.2 s */
+static const ab_note_t n_alarm[] = {{A5, 0, 150, 200}, {E6, 130, 170, 215}, {A5, 520, 150, 200}, {E6, 650, 210, 215}};
 static const ab_note_t n_approve[] = {{C5, 0, 110, 190}, {E5, 60, 110, 200}, {G5, 120, 140, 215}, {C6, 120, 150, 225}};
 
 #define P(nm, arr, lvl) { nm, arr, (uint8_t)(sizeof(arr) / sizeof((arr)[0])), lvl }
@@ -41,7 +43,7 @@ static const ab_patch_t k_patches[AB_SFX_COUNT - AB_SFX_UNLOCK] = {
     P("breath_in", n_b_in, 150), P("breath_hold", n_b_hold, 135), P("breath_out", n_b_out, 150),
     P("app_listen", n_app_listen, 175), P("app_music", n_app_music, 175), P("app_focus", n_app_focus, 170),
     P("app_settings", n_app_set, 175), P("app_agents", n_app_agents, 170), P("app_faces", n_app_faces, 170),
-    P("app_games", n_app_games, 175), P("approve", n_approve, 131),
+    P("app_games", n_app_games, 175), P("approve", n_approve, 131), P("alarm", n_alarm, 175),
 };
 const ab_patch_t *ab_sfx_patch(ab_sfx_t id)
 {

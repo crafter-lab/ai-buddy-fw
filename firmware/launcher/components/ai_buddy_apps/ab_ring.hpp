@@ -7,7 +7,7 @@ namespace ai_buddy::ring {
 
 enum Level : int { MAIN = 0, AGENTS = 1, CARD = 2, STYLES = 3
 #if AB_V6_FLOW || AB_AGENT_OFFICE
-    , FOCUS, DESKTOP, MCP, GAMES, SOON, OFFICE, HUB
+    , FOCUS, DESKTOP, MCP, CLOCKS, GAMES, SOON, OFFICE, HUB   /* CLOCKS (0.5.9-e): Reloj sub-menu, Reloj + Alarma */
 #endif
 };   /* STYLES: Caras stop, the face style selector */
 
