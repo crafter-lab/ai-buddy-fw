@@ -15,12 +15,15 @@
 #include "ab_music_ui.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_escuchar_ui.hpp"
+#include "ab_desk_ui.hpp"
+#include "ab_uso_ui.hpp"
+#include "ab_alarm_ui.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_sfx.h"
 
 namespace ai_buddy::sysgest {
 
-static constexpr int kStripThick = 22, kStripLen = 200, kUpMin = 60, kHoldReach = 40, kHoldMs = 700;
+static constexpr int kStripThick = 30, kStripLen = 240, kUpMin = 60, kHoldReach = 40, kHoldMs = 700;
 static lv_obj_t *s_bot, *s_left;
 static lv_timer_t *s_tm;
 static int s_mru[4] = {-1, -1, -1, -1};
@@ -82,6 +85,11 @@ static void do_back()
 {
     if (mando::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close mando)"); ab_sfx_play(AB_SFX_BACK); mando::hide(); return; }
     if (dice::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close dados)"); ab_sfx_play(AB_SFX_BACK); dice::hide(); return; }
+    if (desk::visible() || uso::visible() || alarm::visible()) {   /* 0.6.1-c: these had no left-edge back, only swipe down / bottom swipe */
+        ESP_UTILS_LOGI("gesture: left edge -> back (close desktop/uso/alarm)"); ab_sfx_play(AB_SFX_BACK);
+        if (desk::visible()) { desk::hide(); } else if (uso::visible()) { uso::hide(); } else { alarm::hide(); }
+        return;
+    }
     if (foreground() != APP_NONE) { ESP_UTILS_LOGI("gesture: left edge -> back (close app)"); ab_sfx_play(AB_SFX_BACK); close_foreground(); }
     else if (ring::visible() && ring::level() > 0) { ESP_UTILS_LOGI("gesture: left edge -> back (ring up)"); ab_sfx_play(AB_SFX_BACK); ring::back(); }
 }
