@@ -3,9 +3,8 @@
 
 Keeps printable ASCII, U+00B0, U+2022 and the LV_SYMBOL_* glyphs the launcher draws at each size.
 Glyph bitmaps, descriptors, kerning classes, the class-pair matrix and all font metrics are copied
-verbatim; only glyph IDs, bitmap offsets and the cmaps are rebuilt. The output keeps the upstream
-file name, symbol name and LV_FONT_MONTSERRAT_* guard, so it drops in over the staged LVGL copy
-(tools/scripts/preflash-gate.sh does that; the managed component itself is never edited).
+verbatim; only glyph IDs, bitmap offsets and the cmaps are rebuilt. The output exports the original
+font names from ai_buddy_apps/fonts. The launcher-specific Kconfig choice disables the stock objects.
 
 Usage: subset_montserrat.py LVGL_SRC_FONT_DIR OUT_DIR   (generates, then verifies every glyph)
        subset_montserrat.py --verify LVGL_SRC_FONT_DIR OUT_DIR
@@ -27,12 +26,12 @@ COMMON = list(range(0x20, 0x7F)) + [0xB0, 0x2022]          # ASCII, degree, bull
 OK, CLOSE, LEFT, RIGHT, KEYBOARD, BACKSPACE, NEW_LINE = 0xF00C, 0xF00D, 0xF053, 0xF054, 0xF11C, 0xF55A, 0xF8A2
 KEYBOARD_MAP = [OK, CLOSE, LEFT, RIGHT, KEYBOARD, BACKSPACE, NEW_LINE]   # lv_keyboard.c default maps
 SYMBOLS = {
-    # 14 is LV_FONT_DEFAULT: "Pulsa %s para conectar" (OK) plus the keyboard map as a safety net
-    14: KEYBOARD_MAP,
+    # Settings confirmation label in both languages
+    14: [OK],
     # Ajustes keyboard (lv_keyboard at 18)
     18: KEYBOARD_MAP,
-    # Ajustes menu/rows/back/Wi-Fi/password, ring approval, music, escuchar; keyboard map as a safety net
-    22: KEYBOARD_MAP + [0xF001, 0xF00B, 0xF021, 0xF028, 0xF03E, 0xF043, 0xF048, 0xF04B, 0xF04C,
+    # Ajustes menu/rows/back/Wi-Fi/password, ring approval, music, escuchar
+    22: [OK, LEFT, KEYBOARD, 0xF001, 0xF00B, 0xF021, 0xF028, 0xF03E, 0xF043, 0xF048, 0xF04B, 0xF04C,
                         0xF04D, 0xF051, 0xF06E, 0xF1EB],
 }
 
@@ -86,7 +85,7 @@ def parse(text):
     f['pairs'] = ints(text[j:k])
     f['cnt'] = (int(re.search(r'\.left_class_cnt\s*= (\d+)', text)[1]),
                 int(re.search(r'\.right_class_cnt\s*= (\d+)', text)[1]))
-    f['tail'] = text[text.index('/*Collect the kern class'):]
+    f['tail'] = text[text.index('/*Collect the kern class'):].split('#endif /*#if LV_FONT_MONTSERRAT_')[0].rstrip() + '\n'
     return f
 
 
@@ -127,7 +126,7 @@ def generate(text, size):
     while bmp and bmp[-1] == '':
         bmp.pop()
     bmp[-1] = bmp[-1].rstrip(',')
-    head = text[:text.index('/*Store the image of the glyphs*/')]
+    head = text[:text.index('#ifdef LV_LVGL_H_INCLUDE_SIMPLE')] + '#include "lvgl.h"\n\n'
     head = head.replace(' * Opts:', f' * Subset (ai-buddy launcher 0.5.5, tools/subset_montserrat.py): {len(keep)} glyphs of the upstream file\n * Opts:', 1)
     out = [head,
            '/*Store the image of the glyphs*/\nstatic LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {\n',
@@ -183,7 +182,7 @@ def main():
         assert hashlib.sha256(raw).hexdigest() == SOURCES[size], f'{name}: unpinned LVGL source'
         old = raw.decode()
         new, keep = generate(old, size)
-        dst = out / name
+        dst = out / f'ab_montserrat_{size}.c'
         if only_verify:
             assert dst.read_text() == new, f'{dst} is stale; regenerate'
         else:
