@@ -53,6 +53,7 @@
 #include "ab_voice.hpp"
 #include "ab_xz.h"
 #include "ab_sfx.h"
+#include "ab_batt_ui.hpp"
 #if AB_V6_FLOW
 #include <cmath>
 #include "ab_imu.h"
@@ -893,7 +894,10 @@ static void status_timer_cb(lv_timer_t *)
     static int tick = 0;
     if ((tick++ % 5) == 0) {
         int pct; bool chg;
-        if (battery(pct, chg)) { sb->setBatteryPercent(chg, pct); }
+        if (battery(pct, chg)) { sb->setBatteryPercent(chg, pct); batt::set(pct, chg); }
+#ifndef AB_QEMU
+        else { batt::set(-1, false); }   /* no gauge: hide the indicator (the simulator keeps its fixed value) */
+#endif
     }
 }
 

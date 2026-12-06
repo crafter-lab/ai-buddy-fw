@@ -20,6 +20,7 @@
 #include "ab_lockscreen.hpp"
 #include "ab_music_ui.hpp"
 #include "ab_focus_ui.hpp"
+#include "ab_batt_ui.hpp"
 #include "ab_escuchar.h"
 #include "ab_escuchar_ui.hpp"
 #include "ab_xz.h"
@@ -211,6 +212,7 @@ extern "C" void app_main(void)
         ai_buddy::music::init();      /* ring > Música */
         ai_buddy::focus::init();      /* 0.5.7: ring > Focus > Focus / Respiración */
         ai_buddy::escuchar::init();   /* ring > Escuchar + top-layer red dot & consent banner */
+        ai_buddy::batt::init();       /* 0.5.8: permanent battery indicator, last so it stays on top */
 
         /* Create a timer to update the clock */
         lv_timer_create([](lv_timer_t *t) {
