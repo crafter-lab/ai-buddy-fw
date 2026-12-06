@@ -274,7 +274,7 @@ static size_t rmt_target_count(void) { return ab_rc_target_count(); }
 static const char *rmt_target_name(size_t idx)
 {
     const ab_rc_target_t *t = ab_rc_target_at(idx);
-    return t ? t->name : "Control";
+    return t ? t->name : "Control remoto";
 }
 static size_t rmt_active_target(void) { return s_target_idx; }
 static bool rmt_select_target(const char *id)

@@ -1,6 +1,6 @@
-# Control (device-agnostic remote control)
+# Control remoto (device-agnostic remote control)
 
-Status (0.6.2-a, 2026-12-06): **in the firmware build** (`AB_REMOTE` ON by default; BLE HID only starts while Control is open). Ring > Desktop > **Control** (UI default code `control`; alternate labels `remotes` = "Mandos" and `remote_control` = "Control remoto" tracked for Ignacio's final choice). Backed by an extensible target device registry (`ab_rc_target_t` in `ab_remote.h` / `ab_remote.c`, English identifiers: `hy300`, `android_tv`, ready for additional devices). **HY300 hardware test is BLOCKED** (external projector not connected at the Mac; opening Control to verify Bluetooth handoff with the Hub does not require the projector).
+Status (0.6.2-a, 2026-12-06): **in the firmware build** (`AB_REMOTE` ON by default; BLE HID only starts while Control remoto is open). Ring > Desktop > **Control remoto** (UI code `remote_control`, chosen by Ignacio; fits the 390 px ring chord at 14 chars). Backed by an extensible target device registry (`ab_rc_target_t` in `ab_remote.h` / `ab_remote.c`, English identifiers: `hy300`, `android_tv`, ready for additional devices). **HY300 hardware test is BLOCKED** (external projector not connected at the Mac; opening Control remoto to verify Bluetooth handoff with the Hub does not require the projector).
 
 ## What the projector accepts (sources, read 2026-12-05)
 - Stock remote on HY300 and most HY300 Pro: **infrared**, NEC, address 0x00; Pro+/Ultra ship a Bluetooth air-mouse remote

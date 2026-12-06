@@ -63,7 +63,7 @@ Untagged application lines are ignored.
 | `bye` | both | | clean disconnect |
 | `state` | D→M | `bat vol bright mute` | sent once after SESSION_UP |
 | `bat` | D→M | `p=<0..100> chg=0/1` | battery report (every 60 s on the device, 10 s in the sim) |
-| `rc` | M→D | `k=up/down/left/right/ok/back/home/menu/vol_up/vol_down/mute/play_pause` `[t=<target_id>]` | Hub asks the device to send one Control action to the selected target device (optional `t=` selects the registered target, e.g. `hy300`, `android_tv`) |
+| `rc` | M→D | `k=up/down/left/right/ok/back/home/menu/vol_up/vol_down/mute/play_pause` `[t=<target_id>]` | Hub asks the device to send one Control remoto action to the selected target device (optional `t=` selects the registered target, e.g. `hy300`, `android_tv`) |
 | `hid` | D→M | `k ok=1/0` | the device sent (or could not send) that action over BLE HID / IR |
 
 Rules (CONNECTIONS.md): no token or key other than K ever crosses the link; the Mac never runs an outside action without an

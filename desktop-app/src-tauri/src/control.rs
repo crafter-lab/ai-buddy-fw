@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
-pub const DEFAULT_UI_CODE: &str = "control";
-pub const DEFAULT_UI_LABEL: &str = "Control";
+pub const DEFAULT_UI_CODE: &str = "remote_control";
+pub const DEFAULT_UI_LABEL: &str = "Control remoto";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct UiNameOption {
@@ -18,19 +18,19 @@ pub struct UiNameOption {
 
 pub const UI_NAME_OPTIONS: &[UiNameOption] = &[
     UiNameOption {
+        code: "remote_control",
+        label: "Control remoto",
+        note: "Seleccionado por Ignacio; familiar, con la lista de destinos debajo.",
+    },
+    UiNameOption {
         code: "control",
         label: "Control",
-        note: "Corto, cabe en el anillo y no ata a un proyector (por defecto).",
+        note: "Alternativa corta para anillo.",
     },
     UiNameOption {
         code: "remotes",
         label: "Mandos",
-        note: "Plural, implica lista de dispositivos destino.",
-    },
-    UiNameOption {
-        code: "remote_control",
-        label: "Control remoto",
-        note: "Familiar; la lista de dispositivos destino va debajo.",
+        note: "Alternativa en plural.",
     },
 ];
 
@@ -133,6 +133,8 @@ mod tests {
 
     #[test]
     fn registry_defaults_and_selection() {
+        assert_eq!(DEFAULT_UI_CODE, "remote_control");
+        assert_eq!(DEFAULT_UI_LABEL, "Control remoto");
         let reg = new_state();
         assert_eq!(reg.selected_id(), "hy300");
         assert!(reg.list().len() >= 2);

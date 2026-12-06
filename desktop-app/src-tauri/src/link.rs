@@ -481,7 +481,7 @@ pub fn link_connect_sim(app: AppHandle, hub: State<LinkState>, port: u16) -> Res
 }
 
 fn is_hub_puck(name: &str) -> bool {
-    name.starts_with("AI Buddy") && !name.contains("Mando") && !name.contains("Control")
+    name.starts_with("AI Buddy") && !name.contains("Mando") && !name.contains("Control") && !name.contains("Remote")
 }
 
 /// Connects to the puck over BLE Nordic UART: first any already-connected "AI Buddy",

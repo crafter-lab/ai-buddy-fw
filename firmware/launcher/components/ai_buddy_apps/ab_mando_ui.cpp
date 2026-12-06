@@ -65,7 +65,7 @@ static void paint_status()
     const ab_rmt_state_t st = s_ops && s_ops->state ? s_ops->state() : AB_RMT_ERROR;
     const char *t;
     uint32_t c = sys::accent();
-    if (!s_ops) { t = L("Control no incluido en esta build", "Control not in this build"); c = 0x9CA3AF; }
+    if (!s_ops) { t = L("Control remoto no incluido", "Remote control not in this build"); c = 0x9CA3AF; }
     else if (st == AB_RMT_CONNECTED) { t = L("Conectado al dispositivo", "Connected to device"); }
     else if (st == AB_RMT_ADV) { t = L("Empareja \"AI Buddy Control\"", "Pair \"AI Buddy Control\""); c = 0xFFB124; }
     else if (st == AB_RMT_BUSY) { t = L("Bluetooth en uso por Escuchar", "Bluetooth busy (Escuchar)"); c = 0xFF508F; }
@@ -82,10 +82,11 @@ static void paint()
     static const int kRot[5] = {900, 900, 0, 0, 0};
     static const char *kV[5] = {"+", "-", LV_SYMBOL_PLAY, LV_SYMBOL_LIST, nullptr};
     const uint32_t acc = sys::accent();
-    char hdr[48];
+    char hdr[56];
+    const char *base = L("CONTROL REMOTO", "REMOTE CONTROL");
     const char *tname = (s_ops && s_ops->target_name && s_ops->active_target) ? s_ops->target_name(s_ops->active_target()) : nullptr;
-    if (tname && tname[0]) { snprintf(hdr, sizeof hdr, "CONTROL \xC2\xB7 %s", tname); }
-    else { snprintf(hdr, sizeof hdr, "CONTROL"); }
+    if (tname && tname[0]) { snprintf(hdr, sizeof hdr, "%s \xC2\xB7 %s", base, tname); }
+    else { snprintf(hdr, sizeof hdr, "%s", base); }
     lv_label_set_text(s_title, hdr);
     lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 56);
     for (int k = 0; k < 5; k++) {
@@ -198,7 +199,7 @@ static void build()
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_LONG_PRESSED, nullptr);
     s_title = label(s_root, &ab_font_hanken_14, 0x9CA3AF);
-    lv_obj_set_style_text_letter_space(s_title, 2, 0);
+    lv_obj_set_style_text_letter_space(s_title, 1, 0);
     s_status = label(s_root, &ab_font_hanken_14, 0x2EE6A6);
     s_pad = box(s_root, 252, 252, 0x0D1117, LV_RADIUS_CIRCLE);
     lv_obj_set_pos(s_pad, 233 - 126, 220 - 126);
