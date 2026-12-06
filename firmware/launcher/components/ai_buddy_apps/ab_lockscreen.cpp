@@ -98,12 +98,20 @@ static void build_uso(lv_obj_t *p)
 }
 
 /* ---------------------------------------------------------------- core */
+#ifdef AB_QEMU
+static int s_sim_hms = -1;   /* simulator: frozen clock for the contact sheets */
+#endif
 static void push_time()
 {
     time_t now = time(nullptr);
     struct tm t = {};
     localtime_r(&now, &t);
+#ifdef AB_QEMU
+    if (s_sim_hms >= 0) { t.tm_hour = s_sim_hms / 3600; t.tm_min = (s_sim_hms / 60) % 60; t.tm_sec = s_sim_hms % 60; t.tm_mon = 11; t.tm_mday = 3; t.tm_year = 126; }
+    const bool synced = s_sim_hms >= 0 || sys::time_synced();
+#else
     const bool synced = sys::time_synced();          /* no fake time before SNTP / a 2026+ RTC */
+#endif
     const bool valid = synced || t.tm_year >= 126;
     ab_lockface_set_time_valid(valid);
     if (valid) { ab_lockface_set_time(t.tm_hour, t.tm_min, t.tm_sec); }
@@ -271,6 +279,9 @@ void on_pwr_short()
         ab_sfx_play(AB_SFX_LOCK);
     }
 }
+#ifdef AB_QEMU
+void sim_time(int h, int m, int s) { s_sim_hms = h * 3600 + m * 60 + s; push_time(); }
+#endif
 void on_pwr_long()
 {
     ESP_UTILS_LOGI("PWR long hold -> power menu");

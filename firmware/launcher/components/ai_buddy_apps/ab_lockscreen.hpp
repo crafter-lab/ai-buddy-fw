@@ -23,6 +23,7 @@ int  screen();                     /* 0 Cara, 1 Reloj analógico, 2 Reloj digita
 void on_gesture(int dx, int dy, int dt_ms);   /* also used by the QEMU scenario */
 void on_pwr_short();               /* short PWR press (GPIO3): lock + sound, or cycle the clock while locked */
 void on_pwr_long();                /* 0.5.7: PWR held 1.5 s -> power menu */
+void sim_time(int h, int m, int s);   /* QEMU only: freeze the clock shown on the lock screens (the sheet examples use 11:42) */
 bool aod_view();                   /* 0.5.7: the cycle is on its AOD step */
 
 } // namespace ai_buddy::lock
