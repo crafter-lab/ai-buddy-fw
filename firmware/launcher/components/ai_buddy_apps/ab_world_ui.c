@@ -361,11 +361,12 @@ void ab_wui_init(lv_obj_t *parent)
     lv_obj_set_pos(food, 7, 2);
     /* 0.6.0-d: the ball (left of the pet, tap = play) and the moon (above the bowl, tap = bed / wake up); own vector art,
      * 44 px tap targets */
-    s_pp_ball = mk_box(s_root, 44, 44, 0xFF7A45, LV_RADIUS_CIRCLE);
-    lv_obj_set_pos(s_pp_ball, C - 136, 236);
-    lv_obj_t *stripe = mk_box(s_pp_ball, 44, 8, 0xFFF3E6, 0);
-    lv_obj_set_pos(stripe, 0, 18);
-    lv_obj_set_style_clip_corner(s_pp_ball, true, 0);
+    s_pp_ball = mk_box(s_root, 40, 40, 0xFFB124, LV_RADIUS_CIRCLE);   /* a plain yellow ball with a highlight (not a sign) */
+    lv_obj_set_pos(s_pp_ball, C - 134, 238);
+    lv_obj_set_style_border_color(s_pp_ball, lv_color_hex(0xC97F12), 0);
+    lv_obj_set_style_border_width(s_pp_ball, 2, 0);
+    lv_obj_t *shine = mk_box(s_pp_ball, 10, 10, 0xFFF3D6, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(shine, 8, 7);
     s_pp_moon = mk_box(s_root, 44, 44, 0x151B27, LV_RADIUS_CIRCLE);
     lv_obj_set_pos(s_pp_moon, C + 88, 190);
     lv_obj_set_style_border_color(s_pp_moon, lv_color_hex(0x2A2D33), 0);
