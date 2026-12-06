@@ -481,7 +481,7 @@ pub fn link_connect_sim(app: AppHandle, hub: State<LinkState>, port: u16) -> Res
 }
 
 fn is_hub_puck(name: &str) -> bool {
-    name.starts_with("AI Buddy") && !name.contains("Mando")
+    name.starts_with("AI Buddy") && !name.contains("Mando") && !name.contains("Control")
 }
 
 /// Connects to the puck over BLE Nordic UART: first any already-connected "AI Buddy",
@@ -835,14 +835,19 @@ pub fn link_unpair(app: AppHandle, hub: State<LinkState>) {
     emit_status(&app, &hub);
 }
 
-/// Mando: asks the device to send one HID action to the projector (the device holds the HID link, not the Mac).
+/// Control: asks the device to send one HID/IR action to the selected target device (the device holds the target link).
 #[tauri::command]
-pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String) -> Result<(), String> {
+pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String, target: Option<String>) -> Result<(), String> {
     const KEYS: [&str; 12] = ["up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"];
     if !KEYS.contains(&key.as_str()) {
         return Err("tecla desconocida".into());
     }
-    hub.link.lock().unwrap().send("rc", &[("k", &key)]).map_err(|e| e.to_string())?;
+    let clean_target = target.filter(|t| !t.is_empty() && t.len() <= 24 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    if let Some(ref tid) = clean_target {
+        hub.link.lock().unwrap().send("rc", &[("k", &key), ("t", tid)]).map_err(|e| e.to_string())?;
+    } else {
+        hub.link.lock().unwrap().send("rc", &[("k", &key)]).map_err(|e| e.to_string())?;
+    }
     pump(&app, &hub);
     Ok(())
 }

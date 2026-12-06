@@ -46,6 +46,7 @@
     .sas span { font: 600 28px ui-monospace, Menlo, monospace; background: #0b0d11; border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; min-width: 64px; text-align: center; color: var(--accent); }
     .pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin-top: 8px; }
     .pad button { height: 40px; font-size: 14px; }
+    select.target-select { background: #0b0d11; color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; font-size: 12px; }
     .ask-box { margin-top: 8px; padding: 9px 10px; border-radius: 8px; border: 1px solid rgba(56,189,248,.45); background: #0d1624; }
     .ask-title { font-weight: 600; font-size: 13px; margin-top: 3px; word-break: break-word; }
     .ask-body { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-word; }
@@ -140,11 +141,12 @@
     </div>
   </div>
 
-  <div class="card" id="mandoCard">
+  <div class="card" id="controlCard">
     <div class="row">
-      <strong>Mando HY300</strong>
-      <span class="muted">vía el aparato · sin verificar con el proyector</span>
+      <strong id="controlTitle">Control</strong>
+      <select id="controlTarget" class="target-select" aria-label="Dispositivo destino"></select>
     </div>
+    <div class="muted mt" id="controlNote">vía el aparato · registro extensible de dispositivos destino</div>
     <div class="pad">
       <button data-k="home">⌂</button><button data-k="up">▲</button><button data-k="menu">☰</button>
       <button data-k="left">◀</button><button data-k="ok">OK</button><button data-k="right">▶</button>
@@ -218,11 +220,12 @@
       if (!invoke) return;
       const snap = await invoke("hub_snapshot");
       document.getElementById("dot").className = snap.bridge_ok ? "dot ok" : "dot";
-      document.getElementById("ver").textContent = "v" + snap.bridge_version;
+      document.getElementById("ver").textContent = "v" + (snap.app_version || "0.6.2-a");
       const badge = document.getElementById("bridgeBadge");
       badge.textContent = snap.bridge_ok ? "Puente OK" : "Puente caído";
       badge.className = "badge " + (snap.bridge_ok ? "ok" : "bad");
-      document.getElementById("endpoints").textContent = "Escuchando: " + snap.endpoints.join(" · ");
+      const bver = snap.bridge_version && snap.bridge_version !== "-" ? " (sidecar v" + snap.bridge_version + ")" : "";
+      document.getElementById("endpoints").textContent = "Puente" + bver + ": " + snap.endpoints.join(" · ");
       document.getElementById("lastSeen").textContent = "Último equipo visto: " + snap.last_seen_device;
       document.getElementById("autostart").checked = !!snap.autostart_enabled;
       bleRunning = !!snap.ble_running;
@@ -300,7 +303,7 @@
       $("btnLinkPair").disabled = !L.conn || L.paired;
       $("btnLinkOff").disabled = !L.conn;
       $("btnLinkForget").disabled = !L.paired;
-      document.querySelectorAll("#mandoCard button").forEach((b) => (b.disabled = !L.up));
+      document.querySelectorAll("#controlCard button").forEach((b) => (b.disabled = !L.up));
       renderPill();
       if (msg) $("linkStatus").textContent = msg;
     }
@@ -316,7 +319,43 @@
     $("btnLinkPair").onclick = () => linkCall("link_pair", {}, "Emparejando…");
     $("btnLinkOff").onclick = () => linkCall("link_disconnect");
     $("btnLinkForget").onclick = () => { if (confirm("¿Olvidar el aparato en este Mac?")) linkCall("link_unpair", {}, "Emparejamiento borrado del Llavero."); };
-    document.querySelectorAll("#mandoCard button").forEach((b) => (b.onclick = () => linkCall("link_send_remote", { key: b.dataset.k })));
+    let selectedControlTarget = "hy300";
+    let controlTargetsMap = {};
+    async function loadControlTargets() {
+      if (!invoke) return;
+      try {
+        const res = await invoke("control_targets");
+        if (res.ui_label) $("controlTitle").textContent = res.ui_label;
+        const sel = $("controlTarget");
+        sel.innerHTML = "";
+        controlTargetsMap = {};
+        for (const t of res.targets || []) {
+          controlTargetsMap[t.id] = t;
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = t.name + (t.status === "planned" ? " (plan)" : "");
+          opt.disabled = t.status !== "ready";
+          sel.appendChild(opt);
+        }
+        selectedControlTarget = res.selected_id || "hy300";
+        sel.value = selectedControlTarget;
+        const cur = controlTargetsMap[selectedControlTarget];
+        if (cur) $("controlNote").textContent = "vía el aparato · " + cur.note;
+      } catch (_) {}
+    }
+    $("controlTarget").onchange = async (e) => {
+      const id = e.target.value;
+      if (!invoke) return;
+      try {
+        const t = await invoke("control_select_target", { targetId: id });
+        selectedControlTarget = t.id;
+        $("controlNote").textContent = "vía el aparato · " + t.note;
+      } catch (_) {
+        $("controlTarget").value = selectedControlTarget;
+      }
+    };
+    document.querySelectorAll("#controlCard button").forEach((b) => (b.onclick = () => linkCall("link_send_remote", { key: b.dataset.k, target: selectedControlTarget })));
+    loadControlTargets();
     const STEP_NAMES = { scan: "Buscar el AI Buddy", connect: "Conectar por BLE", encrypt: "PIN de Bluetooth (macOS)", pair: "Pedir emparejar al aparato", sas: "Confirmar los 3 números en el aparato", keychain: "Guardar la clave en el Llavero" };
     const stepState = {};
     function setStep(id, state, note) {

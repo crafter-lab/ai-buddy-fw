@@ -1,4 +1,5 @@
 mod approve;
+mod control;
 mod hub;
 mod link;
 mod notify;
@@ -50,6 +51,7 @@ struct SessionView {
 
 #[derive(Debug, Serialize)]
 struct HubSnapshot {
+    app_version: String,
     bridge_ok: bool,
     bridge_version: String,
     endpoints: Vec<String>,
@@ -375,6 +377,7 @@ fn hub_snapshot(app: AppHandle, state: State<'_, HubState>) -> HubSnapshot {
     let autostart_enabled = false;
 
     HubSnapshot {
+        app_version: env!("CARGO_PKG_VERSION").into(),
         bridge_ok,
         bridge_version,
         endpoints,
@@ -530,6 +533,7 @@ pub fn run() {
     let link_for_setup = Arc::clone(&link_state);
     let approve_state = approve::new_state();
     let approve_for_setup = Arc::clone(&approve_state);
+    let control_state = control::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
     let mut builder = tauri::Builder::default()
@@ -538,6 +542,7 @@ pub fn run() {
         .manage(state)
         .manage(link_state)
         .manage(approve_state)
+        .manage(control_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -557,7 +562,9 @@ pub fn run() {
             approve::approve_status,
             approve::approve_cancel,
             approve::approve_install_hook,
-            approve::approve_uninstall_hook
+            approve::approve_uninstall_hook,
+            control::control_targets,
+            control::control_select_target
         ]);
 
     #[cfg(desktop)]
