@@ -25,6 +25,10 @@
 #include "ab_uso_ui.hpp"
 #include "ab_alarm_ui.hpp"
 #include "ab_icons.h"
+#include <ctime>
+#include "ab_world.h"
+#include "ab_world_ui.h"
+#include "ab_pokepet.h"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -44,14 +48,14 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET
 };
 struct Stop { int name; int glyph; int act; };
 
 static const Stop kMain[] = {
     {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
     {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC}, {T_R_ESCUCHAR, AB_GLYPH_ESCUCHAR, A_ESCUCHAR},
-    {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS}, {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {T_R_PATIO, AB_GLYPH_PATIO, A_SOON},
+    {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS}, {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {T_R_PATIO, AB_GLYPH_PATIO, A_PATIO},
     {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS}, {T_R_DESKTOP, AB_GLYPH_DESKTOP, A_DESKTOP}, {T_R_MCP, AB_GLYPH_MCP, A_MCP},
     {T_R_STORE, AB_GLYPH_STORE, A_SOON}, {T_R_GAMES, AB_GLYPH_GAMES, A_GAMES},
 };
@@ -75,7 +79,7 @@ static const Stop kMcp[] = {
 static const Stop kGames[] = {
     {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_SOON},
     {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SOON},
-    {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON}, {T_R_POKEPET, AB_GLYPH_GAMES, A_SOON},
+    {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON}, {T_R_POKEPET, AB_GLYPH_GAMES, A_POKEPET},
 };
 #else
 enum Act : int { A_SETTINGS, A_CLOCK, A_USAGE, A_SOON, A_AGENTS, A_MUSIC, A_FACES, A_ESCUCHAR };
@@ -150,6 +154,14 @@ bool office_xiaozhi()
     const ab_pet_t *p = ab_pet(s_idx_ag);
     return p && p->id && !strcmp(p->id, voice::home_agent());
 }
+#endif
+#if AB_V6_FLOW
+/* 0.6.0-a world: Patio, agent offices drawn from the sheets, PokePET (ab_world_ui) */
+static bool s_from_patio;
+static int s_world_back = MAIN;
+static ab_pokepet_t s_pp;
+static uint32_t s_pp_tick;
+static bool is_world() { return s_level == PATIO || s_level == POKEPET || s_level == OFFICE; }
 #endif
 static lv_obj_t *txt(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t c)
 {
@@ -322,9 +334,53 @@ static void paint_office()
     else { lv_label_set_text(s_card_h, tr(T_APPROVE_H)); }
 }
 #endif
+#if AB_V6_FLOW
+static int stat_of(int pet, int which);
+static const char *pp_status()
+{
+    static const int k[] = {T_PP_OK, T_PP_HUNGRY, T_PP_TIRED, T_PP_SAD, T_PP_HAPPY, T_PP_SLEEP, T_PP_FULL, T_PP_ATE, T_PP_LOVED};
+    return tr(k[ab_pp_mood(&s_pp)]);
+}
+static const char *pet_name(int idx)
+{
+    const ab_pet_t *p = ab_pet(idx);
+    if (p && p->id && !strcmp(p->id, "mascota")) { return tr(T_R_YOUR_PET); }
+    return p && p->name ? p->name : "";
+}
+static void pp_refresh() { ab_wui_pokepet_refresh(pp_status(), pet_name(s_pp.skin)); }
+static void paint_world()
+{
+    ab_wui_set_accent(sys::accent());
+    if (s_level == PATIO) {
+        ab_wui_show_patio(ab_wui_patio_sel(), tr(T_W_PATIO_TITLE), tr(T_W_PATIO_HINT), tr(T_W_DOOR));
+    } else if (s_level == POKEPET) {
+        ab_wui_show_pokepet(&s_pp, tr(T_PP_TITLE), tr(T_PP_HINT));
+        pp_refresh();
+    } else {
+        const int pet = s_idx_ag;
+        const ab_pet_t *p = ab_pet(pet);
+        const char *room = p ? ab_world_office_name(p->id) : nullptr;
+        char pill[96];
+        if (room) { snprintf(pill, sizeof(pill), "%s \xC2\xB7 %s", pet_name(pet), room); }
+        else { snprintf(pill, sizeof(pill), "%s", pet_name(pet)); }
+        const int st[4] = {stat_of(pet, 0), stat_of(pet, 1), stat_of(pet, 2), stat_of(pet, 3)};
+        char ini[2] = {0, 0};
+        if (p && p->name && p->name[0] >= 'A' && p->name[0] <= 'z') { ini[0] = p->name[0] >= 'a' ? (char)(p->name[0] - 32) : p->name[0]; }
+        ab_wui_show_office(pet, pill, tr(T_W_ERRANDS), st, s_approval_pending, ini);
+    }
+}
+#endif
 static void paint()
 {
     if (!s_root) { return; }
+#if AB_V6_FLOW
+    if (is_world()) {
+        for (int i = 0; i < kMaxStops; i++) { lv_obj_add_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN); }
+        paint_world();
+        return;
+    }
+    ab_wui_hide();
+#endif
 #if AB_V6_FLOW || AB_AGENT_OFFICE
     const bool card = s_level == CARD || s_level == OFFICE || s_level == SOON || s_level == HUB;
 #else
@@ -439,6 +495,7 @@ static void toast(const char *t)
     lv_label_set_text(s_toast, t);
     lv_obj_set_style_text_color(s_toast, lv_color_hex(sys::accent()), 0);
     lv_obj_remove_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_toast);   /* above the world layer */
     if (s_toast_tm) { lv_timer_reset(s_toast_tm); return; }
     s_toast_tm = lv_timer_create([](lv_timer_t *t) { lv_timer_delete(t); s_toast_tm = nullptr; lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN); }, 1400, nullptr);
 }
@@ -446,6 +503,15 @@ static void toast(const char *t)
 #if AB_V6_FLOW
 static void step_ex(int d, bool tick)
 {
+    if (!approve_visible() && s_level == PATIO) { ab_wui_patio_step(d); if (tick) { ab_sfx_play(AB_SFX_TICK); } return; }
+    if (!approve_visible() && s_level == POKEPET) {   /* bezel: change skin (any roster pet, clamped) */
+        const int n = s_pp.skin + d;
+        if (n < 0 || n >= ab_pets_count()) { return; }
+        s_pp.skin = n;
+        if (tick) { ab_sfx_play(AB_SFX_TICK); }
+        pp_refresh();
+        return;
+    }
     if (approve_visible() || !is_selector()) { return; }
     int &i = is_submenu() ? s_sub_idx[s_level - FOCUS] : (s_level == MAIN ? s_idx_main : (s_level == STYLES ? s_idx_st : s_idx_ag));
     const int n = i + d;
@@ -504,6 +570,38 @@ static void open_hub()
 }
 #endif
 #if AB_AGENT_OFFICE
+#if AB_V6_FLOW
+static void agent_talk()
+{
+    if (office_xiaozhi()) { voice::start(voice::FROM_RING); return; }
+    ab_sfx_play(AB_SFX_ERROR);
+    toast(tr(T_R_SOON));
+}
+static void world_tap(int x, int y)
+{
+    int arg = -1;
+    const ab_wui_act_t a = ab_wui_tap(x, y, &arg);
+    switch (a) {
+    case AB_WUI_ACT_OPEN_OFFICE:
+        if (arg < 0) { ab_sfx_play(AB_SFX_ERROR); return; }
+        s_idx_ag = arg; s_from_patio = true; s_off_i = 0; s_level = OFFICE; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
+    case AB_WUI_ACT_STATS: ab_sfx_play(AB_SFX_TICK); ab_wui_office_stats_toggle(); return;
+    case AB_WUI_ACT_AGENT:
+        if (s_level == POKEPET) { if (arg >= 0 && arg < ab_pets_count()) { s_pp.skin = arg; ab_sfx_play(AB_SFX_TICK); pp_refresh(); } return; }
+        agent_talk(); return;
+    case AB_WUI_ACT_TALK: agent_talk(); return;
+    case AB_WUI_ACT_APPROVE: show_approve(); return;
+    case AB_WUI_ACT_FEED:
+        if (ab_pp_feed(&s_pp)) { ab_sfx_play(AB_SFX_CONFIRM); } else { ab_sfx_play(AB_SFX_ERROR); }
+        pp_refresh(); return;
+    case AB_WUI_ACT_CARESS:
+        if (s_level == POKEPET) { if (ab_pp_caress(&s_pp)) { ab_sfx_play(AB_SFX_APPROVE); } pp_refresh(); }
+        else { ab_sfx_play(AB_SFX_APPROVE); }
+        return;
+    default: return;
+    }
+}
+#endif
 static void office_tap()
 {
     if (s_off_i == 0) {
@@ -539,6 +637,9 @@ void open()
     }
     if (s_level == AGENTS) {
 #if AB_AGENT_OFFICE
+#if AB_V6_FLOW
+        s_from_patio = false;
+#endif
         s_off_i = 0; s_level = OFFICE; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
 #else
         const ab_pet_t *pet = ab_pet(s_idx_ag);
@@ -574,6 +675,8 @@ void open()
     case A_MCP: enter(MCP); break;
     case A_GAMES: enter(GAMES); break;
     case A_HUB: open_hub(); break;
+    case A_PATIO: s_world_back = s_level; s_level = PATIO; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
+    case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
         const int i = index();
         const bool live = i == 0 || i == 1 || i == 2 || i == 4;   /* Sin hub, Emparejar, Brillo y volumen, Tailscale have a screen; the rest say Próximamente */
@@ -594,7 +697,10 @@ void back()
 {
     if (approve_visible()) { hide_approve(); return; }
     if (s_level == CARD) { s_level = AGENTS; }
-#if AB_AGENT_OFFICE
+#if AB_V6_FLOW
+    else if (s_level == OFFICE) { s_level = s_from_patio ? PATIO : AGENTS; }
+    else if (s_level == PATIO || s_level == POKEPET) { s_level = s_world_back; }
+#elif AB_AGENT_OFFICE
     else if (s_level == OFFICE) { s_level = AGENTS; }
 #endif
 #if AB_V6_FLOW
@@ -623,6 +729,14 @@ void on_gesture(int dx, int dy, int dt_ms)
 {
     if (!s_vis || approve_visible()) { return; }
     const int ax = std::abs(dx), ay = std::abs(dy);
+#if AB_V6_FLOW
+    if (is_world()) {
+        if (dy >= kSwipeMin && ay > ax) { back(); }
+        else if (ax >= kSwipeMin && ax > ay) { if (s_level != OFFICE) { step(dx < 0 ? 1 : -1); } }
+        else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { world_tap(s_p0.x, s_p0.y); }
+        return;
+    }
+#endif
 #if AB_AGENT_OFFICE
     if (s_level == OFFICE) {
         if (dy >= kSwipeMin && ay > ax) { back(); }
@@ -667,7 +781,7 @@ static void on_input(lv_event_t *e)
         const int rx = p.x - kC, ry = p.y - kC;
         s_bezel = s_level != CARD && (rx * rx + ry * ry) >= kBezelMin * kBezelMin;
 #if AB_V6_FLOW
-        s_bezel = s_bezel && is_selector();
+        s_bezel = s_bezel && (is_selector() || s_level == PATIO || s_level == POKEPET);
 #elif AB_AGENT_OFFICE
         s_bezel = s_bezel && s_level != OFFICE;
 #endif
@@ -718,6 +832,17 @@ static void poll_cb(lv_timer_t *)
 {
     set_visible(s_phone && s_phone->getManager().getActiveApp() == nullptr);
 #if AB_V6_FLOW
+    {   /* PokePET lives on in the background: one tick per second, asleep under the lock or at night */
+        const uint32_t now = lv_tick_get();
+        if (!s_pp_tick) { s_pp_tick = now; }
+        const uint32_t el = lv_tick_diff(now, s_pp_tick);
+        if (el >= 1000) {
+            s_pp_tick = now;
+            time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+            ab_pp_tick(&s_pp, el, lock::locked(), lt.tm_year >= 124 ? lt.tm_hour : -1);
+            if (s_vis && s_level == POKEPET) { pp_refresh(); }
+        }
+    }
     gyro_poll();
 #endif
 }
@@ -910,6 +1035,10 @@ void init(esp_brookesia::systems::phone::Phone *phone)
     }
 #endif
     lv_obj_add_flag(s_card, LV_OBJ_FLAG_HIDDEN);
+#if AB_V6_FLOW
+    ab_wui_init(s_root);   /* last child: covers the ring when a world screen is up; never clickable, the ring routes input */
+    ab_pp_init(&s_pp, ab_pet_mine());
+#endif
 
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_vis = false;
