@@ -10,6 +10,7 @@
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
+LV_FONT_DECLARE(ab_font_hanken_30)
 
 static const ab_remote_ops_t *s_ops;
 extern "C" void ab_remote_set_ops(const ab_remote_ops_t *ops) { s_ops = ops; }
@@ -75,15 +76,26 @@ static void paint_status()
 }
 static void paint()
 {
-    static const char *kD[5] = {LV_SYMBOL_UP, LV_SYMBOL_DOWN, LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "OK"};
-    static const char *kV[5] = {LV_SYMBOL_VOLUME_MAX, LV_SYMBOL_MINUS, LV_SYMBOL_PLAY, LV_SYMBOL_LIST, LV_SYMBOL_MUTE};
+    /* up/down are the left/right chevrons turned 90 degrees (the launcher's Montserrat subset has no up/down glyphs) */
+    static const char *kD[5] = {LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "OK"};
+    static const int kRot[5] = {900, 900, 0, 0, 0};
+    static const char *kV[5] = {"+", "-", LV_SYMBOL_PLAY, LV_SYMBOL_LIST, nullptr};
     const uint32_t acc = sys::accent();
     lv_label_set_text(s_title, L("MANDO \xC2\xB7 HY300", "REMOTE \xC2\xB7 HY300"));
     lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 56);
     for (int k = 0; k < 5; k++) {
         if (s_m == M_POINTER) { lv_obj_add_flag(s_key[k], LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(s_key[k], LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(s_key_l[k], (s_m == M_VOL ? kV : kD)[k]);
+        const bool vol = s_m == M_VOL;
+        const char *t = vol ? kV[k] : kD[k];
+        if (!t) { t = L("Silencio", "Mute"); }
+        const bool sym = !vol || k == 2 || k == 3;
+        lv_obj_set_style_text_font(s_key_l[k], sym ? &lv_font_montserrat_22 : (k == 4 ? &ab_font_hanken_14 : &ab_font_hanken_30), 0);
+        lv_label_set_text(s_key_l[k], t);
+        lv_obj_update_layout(s_key_l[k]);
+        lv_obj_set_style_transform_pivot_x(s_key_l[k], lv_obj_get_width(s_key_l[k]) / 2, 0);
+        lv_obj_set_style_transform_pivot_y(s_key_l[k], lv_obj_get_height(s_key_l[k]) / 2, 0);
+        lv_obj_set_style_transform_rotation(s_key_l[k], vol ? 0 : kRot[k], 0);
         lv_obj_center(s_key_l[k]);
         lv_obj_set_style_border_color(s_key[k], lv_color_hex(k == 4 ? acc : 0x2A2D33), 0);
     }
