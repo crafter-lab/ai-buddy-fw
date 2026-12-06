@@ -19,6 +19,7 @@
 #include "ab_i18n.hpp"
 #include "ab_ring.hpp"
 #include "ab_dice_ui.hpp"
+#include "ab_mando_ui.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_desk_ui.hpp"
@@ -477,6 +478,7 @@ void on_pwr_short()
     if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
     if (alarm::on_pwr()) { return; }                     /* 0.5.9-e: PWR short while the alarm rings = Posponer */
     dice::hide();
+    mando::hide();   /* 0.6.0-d: drops the projector link too */
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */
     focus::hide();      /* a Focus timer keeps counting */

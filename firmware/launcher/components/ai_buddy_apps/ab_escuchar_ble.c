@@ -30,6 +30,7 @@ void ab_escuchar_ble_status(ab_esc_ble_status_t *out) { if (out) *out = s_qst; }
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "ab_remote_hook.h"
 
 extern void ble_store_config_init(void);
 
@@ -425,6 +426,10 @@ bool ab_escuchar_ble_is_enabled(void) { return s_enabled; }
 bool ab_escuchar_ble_start(void)
 {
     if (!s_enabled || !ensure_mx()) return false;
+    if (!s_running) {   /* 0.6.0-d: the projector remote (Mando) owns the stack when it ran last: free it first */
+        const ab_remote_ops_t *ro = ab_remote_ops();
+        if (ro && ro->teardown) ro->teardown();
+    }
     xSemaphoreTake(s_mx, portMAX_DELAY);
 
     if (!s_auth_tm) {

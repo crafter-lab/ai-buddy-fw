@@ -89,6 +89,9 @@ static void ab_co5300_rounder_cb(lv_event_t *e)
 }
 #endif
 
+#ifdef AB_REMOTE
+extern "C" void ab_remote_register(void);   /* remote/ab_remote_esp.c: Mando backend (BLE HID for the HY300) */
+#endif
 extern "C" void app_main(void)
 {
     /* 0.5.5: CONFIG_LOG_DEFAULT_LEVEL is WARN. Only main and ai_buddy_apps are compiled with INFO (LOG_LOCAL_LEVEL),
@@ -183,6 +186,9 @@ extern "C" void app_main(void)
     /* System services on app_main's internal stack, outside the LVGL lock (COUNCIL-B1 #8) */
     ai_buddy::sys::init_services();
     ab_escuchar_init();
+#ifdef AB_REMOTE
+    ab_remote_register();
+#endif
     ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 
     {

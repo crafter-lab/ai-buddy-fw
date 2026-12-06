@@ -5,6 +5,8 @@ set(MAIN_SRCS main.cpp)
 if(AB_HUB_LINK)
     list(APPEND MAIN_SRCS link/ab_link.c link/ab_crypto.c)
 endif()
+# 0.6.0-d: the remote is ON by default (size + heap gates pass; it runs only while Mando is open). -DAB_REMOTE=OFF drops it.
+option(AB_REMOTE "Projector remote (Mando): BLE HID for the HY300" ON)
 if(AB_REMOTE)
     list(APPEND MAIN_SRCS remote/ab_remote.c remote/ab_remote_esp.c)
 endif()

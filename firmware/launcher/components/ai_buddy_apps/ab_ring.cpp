@@ -30,6 +30,7 @@
 #include "ab_world_ui.h"
 #include "ab_pokepet.h"
 #include "ab_dice_ui.hpp"
+#include "ab_mando_ui.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -49,7 +50,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE, A_MANDO
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -71,6 +72,7 @@ static const Stop kDesktop[] = {   /* 0.5.8: vision sheet 09, ten stops; every o
     {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_DESK}, {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_DESK}, {T_R_TERMINAL, AB_GLYPH_TERMINAL, A_DESK},
     {T_R_READER, AB_GLYPH_BOOK, A_DESK}, {T_R_BEEPER, AB_GLYPH_CHAT, A_DESK}, {T_R_HOME, AB_GLYPH_HOME, A_DESK},
     {T_R_ENVIRON, AB_GLYPH_CHIP, A_DESK},
+    {T_R_MANDO, AB_GLYPH_TRACKPAD, A_MANDO},   /* 0.6.0-d: HY300 projector remote (BLE HID) */
 };
 static const Stop kMcp[] = {
     {T_R_MARITIME, AB_GLYPH_MCP, A_SOON}, {T_R_COMPOSIO, AB_GLYPH_COMPOSIO, A_SOON}, {T_R_GWS, AB_GLYPH_MCP, A_SOON},
@@ -712,6 +714,7 @@ void open()
     case A_HUB: open_hub(); break;
     case A_PATIO: s_world_back = s_level; s_level = PATIO; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
     case A_DICE: dice::open(); break;
+    case A_MANDO: mando::open(); break;
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
         const int i = index();
