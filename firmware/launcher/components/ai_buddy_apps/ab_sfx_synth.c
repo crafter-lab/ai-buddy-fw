@@ -17,11 +17,11 @@
 #define E6 1319
 
 static const ab_note_t n_unlock[] = {{G5, 0, 90, 200}, {C6, 70, 110, 230}};
-static const ab_note_t n_boot[] = {{C5, 0, 520, 190}, {E5, 150, 520, 200}, {G5, 300, 560, 210}, {C6, 460, 520, 235}};
+static const ab_note_t n_boot[] = {{C5, 0, 380, 190}, {E5, 130, 380, 200}, {G5, 260, 400, 210}, {C6, 400, 420, 235}};
 static const ab_note_t n_lowbatt[] = {{E5, 0, 100, 230}, {C5, 85, 100, 230}, {A4, 170, 120, 240}};
 static const ab_note_t n_lstart[] = {{G5, 0, 60, 190}, {C6, 45, 75, 220}};
 static const ab_note_t n_lend[] = {{C6, 0, 60, 170}, {G5, 45, 75, 190}};
-static const ab_note_t n_focus_end[] = {{C5, 0, 1500, 150}, {E5, 170, 1400, 155}, {G5, 340, 1300, 160}, {C6, 560, 1100, 175}, {E6, 560, 900, 90}};
+static const ab_note_t n_focus_end[] = {{C5, 0, 1100, 150}, {E5, 200, 1000, 155}, {G5, 400, 950, 160}, {C6, 650, 800, 150}};
 static const ab_note_t n_b_in[] = {{C5, 0, 190, 170}, {E5, 90, 190, 190}};
 static const ab_note_t n_b_hold[] = {{G5, 0, 210, 150}};
 static const ab_note_t n_b_out[] = {{E5, 0, 190, 180}, {C5, 90, 190, 170}};
@@ -36,12 +36,12 @@ static const ab_note_t n_approve[] = {{C5, 0, 110, 190}, {E5, 60, 110, 200}, {G5
 
 #define P(nm, arr, lvl) { nm, arr, (uint8_t)(sizeof(arr) / sizeof((arr)[0])), lvl }
 static const ab_patch_t k_patches[AB_SFX_COUNT - AB_SFX_UNLOCK] = {
-    P("unlock", n_unlock, 180), P("boot", n_boot, 190), P("low_battery", n_lowbatt, 235),
-    P("listen_start", n_lstart, 185), P("listen_end", n_lend, 170), P("focus_end", n_focus_end, 190),
+    P("unlock", n_unlock, 180), P("boot", n_boot, 103), P("low_battery", n_lowbatt, 235),
+    P("listen_start", n_lstart, 185), P("listen_end", n_lend, 170), P("focus_end", n_focus_end, 114),
     P("breath_in", n_b_in, 150), P("breath_hold", n_b_hold, 135), P("breath_out", n_b_out, 150),
     P("app_listen", n_app_listen, 175), P("app_music", n_app_music, 175), P("app_focus", n_app_focus, 170),
     P("app_settings", n_app_set, 175), P("app_agents", n_app_agents, 170), P("app_faces", n_app_faces, 170),
-    P("app_games", n_app_games, 175), P("approve", n_approve, 160),
+    P("app_games", n_app_games, 175), P("approve", n_approve, 131),
 };
 const ab_patch_t *ab_sfx_patch(ab_sfx_t id)
 {
@@ -60,9 +60,9 @@ static float voice(const ab_note_t *nt, float t)
     const float len = nt->len_ms * 0.001f;
     if (t < 0.0f || t >= len) { return 0.0f; }
     const float f = (float)nt->hz;
-    const float tau = len * 0.36f;                    /* e^-2.8 left at the end of the note */
+    const float tau = len * 0.30f;                    /* 0.5.9: e^-3.3 left at the end of the note (0.5.8: 0.36, denser tails) */
     float env = expf(-t / tau);
-    if (t < 0.004f) { env *= 0.5f - 0.5f * cosf(3.14159265f * t / 0.004f); }              /* 4 ms attack */
+    if (t < 0.008f) { env *= 0.5f - 0.5f * cosf(3.14159265f * t / 0.008f); }              /* 0.5.9: 8 ms attack (0.5.8: 4 ms) */
     if (t > len - 0.008f) { env *= 0.5f + 0.5f * cosf(3.14159265f * (t - (len - 0.008f)) / 0.008f); }   /* 8 ms release to zero */
     const float ph = TWO_PI * f * t;
     const float s = sinf(ph) + 0.22f * sinf(2.0f * ph) + 0.07f * sinf(3.0f * ph)

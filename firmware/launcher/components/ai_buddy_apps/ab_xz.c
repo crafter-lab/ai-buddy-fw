@@ -234,13 +234,13 @@ static void earcon(ab_sfx_t id)
     const ab_patch_t *p = ab_sfx_patch(id);
     if (!p || !ab_sfx_enabled() || !s_audio_open || !s_spk || s_mic_on) return;
     static int16_t eb[160];
-    ab_aout_t st; ab_aout_reset(&st); st.fade_in = 0;
+    static ab_ear_t st; ab_ear_reset(&st);   /* 0.5.9: earcon bus (static: ctl_task only, keeps its stack small) */
     if (ab_aout_vol_gen() != s_tts_gen) { s_tts_gen = ab_aout_vol_gen(); ab_xz_apply_volume(s_spk); }
     const uint32_t n = ab_synth_samples(p) + 640;   /* + 40 ms of silence so the I2S buffer drains on zeros */
     if (s_wr_mx) xSemaphoreTake(s_wr_mx, pdMS_TO_TICKS(300));
     for (uint32_t pos = 0; pos < n && s_audio_open; pos += 160) {
         ab_synth_render(p, pos, eb, 160);
-        ab_aout_process(&st, eb, 160);
+        ab_ear_process(&st, eb, 160);
         esp_codec_dev_write(s_spk, eb, 320);
     }
     if (s_wr_mx) xSemaphoreGive(s_wr_mx);

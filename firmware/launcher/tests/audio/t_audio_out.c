@@ -104,6 +104,67 @@ static double dc_after(const int16_t *x, int n)
     free(b); return s / (n - n / 2);
 }
 
+
+/* 0.5.9 earcon bus checks: (1) a full-scale burst never leaves the -6 dBFS ceiling and has no step in the gain,
+ * (2) every system sound at volumes 50/70/85/100 stays under the ceiling and its 100 ms RMS at the DAC stays <= -20 dBFS at 100 %,
+ * (3) a 350 Hz high-pass: 100 Hz is cut by > 15 dB, 1 kHz passes within 0.5 dB, (4) silence in = silence out. */
+static void earcon_checks(void)
+{
+    const int16_t lim = (int16_t)(AB_EAR_CEIL * 32767.0f) + 2;
+    ab_aout_set_volume(100);
+    { /* burst: 0.2 s of a full-scale 1 kHz tone after 0.1 s of silence */
+        static int16_t b[16000]; memset(b, 0, sizeof b);
+        for (int i = 1600; i < 4800; i++) b[i] = (int16_t)(32000.0f * sinf(6.2831853f * 1000.0f * (float)i / FS));
+        ab_ear_t e; ab_ear_reset(&e); for (int i = 0; i < 16000; i += 160) ab_ear_process(&e, b + i, 160);
+        int pk = 0, jump = 0; for (int i = 0; i < 16000; i++) { if (abs(b[i]) > pk) pk = abs(b[i]); if (i && abs(b[i] - b[i - 1]) > 20000) jump++; }
+        printf("earcon burst: peak %d (ceiling %d), big steps %d\n", pk, lim, jump);
+        if (pk > lim || jump) fail = 1;
+    }
+    { /* high-pass response */
+        const float fr[2] = {100.0f, 1000.0f}; float lvl[2];
+        for (int k = 0; k < 2; k++) {
+            static int16_t b[16000]; for (int i = 0; i < 16000; i++) b[i] = (int16_t)(6000.0f * sinf(6.2831853f * fr[k] * (float)i / FS));
+            ab_aout_set_volume(10);   /* DAC only: software part 0.5 dB, never limited at this level */
+            ab_ear_t e; ab_ear_reset(&e); for (int i = 0; i < 16000; i += 160) ab_ear_process(&e, b + i, 160);
+            double acc = 0; for (int i = 8000; i < 16000; i++) acc += (double)b[i] * b[i]; lvl[k] = 10 * log10f((float)(acc / 8000.0) / (6000.0f * 6000.0f / 2.0f));
+        }
+        printf("earcon high-pass: 100 Hz %.1f dB, 1 kHz %.1f dB (software gain 0.5 dB included)\n", lvl[0], lvl[1]);
+        if (lvl[0] > -15.0f || fabsf(lvl[1] - 0.5f) > 0.5f) fail = 1;
+        ab_aout_set_volume(100);
+    }
+    { /* silence */
+        static int16_t b[1600]; memset(b, 0, sizeof b); ab_ear_t e; ab_ear_reset(&e); ab_ear_process(&e, b, 1600);
+        for (int i = 0; i < 1600; i++) if (b[i]) { fail = 1; printf("earcon silence not silent\n"); break; }
+    }
+    static const int vols[4] = {50, 70, 85, 100};
+    printf("\nearcon bus: every sound (peak / worst 100 ms RMS at the DAC, volume 100 %%)\n");
+    for (int id = 0; id < AB_SFX_COUNT; id++) {
+        const ab_patch_t *pt = ab_sfx_patch((ab_sfx_t)id);
+        int n; int16_t *b0;
+        if (pt) { n = (int)ab_synth_samples(pt) + 640; b0 = calloc(n, 2); ab_synth_render(pt, 0, b0, n - 640); }
+        else {
+            const uint8_t *u = id == AB_SFX_LOCK ? ab_sfx_lock_ulaw : ab_sfx_clips[id].ulaw; const int m = id == AB_SFX_LOCK ? (int)ab_sfx_lock_n : (int)ab_sfx_clips[id].n;
+            n = m + 640; b0 = calloc(n, 2); for (int i = 0; i < m; i++) b0[i] = (int16_t)(ulaw(u[i]) * 620 / 1024);
+        }
+        for (int k = 0; k < 4; k++) {
+            int16_t *b = malloc(n * 2); memcpy(b, b0, n * 2); ab_aout_set_volume(vols[k]);
+            ab_ear_t e; ab_ear_reset(&e); for (int i = 0; i < n; i += 160) ab_ear_process(&e, b + i, n - i < 160 ? n - i : 160);
+            int pk = 0; double worst = 0;
+            for (int i = 0; i < n; i++) if (abs(b[i]) > pk) pk = abs(b[i]);
+            for (int i = 0; i + 1600 <= n; i += 800) { double acc = 0; for (int j = 0; j < 1600; j++) acc += (double)b[i + j] * b[i + j]; if (acc > worst) worst = acc; }
+            const float dac = ab_aout_dac_db(vols[k]);
+            const double rdb = 10 * log10(worst / 1600.0 / (32768.0 * 32768.0) + 1e-20) + dac;
+            if (pk > lim) { printf("  %s v%d peak %d over the ceiling\n", ab_sfx_name((ab_sfx_t)id), vols[k], pk); fail = 1; }
+            if (vols[k] == 100) {
+                printf("  %-13s peak %6.1f  rms100 %6.1f\n", ab_sfx_name((ab_sfx_t)id), 20 * log10(pk / 32768.0 + 1e-9) + dac, rdb);
+                if (rdb > -20.0) { printf("  %s too hot (%.1f dBFS)\n", ab_sfx_name((ab_sfx_t)id), rdb); fail = 1; }
+            }
+            free(b);
+        }
+        free(b0);
+    }
+}
+
 int main(void)
 {
     printf("volume  T(dB)  DAC new (dB)  sw (dB)  codec vol  | DAC old (dB)\n");
@@ -154,6 +215,7 @@ int main(void)
     printf("\nDC: +9 %% FS offset in, %.1f LSB left after the DC blocker (0.5 s settle)\n", dc_after(sp, sn));
     if (fabs(dc_after(sp, sn)) > 30) fail = 1;
     tone_check();
+    earcon_checks();
     free(sp); free(tmp); free(mn); free(mo);
     printf(fail ? "FAIL\n" : "PASS\n");
     return fail;

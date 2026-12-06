@@ -45,6 +45,25 @@ void ab_aout_reset(ab_aout_t *s);         /* start of a stream: clears filters, 
 void ab_aout_process(ab_aout_t *s, int16_t *pcm, int n);   /* in place: DC blocker, software gain, limiter */
 void ab_aout_fade_out(int16_t *pcm, int n);                /* linear ramp to silence over the buffer (stop/pause without a click) */
 
+/* 0.5.9 earcon bus: system sounds, app-open sounds and xiaozhi earcons go through ab_ear_process instead of ab_aout_process.
+ * Why: 0.5.8 sent the synth through the voice/music stage, whose +6.5 dB software gain (volume 100 %) and -1 dBFS sample-peak limiter
+ * suit speech, not dense chords: boot and the Focus end bell reached a 100 ms RMS of -11 dBFS and the old clips a true peak of +0.4 dBFS
+ * at the DAC. The earcon stage: 2nd-order high-pass 350 Hz (nothing a 28 mm speaker can reproduce, only excursion), software gain
+ * capped at +3 dB, and a 1.5 ms look-ahead limiter with a -6 dBFS ceiling (smooth gain, 80 ms release: no steps, no inter-sample overs). */
+#define AB_EAR_LA 24                 /* look-ahead window, samples (1.5 ms); the output is delayed by AB_EAR_LA - 1 */
+#define AB_EAR_CEIL 0.501f           /* -6 dBFS */
+#define AB_EAR_SW_MAX_DB 3.0f
+typedef struct {
+    float x1, x2, y1, y2;            /* high-pass state */
+    float gr[AB_EAR_LA], m2[AB_EAR_LA], dl[AB_EAR_LA];   /* required gain, release-limited min, delayed signal (rings) */
+    float rel;                       /* release-limited min-hold gain */
+    int wp;
+    float g_sw; int vol;
+    uint32_t limited;                /* samples where the limiter reduced the gain by more than 0.5 dB */
+} ab_ear_t;
+void ab_ear_reset(ab_ear_t *s);
+void ab_ear_process(ab_ear_t *s, int16_t *pcm, int n);
+
 #ifdef __cplusplus
 }
 #endif

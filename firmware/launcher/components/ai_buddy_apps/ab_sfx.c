@@ -33,7 +33,7 @@ static bool s_creating;
 static volatile int s_pending = -1;
 static volatile bool s_stop, s_open, s_abandon, s_fresh;   /* s_abandon: ab_sfx_stop gave up waiting; the worker must not touch the codec again */
 static uint32_t s_gen;                     /* 0.5.7: volume generation applied to the codec */
-static ab_aout_t s_out;
+static ab_ear_t s_ear;                      /* 0.5.9: earcon bus (high-pass, +3 dB max software gain, look-ahead limiter at -6 dBFS) */
 static volatile TickType_t s_mute_until;   /* ab_sfx_stop(): no new sound for 5 s, so nothing reopens the codec while xiaozhi is still starting */
 
 static int16_t ulaw_to_pcm(uint8_t u)
@@ -91,8 +91,7 @@ static void task(void *arg)
         const ab_sfx_clip_t *c = pt ? NULL : (id == AB_SFX_LOCK ? &lock : &ab_sfx_clips[id]);
         const uint32_t total = pt ? ab_synth_samples(pt) : c->n;
         if (ab_aout_vol_gen() != s_gen) { s_gen = ab_aout_vol_gen(); ab_xz_apply_volume(ab_xz_speaker()); }
-        ab_aout_reset(&s_out);
-        s_out.fade_in = 0;   /* the clips start on silence; a fade would soften the click attack */
+        ab_ear_reset(&s_ear);   /* the clips start on silence: no fade-in needed */
         if (pt && s_fresh) {   /* the codec was just opened: 30 ms of silence so its start-up never eats the first note */
             memset(buf, 0, sizeof buf);
             for (int z = 0; z < 3; z++) { esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, SFX_CHUNK * 2); }
@@ -104,7 +103,7 @@ static void task(void *arg)
             const uint32_t n = (total - i) < SFX_CHUNK ? (total - i) : SFX_CHUNK;
             if (pt) { ab_synth_render(pt, i, buf, (int)n); }
             else { for (uint32_t k = 0; k < n; k++) { buf[k] = (int16_t)((int32_t)ulaw_to_pcm(c->ulaw[i + k]) * gain / 1024); } }
-            ab_aout_process(&s_out, buf, (int)n);
+            ab_ear_process(&s_ear, buf, (int)n);
             esp_codec_dev_write((esp_codec_dev_handle_t)ab_xz_speaker(), buf, (int)(n * 2));
         }
         if (s_stop || ab_xz_state() != AB_XZ_OFF) { out_close(); s_stop = false; }
