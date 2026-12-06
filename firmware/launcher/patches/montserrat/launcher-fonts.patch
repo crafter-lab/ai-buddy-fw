@@ -1,0 +1,50 @@
+--- a/managed_components/lvgl__lvgl/Kconfig
++++ b/managed_components/lvgl__lvgl/Kconfig
+@@ -995,6 +995,8 @@
+ 			help
+ 				Select theme default title font
+ 
++			config LV_FONT_DEFAULT_AI_BUDDY
++				bool "AI buddy launcher Montserrat subset (14 px)"
+ 			config LV_FONT_DEFAULT_MONTSERRAT_8
+ 				bool "Montserrat 8"
+ 				select LV_FONT_MONTSERRAT_8
+--- a/managed_components/lvgl__lvgl/src/lv_conf_kconfig.h
++++ b/managed_components/lvgl__lvgl/src/lv_conf_kconfig.h
+@@ -194,7 +194,10 @@
+ /*------------------
+  * DEFAULT FONT
+  *-----------------*/
+-#ifdef CONFIG_LV_FONT_DEFAULT_MONTSERRAT_8
++#if defined(CONFIG_LV_FONT_DEFAULT_AI_BUDDY)
++#  define CONFIG_LV_FONT_DEFAULT (&lv_font_montserrat_14)
++#  define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(lv_font_montserrat_14) LV_FONT_DECLARE(lv_font_montserrat_18) LV_FONT_DECLARE(lv_font_montserrat_22)
++#elif defined(CONFIG_LV_FONT_DEFAULT_MONTSERRAT_8)
+ #  define CONFIG_LV_FONT_DEFAULT &lv_font_montserrat_8
+ #elif defined(CONFIG_LV_FONT_DEFAULT_MONTSERRAT_10)
+ #  define CONFIG_LV_FONT_DEFAULT &lv_font_montserrat_10
+--- a/components/brookesia_core/gui/lvgl/esp_brookesia_lv_helper.cpp
++++ b/components/brookesia_core/gui/lvgl/esp_brookesia_lv_helper.cpp
+@@ -191,19 +191,19 @@
+ #if LV_FONT_MONTSERRAT_12
+         FONT_SWITH_CASE(12);
+ #endif
+-#if LV_FONT_MONTSERRAT_14
++#if LV_FONT_MONTSERRAT_14 || defined(CONFIG_LV_FONT_DEFAULT_AI_BUDDY)
+         FONT_SWITH_CASE(14);
+ #endif
+ #if LV_FONT_MONTSERRAT_16
+         FONT_SWITH_CASE(16);
+ #endif
+-#if LV_FONT_MONTSERRAT_18
++#if LV_FONT_MONTSERRAT_18 || defined(CONFIG_LV_FONT_DEFAULT_AI_BUDDY)
+         FONT_SWITH_CASE(18);
+ #endif
+ #if LV_FONT_MONTSERRAT_20
+         FONT_SWITH_CASE(20);
+ #endif
+-#if LV_FONT_MONTSERRAT_22
++#if LV_FONT_MONTSERRAT_22 || defined(CONFIG_LV_FONT_DEFAULT_AI_BUDDY)
+         FONT_SWITH_CASE(22);
+ #endif
+ #if LV_FONT_MONTSERRAT_24
