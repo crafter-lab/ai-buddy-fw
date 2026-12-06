@@ -14,4 +14,4 @@ Aplicación multiplataforma (**macOS → Windows → Android → iOS**) basada e
 npm install
 npm run build:mac
 ```
-Salida local: `src-tauri/target/release/bundle/macos/AI Buddy.app`.
+Instala la única copia visible en `/Applications/AI Buddy.app` y quita el bundle de `target/` (Launchpad no debe listar un segundo icono).

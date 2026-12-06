@@ -15,6 +15,8 @@ const KC_SERVICE: &str = "com.aibuddy.hub.link";
 const NUS_SVC: Uuid = Uuid::from_u128(0x6E400001_B5A3_F393_E0A9_E50E24DCCA9E);
 const NUS_RX: Uuid = Uuid::from_u128(0x6E400002_B5A3_F393_E0A9_E50E24DCCA9E); // Mac writes
 const NUS_TX: Uuid = Uuid::from_u128(0x6E400003_B5A3_F393_E0A9_E50E24DCCA9E); // device notifies
+// The puck advertises the Omi audio UUID (NUS is on GATT only). Scans must accept either.
+const OMI_SVC: Uuid = Uuid::from_u128(0x19b10000_e8f2_537e_4f6c_d104768a1214);
 
 enum Conn {
     Sim(TcpStream),
@@ -180,25 +182,40 @@ pub fn link_connect_sim(app: AppHandle, hub: State<LinkState>, port: u16) -> Res
     Ok(())
 }
 
-/// Scans 6 s for a device named "AI Buddy" advertising the Nordic UART service, connects and subscribes.
+fn is_hub_puck(name: &str) -> bool {
+    name.starts_with("AI Buddy") && !name.contains("Mando")
+}
+
+/// Connects to the puck over BLE Nordic UART: first any already-connected "AI Buddy",
+/// then a 6 s scan. The advertisement carries the Omi UUID (NUS is only on GATT), so
+/// the scan matches Omi or NUS, then the name "AI Buddy".
 #[tauri::command]
 pub async fn link_connect_ble(app: AppHandle, hub: State<'_, LinkState>) -> Result<String, String> {
     let h = tauri_plugin_blec::get_handler().map_err(|e| e.to_string())?;
-    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
-    h.discover(Some(tx), 6000, ScanFilter::Service(NUS_SVC), false).await.map_err(|e| e.to_string())?;
-    let mut found: Option<String> = None;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
-    while found.is_none() && std::time::Instant::now() < deadline {
-        match tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv()).await {
-            Ok(Some(list)) => {
-                found = list.into_iter().find(|d| d.name.starts_with("AI Buddy") && !d.name.contains("Mando")).map(|d| d.address);
+    let mut found: Option<String> = h
+        .connected_devices()
+        .await
+        .into_iter()
+        .find(|d| is_hub_puck(&d.name))
+        .map(|d| d.address);
+    if found.is_none() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        h.discover(Some(tx), 6000, ScanFilter::AnyService(vec![OMI_SVC, NUS_SVC]), false)
+            .await
+            .map_err(|e| e.to_string())?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+        while found.is_none() && std::time::Instant::now() < deadline {
+            match tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv()).await {
+                Ok(Some(list)) => {
+                    found = list.into_iter().find(|d| is_hub_puck(&d.name)).map(|d| d.address);
+                }
+                Ok(None) => break,
+                Err(_) => {}
             }
-            Ok(None) => break,
-            Err(_) => {}
         }
+        let _ = h.stop_scan().await;
     }
-    let _ = h.stop_scan().await;
-    let addr = found.ok_or("No veo el aparato: abre Desktop › Emparejar Mac en el AI Buddy")?;
+    let addr = found.ok_or("No veo el aparato: deja abierta Desktop › Emparejar Mac en el AI Buddy (solo anuncia BLE en esa pantalla)")?;
     let hub_d = Arc::clone(&hub);
     let app_d = app.clone();
     h.connect(&addr, tauri_plugin_blec::OnDisconnectHandler::from_sync(move || on_lost(&app_d, &hub_d)), false)

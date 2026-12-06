@@ -1,7 +1,7 @@
 # Desktop app: one AI Buddy app (decision, 2026-12-06)
 
 **Canonical directory: `desktop-app/`** (Tauri 2, product "AI Buddy", bundle id `com.aibuddy.hub`).
-That is the app installed on Ignacio's Mac (`~/Applications/AI Buddy.app`, 0.5.2, ad-hoc signed, Dec 5): it supervises the
+That is the app on Ignacio's Mac (canonical install: `/Applications/AI Buddy.app`; 0.5.2 lived in `~/Applications`): it supervises the
 `bridge.py` sidecar (Escuchar bridge), has the Login Item (autostart plugin) and the module list.
 
 `hub/app/` (product "AI Buddy Hub", id `lab.crafter.aibuddy.hub`, 0.6.0) is the phase-2 prototype of the hub link: pairing,
@@ -29,8 +29,7 @@ hello, the simulator connection and the remote keys. It must **not** ship as a s
 - UI: cards "Aparato (enlace hub v1)" (connect, pair, the 3 numbers to dial, forget) and "Mando HY300" (12 keys sent as
   `rc k=...`; the device forwards them to the projector over its own BLE HID link when Mando is connected).
 - Same name, bundle id and Login Item; `bridge.py` supervisor, Escuchar BLE card, sessions and modules unchanged. Version 0.6.1-a (SAS range 0..99; 0.6.1 firmware and app used 0..59 and must be upgraded together).
-- Installed over `~/Applications/AI Buddy.app` after a backup in `~/build/ai-buddy-private/app-backup-2026-12-06/`.
-  Rollback: quit the app, `ditto` the backup back.
+- The only visible copy is `/Applications/AI Buddy.app` (same bundle id). Backups stay zipped under `~/build/ai-buddy-private/app-backup-*/`. `npm run build:mac` installs there and removes the bundle from `src-tauri/target/` so Launchpad does not list a second copy. Rollback: quit the app, unzip a backup and `ditto` it over `/Applications/AI Buddy.app`.
 - Note: the window CSP blocks inline `style=""` attributes (Tauri adds nonces), so new markup uses classes.
 
 ### Pairing with the device (firmware 0.6.1-a, `AB_HUB_LINK` on)
