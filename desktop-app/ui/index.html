@@ -101,7 +101,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="sidebarAppVer">AI Buddy v0.9.0</div>
+        <div id="sidebarAppVer">AI Buddy v1.0.0</div>
         <div id="sidebarFwVer">Aparato sin conectar</div>
       </div>
     </aside>
@@ -111,7 +111,7 @@
       <header class="topbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <h1 class="view-title" id="viewTitle" data-tauri-drag-region>Dispositivo</h1>
-          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v0.9.0</span>
+          <span class="app-ver-chip mono" id="headerAppVer" data-tauri-drag-region>App v1.0.0</span>
         </div>
         <button class="status-pill" id="statusPill" type="button" title="Ver estado del aparato">
           <span class="pill-dot" id="pillDot"></span>
@@ -476,19 +476,19 @@
             </div>
           </div>
 
-          <h2 class="section-heading">Siguiente en el roadmap</h2>
+          <h2 class="section-heading">Estado del roadmap</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">1.0.0 App Store firmado, Actualizador seguro 0x410000 y Juegos WS</div>
-                <div class="row-sub">Verificación ECDSA P-256, actualización segura del aparato y puente opcional para Pong, Tilt-a-Tron y Radar del Dragón.</div>
+                <div class="row-title">AI Buddy Desktop v1.0.0 · Roadmap completo</div>
+                <div class="row-sub">Simulador ab-sim, DialKit, LAN WS, 16 Agentes + PokePET, Puntero, Isla, Tailscale, Rust Escuchar, Apps Túnel, MCP, App Store y Actualizador 0x410000.</div>
               </div>
-              <span class="tag">Roadmap</span>
+              <span class="tag ok">v1.0.0</span>
             </div>
           </div>
 
           <div class="meta-foot">
-            <span class="mono" id="devFootCompat">App v0.9.0 · fw mínimo 0.6.2-a</span>
+            <span class="mono" id="devFootCompat">App v1.0.0 · fw mínimo 0.6.2-a</span>
             <button class="btn-link" id="btnJumpAdvanced" type="button">Emparejar y diagnóstico en Ajustes &rsaquo; Avanzado</button>
           </div>
         </section>
@@ -910,6 +910,26 @@
 
           <h2 class="section-heading">Pasarela MCP Apps · Maritime y Composio (#34, #36, #55 · 0 tokens en aparato)</h2>
           <div class="group" id="mcpConnectorsList"></div>
+
+          <h2 class="section-heading">App Store firmado · ECDSA P-256 (#35, #38, #56)</h2>
+          <div class="group" id="storePackagesList"></div>
+
+          <h2 class="section-heading">Puente opcional de juegos web (#40)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">WebSocket loopback para juegos (Pong, Tilt-a-Tron, Radar del Dragón)</div>
+                <div class="row-sub mono" id="gamesBridgeSub">ws://127.0.0.1:7433 · apagado por defecto</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag" id="gamesBridgeTag">Apagado</span>
+                <label class="switch">
+                  <input type="checkbox" id="gamesBridgeToggle" />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- SECTION 5: NOTIFICACIONES -->
@@ -1004,7 +1024,7 @@
                 <div class="row-title">Versión de la app</div>
                 <div class="row-sub">Versionado independiente del firmware del ESP32-S3.</div>
               </div>
-              <span class="mono status-text" id="setAppVer">v0.9.0</span>
+              <span class="mono status-text" id="setAppVer">v1.0.0</span>
             </div>
 
             <div class="row">
@@ -1044,6 +1064,17 @@
               <button class="btn" id="btnEnvsCheck" type="button">Comprobar</button>
             </div>
             <div class="modules-wrap" id="aiEnvsWrap"></div>
+          </div>
+
+          <h2 class="section-heading">Actualizador seguro de firmware (solo 0x410000)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Guardas de seguridad del aparato</div>
+                <div class="row-sub" id="fwUpdaterSub">Solo escribe 0x410000 (nunca 0x0 ni 0x8000 ni borrado total) · exige SHA-256, respaldo previo y batería &gt;= 25 % o USB-C.</div>
+              </div>
+              <span class="tag" id="fwUpdaterTag">Comprobando...</span>
+            </div>
           </div>
 
           <h2 class="section-heading">Avanzado</h2>

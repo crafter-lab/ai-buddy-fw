@@ -1,6 +1,13 @@
 # Changelog · AI Buddy Desktop App
 
-Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v0.9.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+Regla de versionado: la app de escritorio sigue SemVer independiente del firmware del ESP32-S3. La cabecera de la ventana muestra la versión de la app (`App v1.0.0`) y, por separado en la píldora de estado, la versión del firmware conectado (`fw 0.6.2-a`).
+
+## [1.0.0] - 2026-12-06
+- **App Store firmado (`#35`, `#38`, `#56`, `store.rs`):** catálogo local de módulos del Hub y paquetes del aparato con verificación de digest SHA-256 canónico y sobre de firma `ECDSA-P256-SHA256` antes de instalar (`Pomodoro Pro`, **Tilt-a-Tron**, **Radar del Dragón**, `Lector RSS limpio`, `DialKit Studio`).
+- **Actualizador seguro de firmware (`fw_updater.rs`):** guardas duras por diseño que solo aceptan escribir en `0x410000` (rechazan explícitamente `0x0`, `0x8000`, `0xd000` y cualquier borrado total de flash), exigen verificación SHA-256 del `.bin`, presupuesto `<= 2,621,440 B`, carpeta de respaldo previo obligatoria, batería `>= 25 %` o USB-C y pausa automática durante llamadas o grabaciones Escuchar.
+- **Puente opcional de juegos web (`#40`, `games_bridge.rs`):** servidor WebSocket estrictamente en loopback (`ws://127.0.0.1:7433`, apagado por defecto y activable por usuario) para `Pong`, **Tilt-a-Tron** y **Radar del Dragón**.
+- **Pendiente de credenciales/hardware externo:** firma con Apple Developer ID + notarización macOS (requiere credenciales de pago), prueba física del proyector HY300 y binario Windows (`#74`).
+- **Compatibilidad mínima:** firmware `>= 0.6.2-a` (funciones completas hasta Fase 7 con `>= 0.7.5` y modo Virtual `ab-sim`).
 
 ## [0.9.0] - 2026-12-06
 - **Apps Túnel (Fase 5 · `#30`, `#53`, `#84`, `#33`, `#32`, `#54`, `#85`, `tunnel_apps.rs`):** nueva sección **Apps y MCP** con motor de **Terminal segura 32x16**, **Lector paginado**, cola de borradores **Chat / Beeper** y controles **Home Automation**. Toda acción externa o sensible (enviar mensaje Beeper, accionar cerradura) exige `answer ok=1` firmado por toque físico en el AI Buddy (nunca ejecutable desde el Mac).

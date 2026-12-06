@@ -1,6 +1,6 @@
 [package]
 name = "ai-buddy-hub"
-version = "0.9.0"
+version = "1.0.0"
 description = "AI Buddy multiplatform Hub (Tauri 2: macOS, Windows, Android, iOS)"
 edition = "2021"
 
@@ -26,6 +26,7 @@ libc = "0.2"
 subtle = "2"
 tiny_http = { version = "0.12", default-features = false }
 base64 = "0.22"
+sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

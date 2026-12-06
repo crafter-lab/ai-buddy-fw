@@ -5,6 +5,8 @@ mod context;
 mod control;
 mod device_cfg;
 mod escuchar_rust;
+mod fw_updater;
+mod games_bridge;
 mod hub;
 mod island;
 mod lan;
@@ -16,6 +18,7 @@ mod platform;
 mod pointer;
 mod qr_pair;
 mod sim;
+mod store;
 mod tailscale;
 mod tunnel_apps;
 
@@ -570,6 +573,9 @@ pub fn run() {
     let escuchar_rust_for_setup = Arc::clone(&escuchar_rust_state);
     let tunnel_apps_state = tunnel_apps::new_state();
     let mcp_apps_state = mcp_apps::new_state();
+    let store_state = store::new_state();
+    let games_bridge_state = games_bridge::new_state();
+    let games_for_setup = Arc::clone(&games_bridge_state);
     let notify_state = notify::new_state();
     let stopping_for_setup = Arc::clone(&stopping);
 
@@ -590,6 +596,8 @@ pub fn run() {
         .manage(escuchar_rust_state)
         .manage(tunnel_apps_state)
         .manage(mcp_apps_state)
+        .manage(store_state)
+        .manage(games_bridge_state)
         .manage(notify_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
@@ -661,6 +669,12 @@ pub fn run() {
             mcp_apps::mcp_connector_toggle,
             mcp_apps::escuchar_dict_add,
             mcp_apps::escuchar_dict_remove,
+            store::store_list,
+            store::store_toggle_install,
+            fw_updater::fw_updater_status,
+            fw_updater::fw_updater_preflight,
+            games_bridge::games_bridge_status,
+            games_bridge::games_bridge_set_enabled,
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,
@@ -696,6 +710,10 @@ pub fn run() {
             );
             escuchar_rust::start_server(
                 Arc::clone(&escuchar_rust_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
+            games_bridge::start_listener(
+                Arc::clone(&games_for_setup),
                 Arc::clone(&stopping_for_setup),
             );
             if island_for_setup.enabled.load(Ordering::SeqCst) {

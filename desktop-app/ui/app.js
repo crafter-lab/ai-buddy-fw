@@ -1,4 +1,4 @@
-/* AI Buddy Desktop App (0.9.0) · Frontend Controller
+/* AI Buddy Desktop App (1.0.0) · Frontend Controller
  * Platform-independent UI logic over Tauri 2 IPC. Strict CSP compliant (no inline styles).
  */
 (() => {
@@ -37,7 +37,7 @@
     wizardStep: 1,
     initialStatusLoaded: false,
     snap: {
-      app_version: "0.9.0",
+      app_version: "1.0.0",
       platform_os: "macos",
       vibrancy_enabled: false,
       bridge_ok: false,
@@ -168,6 +168,9 @@
     escucharRust: { running: false, port: 0, engine: "rust-native", ingested_sessions: 0 },
     tunnelApps: { terminal_lines: [], reader_title: "", reader_pages: [], reader_page_idx: 0, home_devices: [], actions: [] },
     mcpApps: { connectors: [], dictionary: [], notion_dry_run_default: true },
+    storePackages: [],
+    gamesBridge: { enabled: false, listening: false, url: "ws://127.0.0.1:7433", clients: 0, supported_games: [] },
+    fwUpdater: { allowed_offset_hex: "0x410000", ready_for_safe_update: false, blockers: [] },
     wizardSteps: {},
   };
 
@@ -1028,6 +1031,39 @@
         mcpList.appendChild(row);
       }
     }
+
+    const storeList = $("storePackagesList");
+    if (storeList) {
+      storeList.innerHTML = "";
+      for (const p of appState.storePackages || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(p.name)} <span class="tag ${p.verified ? "ok" : "danger"}">${p.verified ? "ECDSA OK" : "No verificado"}</span></div>
+            <div class="row-sub">${escapeHtml(p.summary)}</div>
+          </div>
+          <button class="btn ${p.installed ? "" : "btn-primary"}" type="button">${p.installed ? "Quitar" : "Instalar"}</button>
+        `;
+        row.querySelector("button").addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            appState.storePackages = await invoke("store_toggle_install", { packageId: p.id, install: !p.installed });
+            renderAppsMcpView();
+          } catch (_) {}
+        });
+        storeList.appendChild(row);
+      }
+    }
+
+    const GB = appState.gamesBridge;
+    const gbTag = $("gamesBridgeTag");
+    if (gbTag) {
+      gbTag.textContent = !GB.enabled ? "Apagado" : GB.listening ? "Activo (" + (GB.clients || 0) + ")" : "Iniciando";
+      gbTag.className = "tag " + (GB.enabled && GB.listening ? "ok" : "");
+      $("gamesBridgeToggle").checked = !!GB.enabled;
+      $("gamesBridgeSub").textContent = (GB.url || "ws://127.0.0.1:7433") + " · " + (GB.enabled ? "escuchando solo en loopback" : "apagado por defecto");
+    }
   }
 
   /* ---- Render: Notificaciones ---- */
@@ -1107,6 +1143,17 @@
         span.title = e.note || "";
         envWrap.appendChild(span);
       }
+    }
+
+    const FWU = appState.fwUpdater;
+    const fwuTag = $("fwUpdaterTag");
+    if (fwuTag) {
+      fwuTag.textContent = FWU.ready_for_safe_update ? "Listo (0x410000)" : "Bloqueado";
+      fwuTag.className = "tag " + (FWU.ready_for_safe_update ? "ok" : "warn");
+      const blockers = (FWU.blockers || []).join(" · ");
+      $("fwUpdaterSub").textContent = blockers
+        ? "Solo 0x410000 · " + blockers
+        : "Solo 0x410000 (nunca 0x0 ni 0x8000 ni borrado total) · SHA-256, respaldo previo y batería >= 25 % o USB-C listos.";
     }
   }
 
@@ -1242,6 +1289,15 @@
     } catch (_) {}
     try {
       Object.assign(appState.mcpApps, await invoke("mcp_apps_get"));
+    } catch (_) {}
+    try {
+      appState.storePackages = await invoke("store_list");
+    } catch (_) {}
+    try {
+      Object.assign(appState.gamesBridge, await invoke("games_bridge_status"));
+    } catch (_) {}
+    try {
+      Object.assign(appState.fwUpdater, await invoke("fw_updater_status"));
     } catch (_) {}
     renderAll();
   }
@@ -1575,6 +1631,13 @@
         Object.assign(appState.mcpApps, await invoke("escuchar_dict_add", { term }));
         $("dictTermInput").value = "";
         renderListenView();
+      } catch (_) {}
+    });
+    $("gamesBridgeToggle").addEventListener("change", async (e) => {
+      if (!invoke) return;
+      try {
+        Object.assign(appState.gamesBridge, await invoke("games_bridge_set_enabled", { enabled: e.target.checked }));
+        renderAppsMcpView();
       } catch (_) {}
     });
 

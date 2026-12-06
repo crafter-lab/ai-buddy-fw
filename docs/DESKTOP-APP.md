@@ -60,6 +60,13 @@ This needs a person at the device (dial + taps), by design.
 - **Pair-once wizard and quiet daily flow:** when unpaired, the app opens a guided 4-step wizard (Prepare device, macOS 6-digit Bluetooth PIN, confirm 3 SAS numbers `00..99`, Done + Login Item). Once paired, the app launches directly into **Dispositivo** with silent auto-connect and background auto-reconnect; pairing/forget/diagnostics live inside **Ajustes > Avanzado** (`<details>` collapsed by default).
 - **Six sections & explicit states:** Dispositivo, Control remoto (`remote_control`, target list directly under the heading + keyboard shortcuts), Aprobaciones (active pending card with "Responder en la terminal", hook toggle, and bounded 15-item in-memory session history storing tool name + decision only), Escuchar (local sessions + Notion dry-run preview), Notificaciones (persisted per-category preferences in `~/.aibuddy/notify-prefs.json` + `notify_test`), and Ajustes (General + Avanzado). Link states in `link.rs`: `unpaired`, `searching`, `connected`, `reconnecting`, `far` (after 3 failed background scans, with "Buscar ahora" via `link_reconnect_now`), `disconnected`, and `error` with clear action, plus `low_battery` and `fw_compatible` against `MIN_FW = "0.6.2-a"`.
 
+## Done in desktop app 1.0.0 (2026-12-06)
+
+- **Signed App Store (`#35/#38/#56`, `store.rs`):** local package catalog verifying canonical SHA-256 manifests and `ECDSA-P256-SHA256` signature envelopes before install (`Pomodoro Pro`, `Tilt-a-Tron`, `Radar del Dragón`, `Lector RSS limpio`, `DialKit Studio`).
+- **Safe Firmware Updater Guardrails (`fw_updater.rs`):** enforces by design that updates target ONLY `0x410000` (hard rejection of `0x0`, `0x8000`, `0xd000`, or full flash erase), SHA-256 file verification, `<= 2,621,440 B` budget, mandatory pre-flash backup directory, battery `>= 25 %` or USB-C, and automatic pause during audio/Escuchar activity.
+- **Optional Web Games Loopback WS Bridge (`#40`, `games_bridge.rs`):** opt-in (OFF by default) `ws://127.0.0.1:7433` server for `Pong`, `Tilt-a-Tron`, and `Radar del Dragón`.
+- **Skipped/deferred (external credentials or hardware):** paid Apple Developer ID notarization, physical HY300 projector verification, and Windows machine build validation (`#74`).
+
 ## Done in desktop app 0.9.0 (2026-12-06)
 
 - **Tunnel Apps Engine (Phase 5 · `#30/#53/#84/#33/#32/#54/#85`, `tunnel_apps.rs`):** Terminal 32x16 bounded grid formatter, Reader clean text pagination, Chat/Beeper draft queue, and Home Automation controls. Sensitive/external actions strictly require a physically signed `answer ok=1` from the AI Buddy (`tunnel_apps::on_physical_answer`).

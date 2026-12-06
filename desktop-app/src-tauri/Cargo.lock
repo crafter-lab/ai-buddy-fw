@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "ai-buddy-hub"
-version = "0.9.0"
+version = "1.0.0"
 dependencies = [
  "ab-link",
  "base64 0.22.1",
@@ -39,6 +39,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "subtle",
  "tauri",
  "tauri-build",
