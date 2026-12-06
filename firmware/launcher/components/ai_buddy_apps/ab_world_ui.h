@@ -1,0 +1,42 @@
+/* ai-buddy world screens (0.6.0-a): the shared Patio (sheet 11 patio v5 with bezel pan, sheet 10 «8. Patio»), an agent's office
+ * (sheet 10 office screen) and PokePET (sheet 18 entry 9). LVGL, no input handling of its own: the ring forwards taps and turns. */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "lvgl.h"
+#include "ab_pokepet.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef enum { AB_WUI_NONE = 0, AB_WUI_PATIO, AB_WUI_OFFICE, AB_WUI_POKEPET } ab_wui_scene_t;
+typedef enum {
+    AB_WUI_ACT_NONE = 0, AB_WUI_ACT_OPEN_OFFICE, /* arg = pet index */
+    AB_WUI_ACT_STATS, AB_WUI_ACT_AGENT, AB_WUI_ACT_TALK, AB_WUI_ACT_APPROVE, AB_WUI_ACT_CARESS, AB_WUI_ACT_FEED,
+} ab_wui_act_t;
+
+void ab_wui_init(lv_obj_t *parent);            /* full-screen layer, hidden; create it last so it covers the ring */
+void ab_wui_hide(void);
+ab_wui_scene_t ab_wui_scene(void);
+void ab_wui_set_accent(uint32_t rgb);
+int ab_wui_pet_index(const char *id);          /* roster index of a pet id, -1 */
+
+/* Patio: `sel` = door index (0..15). title e.g. "8. PATIO"; hint_fmt e.g. "toca puerta %d o mascota"; door_fmt "Pta %d". */
+void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const char *door_fmt);
+void ab_wui_patio_step(int d);                 /* bezel: next / previous door, the view pans to keep it in sight */
+int ab_wui_patio_sel(void);
+const char *ab_wui_patio_door(int i);          /* pet id of door i, NULL */
+
+/* Office of pet `idx`. pill «Claude Code · Taller terracota», sub «2 encargos · Ejemplo» (NULL hides), stats 0..100
+ * (Comida, Ánimo, Energía, Orden), alert = pending approval badge, initial = letter on the agent button. */
+void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial);
+void ab_wui_office_stats_toggle(void);
+
+/* PokePET with skin pp->skin. Call refresh every second (and after every action). */
+void ab_wui_show_pokepet(ab_pokepet_t *pp, const char *title, const char *hint);
+void ab_wui_pokepet_refresh(const char *status, const char *name);
+
+/* Tap at screen point: what it hit (arg gets the pet index for OPEN_OFFICE). */
+ab_wui_act_t ab_wui_tap(int x, int y, int *arg);
+#ifdef __cplusplus
+}
+#endif

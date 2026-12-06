@@ -1,0 +1,542 @@
+/* ai-buddy world screens (see ab_world_ui.h). Geometry measured on the contact sheets: sheet 10 (office screen, «8. Patio»),
+ * sheet 11 (offices_sheet v5, 120x120 offices drawn 4x, patio 240x160 drawn 3x), sheet 18 entry 9 (PokePET). The pictures are
+ * upscaled by integer nearest neighbour into one 466x466 RGB565 view buffer (PSRAM), so pixels stay square and crisp. */
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include "ab_world_ui.h"
+#include "ab_world.h"
+#include "ab_pets.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
+void lv_image_cache_drop(const void *src);   /* lv_image_cache.h is not part of lvgl.h for C units */
+
+LV_FONT_DECLARE(ab_font_hanken_14)
+LV_FONT_DECLARE(ab_font_hanken_16)
+LV_FONT_DECLARE(ab_font_hanken_22)
+
+#define S 466
+#define C 233
+static const uint32_t kAmber = 0xFFB020, kTrack = 0x2A2B30;
+
+static lv_obj_t *s_root, *s_view, *s_title, *s_hint;
+static lv_image_dsc_t s_view_dsc;
+static uint16_t *s_vbuf, *s_wbg, *s_wbuf, *s_obuf;
+static ab_wui_scene_t s_scene;
+static uint32_t s_acc = 0x2EE6A6;
+static lv_timer_t *s_anim;
+/* patio */
+static int s_sel, s_ox, s_ox_target;
+static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble, *s_bubble_l, *s_bubble_tip;
+static const char *s_door_fmt = "%d";
+static char s_hint_fmt[48];
+/* office */
+static lv_obj_t *s_off_pet, *s_off_shadow, *s_off_arc, *s_sub, *s_badge, *s_btn[4], *s_btn_l[4], *s_stat_l[4];
+static lv_image_dsc_t s_off_dsc;
+static int s_off_idx = -1, s_off_stats[4];
+static bool s_stats_on;
+/* pokepet */
+static lv_obj_t *s_pp_pet, *s_pp_arc, *s_pp_status, *s_pp_name, *s_pp_chip[4], *s_pp_chip_img[4], *s_pp_bowl, *s_pp_z;
+static lv_image_dsc_t s_pp_dsc, s_pp_chip_dsc[4];
+static ab_pokepet_t *s_pp;
+static int s_pp_skin_drawn = -1, s_pp_chip_first = -1;
+
+static void *big_alloc(size_t n)
+{
+#ifdef ESP_PLATFORM
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : NULL;
+#else
+    return malloc(n);
+#endif
+}
+
+static lv_obj_t *mk_box(lv_obj_t *p, int w, int h, uint32_t c, int r)
+{
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_radius(o, r, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(c), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+static lv_obj_t *mk_label(lv_obj_t *p, const lv_font_t *f, uint32_t c)
+{
+    lv_obj_t *l = lv_label_create(p);
+    lv_label_set_text(l, "");
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(c), 0);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    return l;
+}
+/* a pill: label with its own background (sheet 10 title pills) */
+static lv_obj_t *mk_pill(lv_obj_t *p, uint32_t bg, lv_opa_t opa, uint32_t fg, uint32_t border)
+{
+    lv_obj_t *l = mk_label(p, &ab_font_hanken_14, fg);
+    lv_obj_set_style_bg_color(l, lv_color_hex(bg), 0);
+    lv_obj_set_style_bg_opa(l, opa, 0);
+    lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_hor(l, 14, 0);
+    lv_obj_set_style_pad_ver(l, 6, 0);
+    if (border) { lv_obj_set_style_border_color(l, lv_color_hex(border), 0); lv_obj_set_style_border_width(l, 2, 0); }
+    return l;
+}
+/* stat arcs without lv_arc (CONFIG_LV_USE_ARC=n since 0.5.5): one full-screen object per scene, lv_draw_arc in DRAW_MAIN */
+typedef struct { int16_t a0, a1; uint32_t c; int val; } arcseg_t;
+typedef struct { int radius, width, n; arcseg_t seg[4]; } arcset_t;
+static arcset_t s_off_arcs = {221, 9, 4, {{203, 228, 0xFFB124, 0}, {238, 263, 0xFF508F, 0}, {273, 298, 0x5CF08A, 0}, {308, 333, 0x7FD8FF, 0}}};
+static arcset_t s_pp_arcs = {221, 8, 2, {{229, 268, 0xFFB124, 0}, {272, 311, 0x5CF08A, 0}}};
+static void arcs_draw(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target_obj(e);
+    const arcset_t *set = (const arcset_t *)lv_obj_get_user_data(o);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a; lv_obj_get_coords(o, &a);
+    lv_draw_arc_dsc_t d; lv_draw_arc_dsc_init(&d);
+    d.center.x = (a.x1 + a.x2 + 1) / 2; d.center.y = (a.y1 + a.y2 + 1) / 2;
+    d.radius = (uint16_t)set->radius; d.width = set->width; d.rounded = 1;
+    for (int i = 0; i < set->n; i++) {
+        const arcseg_t *g = &set->seg[i];
+        d.color = lv_color_hex(kTrack); d.start_angle = g->a0; d.end_angle = g->a1; lv_draw_arc(layer, &d);
+        if (g->val > 0) { d.color = lv_color_hex(g->c); d.end_angle = g->a0 + (g->a1 - g->a0) * (g->val > 100 ? 100 : g->val) / 100; lv_draw_arc(layer, &d); }
+    }
+}
+static lv_obj_t *mk_arcs(lv_obj_t *p, arcset_t *set)
+{
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(o, S, S);
+    lv_obj_set_pos(o, 0, 0);
+    lv_obj_set_user_data(o, set);
+    lv_obj_add_event_cb(o, arcs_draw, LV_EVENT_DRAW_MAIN, NULL);
+    return o;
+}
+static lv_obj_t *mk_image(lv_obj_t *p)
+{
+    lv_obj_t *i = lv_image_create(p);
+    lv_obj_remove_flag(i, LV_OBJ_FLAG_CLICKABLE);
+    return i;
+}
+static void hide(lv_obj_t *o, bool h) { if (h) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
+static void set_pet(lv_obj_t *img, int idx, int scale, int max_px, lv_image_dsc_t *dsc)
+{
+    if (ab_pet_render(idx, scale, max_px, dsc)) { lv_image_cache_drop(dsc); lv_image_set_src(img, dsc); lv_obj_invalidate(img); }
+}
+
+int ab_wui_pet_index(const char *id)
+{
+    if (!id) { return -1; }
+    for (int i = 0; i < ab_pets_count(); i++) { const ab_pet_t *p = ab_pet(i); if (p && p->id && !strcmp(p->id, id)) { return i; } }
+    return -1;
+}
+const char *ab_wui_patio_door(int i)
+{
+    const ab_world_pack_t *pk = ab_world_pack();
+    return pk && i >= 0 && i < pk->n_doors ? pk->doors[i] : NULL;
+}
+static int door_n(void) { const ab_world_pack_t *pk = ab_world_pack(); return pk ? pk->n_doors : 0; }
+static int bot_of(const char *id)
+{
+    const ab_world_pack_t *pk = ab_world_pack();
+    if (!pk || !id) { return -1; }
+    for (int i = 0; i < pk->n_bots; i++) { if (!strcmp(pk->bots[i].id, id)) { return i; } }
+    return -1;
+}
+
+/* ---- view buffer ---- */
+static void view_fill(uint16_t c) { for (int i = 0; i < S * S; i++) { s_vbuf[i] = c; } }
+static void view_up(const uint16_t *src, int sw, int sh, int k, int ox, int crop)
+{
+    for (int y = 0; y < S; y++) {
+        int sy = (y + crop) / k; if (sy >= sh) { sy = sh - 1; }
+        const uint16_t *row = src + sy * sw; uint16_t *d = s_vbuf + y * S;
+        for (int x = 0; x < S; x++) { int sx = (x + crop) / k + ox; if (sx >= sw) { sx = sw - 1; } d[x] = row[sx]; }
+    }
+    lv_image_cache_drop(&s_view_dsc);
+    lv_obj_invalidate(s_view);
+}
+
+/* ---- patio ---- */
+static int to_sx(float wx) { return (int)lroundf((wx - s_ox) * 3.0f) - 7; }
+static int to_sy(float wy) { return (int)lroundf(wy * 3.0f) - 7; }
+
+typedef struct { int i, x, y; bool f; } bot_pos_t;
+static int cmp_y(const void *a, const void *b) { return ((const bot_pos_t *)a)->y - ((const bot_pos_t *)b)->y; }
+
+static void patio_draw(void)
+{
+    const ab_world_pack_t *pk = ab_world_pack();
+    if (!pk || !s_wbg) { view_fill(0x2124); return; }
+    const uint32_t ms = lv_tick_get();
+    memcpy(s_wbuf, s_wbg, AB_PATIO_W * AB_PATIO_H * 2);
+    bot_pos_t b[24]; int n = pk->n_bots < 24 ? pk->n_bots : 24;
+    for (int i = 0; i < n; i++) { b[i].i = i; ab_world_bot_at(i, ms, &b[i].x, &b[i].y, &b[i].f); }
+    qsort(b, n, sizeof(b[0]), cmp_y);
+    for (int i = 0; i < n; i++) { ab_world_blit_pet(s_wbuf, ab_wui_pet_index(pk->bots[b[i].i].id), b[i].x, b[i].y, b[i].f); }
+    view_up(s_wbuf, AB_PATIO_W, AB_PATIO_H, 3, s_ox, 7);
+    /* selection: door outline + chip, the agent's bot with its accent ring and name bubble */
+    const float dx = AB_PATIO_DOOR_X(s_sel);
+    lv_obj_set_pos(s_door_hl, to_sx(dx) - 6, to_sy(34) - 6);
+    lv_label_set_text_fmt(s_door_chip_l, s_door_fmt, s_sel + 1);
+    lv_obj_update_layout(s_door_chip);
+    const int cw = lv_obj_get_width(s_door_chip);
+    int cx = to_sx(dx) - 10 - cw; if (cx < 40) { cx = to_sx(dx) + 40; }
+    lv_obj_set_pos(s_door_chip, cx, to_sy(34) + 8);
+    const int bi = bot_of(ab_wui_patio_door(s_sel));
+    if (bi >= 0) {
+        int x, y; bool f; ab_world_bot_at(bi, ms, &x, &y, &f);
+        const int px = to_sx((float)x), py = to_sy((float)y);
+        lv_obj_set_pos(s_pet_ring, px - 30, py - 6);
+        const ab_pet_t *p = ab_pet(ab_wui_pet_index(pk->bots[bi].id));
+        lv_label_set_text(s_bubble_l, p && p->name ? p->name : "");
+        lv_obj_update_layout(s_bubble);
+        const int bw = lv_obj_get_width(s_bubble), bh = lv_obj_get_height(s_bubble);
+        lv_obj_set_pos(s_bubble, px - bw / 2, py - 66 - bh);
+        lv_obj_set_pos(s_bubble_tip, px - 5, py - 66);
+        const bool vis = px > 20 && px < S - 20;
+        hide(s_pet_ring, !vis); hide(s_bubble, !vis); hide(s_bubble_tip, !vis);
+    } else { hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
+}
+
+static void anim_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_scene == AB_WUI_PATIO) {
+        if (s_ox != s_ox_target) {   /* ease the pan: a third of the way per frame, at least one world px */
+            int d = (s_ox_target - s_ox) / 3; if (!d) { d = s_ox_target > s_ox ? 1 : -1; }
+            s_ox += d;
+        }
+        patio_draw();
+    } else if (s_scene == AB_WUI_POKEPET && s_pp) {
+        /* idle bob: 2 px every 600 ms, still while asleep */
+        const int bob = s_pp->asleep ? 0 : (((lv_tick_get() / 600) & 1) ? -4 : 0);
+        lv_obj_set_y(s_pp_pet, 196 - 84 + bob);
+    } else if (s_scene == AB_WUI_OFFICE) {
+        const int bob = ((lv_tick_get() / 700) & 1) ? -2 : 0;
+        lv_obj_set_y(s_off_pet, 269 - 72 + bob);
+    }
+}
+
+static void show_only(ab_wui_scene_t sc)
+{
+    s_scene = sc;
+    hide(s_root, sc == AB_WUI_NONE);
+    const bool pa = sc == AB_WUI_PATIO, of = sc == AB_WUI_OFFICE, pp = sc == AB_WUI_POKEPET;
+    hide(s_view, !(pa || of));
+    hide(s_door_hl, !pa); hide(s_door_chip, !pa); hide(s_pet_ring, !pa); hide(s_bubble, !pa); hide(s_bubble_tip, !pa);
+    hide(s_off_pet, !of); hide(s_off_shadow, !of); hide(s_sub, !of); hide(s_badge, !of);
+    hide(s_off_arc, !of);
+    for (int i = 0; i < 4; i++) { hide(s_btn[i], !of); hide(s_stat_l[i], !(of && s_stats_on)); }
+    hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !pp); hide(s_pp_z, true);
+    hide(s_pp_arc, !pp);
+    for (int i = 0; i < 4; i++) { hide(s_pp_chip[i], !pp); }
+    hide(s_hint, sc == AB_WUI_OFFICE);
+    lv_obj_set_style_bg_opa(s_title, 230, 0); lv_obj_set_style_text_color(s_title, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(s_hint, 220, 0); lv_obj_set_style_text_color(s_hint, lv_color_hex(s_acc), 0);
+    if (s_anim) { if (sc == AB_WUI_NONE) { lv_timer_pause(s_anim); } else { lv_timer_resume(s_anim); } }
+}
+
+void ab_wui_init(lv_obj_t *parent)
+{
+    if (s_root) { return; }
+    s_vbuf = big_alloc(S * S * 2);
+    s_wbg = big_alloc(AB_PATIO_W * AB_PATIO_H * 2);
+    s_wbuf = big_alloc(AB_PATIO_W * AB_PATIO_H * 2);
+    s_obuf = big_alloc(120 * 120 * 2);
+    s_root = mk_box(parent, S, S, 0x000000, 0);
+    lv_obj_set_pos(s_root, 0, 0);
+    s_view = mk_image(s_root);
+    if (s_vbuf) {
+        memset(&s_view_dsc, 0, sizeof(s_view_dsc));
+        s_view_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s_view_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_view_dsc.header.w = S; s_view_dsc.header.h = S; s_view_dsc.header.stride = S * 2;
+        s_view_dsc.data = (const uint8_t *)s_vbuf; s_view_dsc.data_size = S * S * 2;
+        view_fill(0);
+        lv_image_set_src(s_view, &s_view_dsc);
+    }
+    lv_obj_set_pos(s_view, 0, 0);
+    if (s_wbg && ab_world_pack() && ab_world_pack()->patio && !ab_world_decode(ab_world_pack()->patio, s_wbg)) { memset(s_wbg, 0, AB_PATIO_W * AB_PATIO_H * 2); }
+
+    /* patio overlays (sheet 10 «8. Patio») */
+    s_door_hl = mk_box(s_root, 42, 78, 0, 6);
+    lv_obj_set_style_bg_opa(s_door_hl, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_door_hl, 3, 0);
+    s_door_chip = mk_box(s_root, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 0x0B1A16, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_width(s_door_chip, 2, 0);
+    lv_obj_set_style_pad_hor(s_door_chip, 12, 0); lv_obj_set_style_pad_ver(s_door_chip, 4, 0);
+    s_door_chip_l = mk_label(s_door_chip, &ab_font_hanken_14, 0xFFFFFF);
+    s_pet_ring = mk_box(s_root, 60, 18, 0, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_opa(s_pet_ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_pet_ring, 3, 0);
+    s_bubble = mk_box(s_root, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 0xFFFFFF, 12);
+    lv_obj_set_style_pad_hor(s_bubble, 16, 0); lv_obj_set_style_pad_ver(s_bubble, 6, 0);
+    s_bubble_l = mk_label(s_bubble, &ab_font_hanken_14, 0x111111);
+    s_bubble_tip = mk_box(s_root, 10, 8, 0xFFFFFF, 0);
+    lv_obj_set_style_transform_rotation(s_bubble_tip, 450, 0);
+
+    /* office (sheet 10 office screen) */
+    s_off_shadow = mk_box(s_root, 102, 16, 0x000000, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_opa(s_off_shadow, 89, 0);
+    lv_obj_set_pos(s_off_shadow, C - 51, 335);
+    s_off_pet = mk_image(s_root);
+    lv_obj_set_pos(s_off_pet, C - 72, 269 - 72);
+    static const uint32_t kc[4] = {0xFFB124, 0xFF508F, 0x5CF08A, 0x7FD8FF};
+    s_off_arc = mk_arcs(s_root, &s_off_arcs);
+    for (int i = 0; i < 4; i++) {
+        s_stat_l[i] = mk_label(s_root, &ab_font_hanken_14, kc[i]);
+    }
+    s_sub = mk_pill(s_root, 0x000000, 150, kAmber, kAmber);
+    s_badge = mk_box(s_root, 35, 35, kAmber, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_badge, 284, 172);
+    lv_obj_t *bang = mk_label(s_badge, &ab_font_hanken_16, 0x1A1200);
+    lv_label_set_text(bang, "!"); lv_obj_center(bang);
+    static const float kBtnA[4] = {127.5f, 102.0f, 78.0f, 52.5f};
+    static const char *const kBtnT[4] = {"", "", "...", LV_SYMBOL_OK};
+    for (int i = 0; i < 4; i++) {
+        const int d = i == 3 ? 46 : 42;
+        const float a = kBtnA[i] * 3.14159265f / 180.0f;
+        s_btn[i] = mk_box(s_root, d, d, i == 3 ? 0x2EE6A6 : 0x15171B, LV_RADIUS_CIRCLE);   /* sheet 10: the approve button is filled with the accent */
+        lv_obj_set_style_border_width(s_btn[i], i == 3 ? 2 : 1, 0);
+        lv_obj_set_style_border_color(s_btn[i], lv_color_hex(i == 3 ? 0x2EE6A6 : 0x2A2D33), 0);
+        lv_obj_set_pos(s_btn[i], (int)lroundf(C + 176 * cosf(a)) - d / 2, (int)lroundf(C + 176 * sinf(a)) - d / 2);
+        s_btn_l[i] = mk_label(s_btn[i], i == 3 ? &lv_font_montserrat_22 : &ab_font_hanken_16, i == 3 ? 0x06201A : 0xE5E7EB);
+        if (i == 0) {   /* stats: three bars of the sheet's stat colours */
+            for (int k = 0; k < 3; k++) { lv_obj_t *bar = mk_box(s_btn[i], 6 + k * 4, 4, k == 0 ? 0xFFB124 : (k == 1 ? 0xFF508F : 0x5CF08A), 2); lv_obj_set_pos(bar, 10, 11 + k * 7); }
+        }
+        lv_label_set_text(s_btn_l[i], kBtnT[i]);
+        lv_obj_center(s_btn_l[i]);
+    }
+
+    /* PokePET (sheet 18 entry 9) */
+    s_pp_arc = mk_arcs(s_root, &s_pp_arcs);
+    s_pp_status = mk_label(s_root, &ab_font_hanken_14, 0x2EE6A6);
+    s_pp_pet = mk_image(s_root);
+    lv_obj_set_pos(s_pp_pet, C - 84, 196 - 84);
+    s_pp_z = mk_label(s_root, &ab_font_hanken_16, 0x9CA3AF);
+    lv_label_set_text(s_pp_z, "z z");
+    lv_obj_set_pos(s_pp_z, C + 70, 120);
+    s_pp_name = mk_label(s_root, &ab_font_hanken_22, 0xFFFFFF);
+    /* the bowl: a small dish at the pet's feet, right side; tap = feed */
+    s_pp_bowl = mk_box(s_root, 44, 18, 0x3A3B45, 9);
+    lv_obj_set_pos(s_pp_bowl, C + 84, 258);
+    lv_obj_t *food = mk_box(s_pp_bowl, 30, 6, 0xC98A3D, 3);
+    lv_obj_set_pos(food, 7, 2);
+    for (int i = 0; i < 4; i++) {
+        s_pp_chip[i] = mk_box(s_root, 52, 52, 0x151B27, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(s_pp_chip[i], 133 + i * 66 - 26, 350 - 26);
+        lv_obj_set_style_border_color(s_pp_chip[i], lv_color_hex(0x2A2D33), 0);
+        lv_obj_set_style_border_width(s_pp_chip[i], 1, 0);
+        s_pp_chip_img[i] = mk_image(s_pp_chip[i]);
+        lv_obj_center(s_pp_chip_img[i]);
+    }
+
+    /* shared: title pill top, hint pill bottom */
+    s_title = mk_pill(s_root, 0x101114, 230, 0xFFFFFF, 0);
+    s_hint = mk_pill(s_root, 0x101114, 220, 0x2EE6A6, 0);
+    s_anim = lv_timer_create(anim_cb, 125, NULL);
+    show_only(AB_WUI_NONE);
+}
+
+void ab_wui_hide(void) { if (s_root) { show_only(AB_WUI_NONE); } }
+ab_wui_scene_t ab_wui_scene(void) { return s_scene; }
+
+void ab_wui_set_accent(uint32_t rgb)
+{
+    s_acc = rgb;
+    if (!s_root) { return; }
+    lv_obj_set_style_border_color(s_door_hl, lv_color_hex(rgb), 0);
+    lv_obj_set_style_border_color(s_door_chip, lv_color_hex(rgb), 0);
+    lv_obj_set_style_text_color(s_door_chip_l, lv_color_hex(rgb), 0);
+    lv_obj_set_style_border_color(s_pet_ring, lv_color_hex(rgb), 0);
+    lv_obj_set_style_text_color(s_hint, lv_color_hex(rgb), 0);
+    lv_obj_set_style_bg_color(s_btn[3], lv_color_hex(rgb), 0);
+    lv_obj_set_style_border_color(s_btn[3], lv_color_hex(rgb), 0);
+    for (int i = 0; i < 4; i++) { lv_obj_set_style_border_color(s_pp_chip[i], lv_color_hex(0x2A2D33), 0); }
+}
+
+static void place_title(const char *t, int cy)
+{
+    lv_label_set_text(s_title, t ? t : "");
+    hide(s_title, !t || !*t);
+    lv_obj_update_layout(s_title);
+    lv_obj_set_pos(s_title, C - lv_obj_get_width(s_title) / 2, cy - lv_obj_get_height(s_title) / 2);
+}
+static int s_hint_y = 418;
+static void place_hint(const char *t)
+{
+    lv_label_set_text(s_hint, t ? t : "");
+    lv_obj_update_layout(s_hint);
+    lv_obj_set_pos(s_hint, C - lv_obj_get_width(s_hint) / 2, s_hint_y - lv_obj_get_height(s_hint) / 2);
+}
+
+/* ---- patio API ---- */
+static void patio_hint(void)
+{
+    char b[64]; snprintf(b, sizeof(b), s_hint_fmt, s_sel + 1);
+    place_hint(b);
+}
+void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const char *door_fmt)
+{
+    if (!s_root) { return; }
+    const int n = door_n();
+    s_sel = n ? ((sel % n) + n) % n : 0;
+    s_door_fmt = door_fmt ? door_fmt : "%d";
+    snprintf(s_hint_fmt, sizeof(s_hint_fmt), "%s", hint_fmt ? hint_fmt : "");
+    s_ox = s_ox_target = ab_world_pan_for((int)AB_PATIO_DOOR_X(s_sel) + 5);
+    show_only(AB_WUI_PATIO);
+    ab_wui_set_accent(s_acc);
+    place_title(title, 75);
+    patio_hint();
+    patio_draw();
+}
+void ab_wui_patio_step(int d)
+{
+    const int n = door_n();
+    if (!n) { return; }
+    s_sel = ((s_sel + d) % n + n) % n;
+    s_ox_target = ab_world_pan_for((int)AB_PATIO_DOOR_X(s_sel) + 5);
+    patio_hint();
+    patio_draw();
+}
+int ab_wui_patio_sel(void) { return s_sel; }
+
+/* ---- office API ---- */
+static void office_stats_paint(void)
+{
+    for (int i = 0; i < 4; i++) {
+        s_off_arcs.seg[i].val = s_off_stats[i];
+        lv_label_set_text_fmt(s_stat_l[i], "%d", s_off_stats[i]);
+        const float a = (203 + i * 35 + 12.5f) * 3.14159265f / 180.0f;
+        lv_obj_update_layout(s_stat_l[i]);
+        lv_obj_set_pos(s_stat_l[i], (int)lroundf(C + 192 * cosf(a)) - lv_obj_get_width(s_stat_l[i]) / 2,
+                       (int)lroundf(C + 192 * sinf(a)) - lv_obj_get_height(s_stat_l[i]) / 2);
+        hide(s_stat_l[i], !(s_scene == AB_WUI_OFFICE && s_stats_on));
+    }
+    lv_obj_invalidate(s_off_arc);
+}
+void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial)
+{
+    if (!s_root) { return; }
+    const ab_pet_t *p = ab_pet(idx);
+    const ab_world_img_t *img = p ? ab_world_office(p->id) : NULL;
+    s_stats_on = false;
+    show_only(AB_WUI_OFFICE);
+    ab_wui_set_accent(s_acc);
+    if (img && s_obuf && ab_world_decode(img, s_obuf)) { view_up(s_obuf, 120, 120, 4, 0, 7); }
+    else { view_fill(0x2124); lv_obj_invalidate(s_view); }
+    if (idx != s_off_idx) { set_pet(s_off_pet, idx, 6, 144, &s_off_dsc); s_off_idx = idx; }
+    for (int i = 0; i < 4; i++) { s_off_stats[i] = stats ? stats[i] : 50; }
+    office_stats_paint();
+    place_title(pill, 75);
+    hide(s_sub, !sub || !*sub);
+    if (sub && *sub) {
+        lv_label_set_text(s_sub, sub);
+        lv_obj_update_layout(s_sub);
+        lv_obj_set_pos(s_sub, C - lv_obj_get_width(s_sub) / 2, 115 - lv_obj_get_height(s_sub) / 2);
+    }
+    hide(s_badge, !alert);
+    lv_label_set_text(s_btn_l[1], initial ? initial : "");
+    lv_obj_center(s_btn_l[1]);
+}
+void ab_wui_office_stats_toggle(void) { s_stats_on = !s_stats_on; office_stats_paint(); }
+
+/* ---- PokePET API ---- */
+static void pp_chips(void)
+{
+    const int n = ab_pets_count();
+    if (n <= 0) { return; }
+    int first = s_pp->skin - 1;
+    if (first < 0) { first = 0; }
+    if (first > n - 4) { first = n - 4 < 0 ? 0 : n - 4; }
+    for (int i = 0; i < 4; i++) {
+        const int k = first + i;
+        hide(s_pp_chip[i], k >= n);
+        if (k >= n) { continue; }
+        if (first != s_pp_chip_first) { set_pet(s_pp_chip_img[i], k, 2, 48, &s_pp_chip_dsc[i]); lv_obj_center(s_pp_chip_img[i]); }
+        const bool on = k == s_pp->skin;
+        lv_obj_set_style_border_color(s_pp_chip[i], lv_color_hex(on ? s_acc : 0x2A2D33), 0);
+        lv_obj_set_style_border_width(s_pp_chip[i], on ? 3 : 1, 0);
+        lv_obj_set_style_bg_color(s_pp_chip[i], lv_color_hex(on ? 0x0B2B21 : 0x151B27), 0);
+    }
+    s_pp_chip_first = first;
+}
+void ab_wui_show_pokepet(ab_pokepet_t *pp, const char *title, const char *hint)
+{
+    if (!s_root || !pp) { return; }
+    s_pp = pp;
+    show_only(AB_WUI_POKEPET);
+    place_title(title, 48);
+    lv_obj_set_style_bg_opa(s_title, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(s_title, lv_color_hex(0x9CA3AF), 0);
+    s_hint_y = 400; place_hint(hint); s_hint_y = 418;
+    lv_obj_set_style_bg_opa(s_hint, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(s_hint, lv_color_hex(0x6B7280), 0);
+    s_pp_skin_drawn = -1; s_pp_chip_first = -1;
+}
+void ab_wui_pokepet_refresh(const char *status, const char *name)
+{
+    if (s_scene != AB_WUI_POKEPET || !s_pp) { return; }
+    if (s_pp->skin != s_pp_skin_drawn) { set_pet(s_pp_pet, s_pp->skin, 7, 168, &s_pp_dsc); s_pp_skin_drawn = s_pp->skin; }
+    s_pp_arcs.seg[0].val = ab_pp_pct(s_pp->food);
+    s_pp_arcs.seg[1].val = ab_pp_pct(s_pp->mood);
+    lv_obj_invalidate(s_pp_arc);
+    lv_label_set_text(s_pp_status, status ? status : "");
+    lv_obj_set_style_text_color(s_pp_status, lv_color_hex(s_acc), 0);
+    lv_obj_update_layout(s_pp_status);
+    lv_obj_set_pos(s_pp_status, C - lv_obj_get_width(s_pp_status) / 2, 75 - lv_obj_get_height(s_pp_status) / 2);
+    lv_label_set_text(s_pp_name, name ? name : "");
+    lv_obj_update_layout(s_pp_name);
+    lv_obj_set_pos(s_pp_name, C - lv_obj_get_width(s_pp_name) / 2, 295 - lv_obj_get_height(s_pp_name) / 2);
+    hide(s_pp_z, !s_pp->asleep);
+    lv_obj_set_style_image_opa(s_pp_pet, s_pp->asleep ? 150 : LV_OPA_COVER, 0);
+    pp_chips();
+}
+
+/* ---- taps ---- */
+static bool in_obj(lv_obj_t *o, int x, int y, int slop)
+{
+    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) { return false; }
+    lv_area_t a; lv_obj_get_coords(o, &a);
+    return x >= a.x1 - slop && x <= a.x2 + slop && y >= a.y1 - slop && y <= a.y2 + slop;
+}
+ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
+{
+    if (arg) { *arg = -1; }
+    switch (s_scene) {
+    case AB_WUI_PATIO: {
+        int d = ab_world_hit_door(s_ox, x, y);
+        if (d < 0) {
+            const int b = ab_world_hit_bot(s_ox, x, y, lv_tick_get());
+            const ab_world_pack_t *pk = ab_world_pack();
+            if (b >= 0 && pk) { for (int i = 0; i < pk->n_doors; i++) { if (!strcmp(pk->doors[i], pk->bots[b].id)) { d = i; } } }
+        }
+        if (d < 0) { d = s_sel; }
+        s_sel = d;
+        if (arg) { *arg = ab_wui_pet_index(ab_wui_patio_door(d)); }
+        return AB_WUI_ACT_OPEN_OFFICE;
+    }
+    case AB_WUI_OFFICE:
+        if (in_obj(s_btn[0], x, y, 6)) { return AB_WUI_ACT_STATS; }
+        if (in_obj(s_btn[1], x, y, 6)) { return AB_WUI_ACT_AGENT; }
+        if (in_obj(s_btn[2], x, y, 6)) { return AB_WUI_ACT_TALK; }
+        if (in_obj(s_btn[3], x, y, 6)) { return AB_WUI_ACT_APPROVE; }
+        if (in_obj(s_badge, x, y, 6)) { return AB_WUI_ACT_APPROVE; }
+        return AB_WUI_ACT_CARESS;
+    case AB_WUI_POKEPET:
+        if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }
+        for (int i = 0; i < 4; i++) {
+            if (in_obj(s_pp_chip[i], x, y, 4) && s_pp && s_pp_chip_first >= 0) { if (arg) { *arg = s_pp_chip_first + i; } return AB_WUI_ACT_AGENT; }
+        }
+        return AB_WUI_ACT_CARESS;
+    default:
+        return AB_WUI_ACT_NONE;
+    }
+}
