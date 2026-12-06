@@ -41,7 +41,13 @@ bool usb_hold() { return s_usb_now && s_st == AB_EN_ACTIVE && lock::locked() && 
 
 static void apply_backlight()
 {
-    const int pct = ab_en_backlight(s_st, sys::brightness());
+    int pct = ab_en_backlight(s_st, sys::brightness());
+    /* 0.6.0-e (t432u): on the black lock stage only the battery is lit, so the DIM backlight made it nearly invisible.
+     * Keep 3/4 of the user brightness there: on AMOLED a black screen with one small grey label costs next to nothing. */
+    if (s_st == AB_EN_DIM && s_usb && !lv_obj_has_flag(s_usb, LV_OBJ_FLAG_HIDDEN)) {
+        const int dark_pct = sys::brightness() * 3 / 4;
+        if (pct < dark_pct) { pct = dark_pct; }
+    }
 #ifndef AB_QEMU
     bsp_display_brightness_set(pct);
 #else
@@ -95,7 +101,7 @@ static int s_pct = 100;
 static void paint_usb(bool on)
 {
     if (!s_usb) { return; }
-    if (!on) { lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN); return; }
+    if (!on) { lv_obj_add_flag(s_usb, LV_OBJ_FLAG_HIDDEN); apply_backlight(); return; }
     /* 0.6.0-b (Ignacio t417u): the second lock stage is fully dark. No ring, no text, also on USB; only the battery
      * indicator (lv_layer_sys, raised by batt every 150 ms) stays, and while charging it shows the bolt glyph. */
     s_pct = batt::percent() < 0 ? 100 : batt::percent();
@@ -103,6 +109,7 @@ static void paint_usb(bool on)
     lv_obj_add_flag(s_l1, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(s_l2, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(s_usb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_usb);
+    apply_backlight();
 }
 
 static void tick(lv_timer_t *)
