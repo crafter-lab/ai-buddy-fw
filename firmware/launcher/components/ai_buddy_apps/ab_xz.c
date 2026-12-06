@@ -1,4 +1,5 @@
 #include "ab_sfx.h"
+#include "ab_sfx_synth.h"
 #include "ab_music.h"
 #include "ab_audio_cap.h"
 #include "ab_escuchar_abec.h"
@@ -225,6 +226,25 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 static ab_aout_t s_tts_out;          /* 0.5.7: output stage state of the TTS stream (play_task only) */
 static uint32_t s_tts_gen;
+static SemaphoreHandle_t s_wr_mx;    /* 0.5.8: serialises speaker writes between play_task (TTS) and the earcons of ctl_task */
+/* 0.5.8: listen earcons on the speaker the session already holds open. Called only from ctl_task, never while the mic is on:
+ * listen-start plays before s_mic_on, listen-end after it went off, so the mic (and server VAD) never hears them. Blocking (~150 ms). */
+static void earcon(ab_sfx_t id)
+{
+    const ab_patch_t *p = ab_sfx_patch(id);
+    if (!p || !ab_sfx_enabled() || !s_audio_open || !s_spk || s_mic_on) return;
+    static int16_t eb[160];
+    ab_aout_t st; ab_aout_reset(&st); st.fade_in = 0;
+    if (ab_aout_vol_gen() != s_tts_gen) { s_tts_gen = ab_aout_vol_gen(); ab_xz_apply_volume(s_spk); }
+    const uint32_t n = ab_synth_samples(p) + 640;   /* + 40 ms of silence so the I2S buffer drains on zeros */
+    if (s_wr_mx) xSemaphoreTake(s_wr_mx, pdMS_TO_TICKS(300));
+    for (uint32_t pos = 0; pos < n && s_audio_open; pos += 160) {
+        ab_synth_render(p, pos, eb, 160);
+        ab_aout_process(&st, eb, 160);
+        esp_codec_dev_write(s_spk, eb, 320);
+    }
+    if (s_wr_mx) xSemaphoreGive(s_wr_mx);
+}
 static bool audio_open(void)
 {
     if (s_audio_open) return true;
@@ -346,7 +366,9 @@ static void play_task(void *arg)
                 const uint32_t gen = ab_aout_vol_gen();
                 if (gen != s_tts_gen) { s_tts_gen = gen; ab_xz_apply_volume(s_spk); }   /* volume changed mid-conversation */
                 ab_aout_process(&s_tts_out, pcm, (int)(of.decoded_size / 2));
+                if (s_wr_mx) xSemaphoreTake(s_wr_mx, pdMS_TO_TICKS(300));
                 esp_codec_dev_write(s_spk, pcm, of.decoded_size);
+                if (s_wr_mx) xSemaphoreGive(s_wr_mx);
             }
         }
         free(p);
@@ -435,6 +457,8 @@ static void end_session(ab_xz_err_t err)
 static void listen_again(void)
 {
     char b[160]; xz_listen(b, sizeof b, s_session, true); send_text(b);
+    earcon(AB_SFX_LISTEN_START);                       /* 0.5.8: before the mic opens... */
+    if (ab_sfx_enabled()) vTaskDelay(pdMS_TO_TICKS(60));   /* ...let the speaker tail die out, then drop whatever the ring picked up */
     ab_audio_cap_flush(AB_CAP_USER_XIAOZHI);
     s_listen_since = esp_timer_get_time(); s_mic_on = true; xTaskNotifyGive(s_mic_task);
     set_state(AB_XZ_LISTENING);
@@ -492,11 +516,11 @@ static void ctl_task(void *arg)
             break;
         }
         case C_TAP:
-            if (s_state == AB_XZ_LISTENING) { char b[120]; xz_listen(b, sizeof b, s_session, false); send_text(b); s_mic_on = false; set_state(AB_XZ_THINKING); }
+            if (s_state == AB_XZ_LISTENING) { char b[120]; xz_listen(b, sizeof b, s_session, false); send_text(b); s_mic_on = false; set_state(AB_XZ_THINKING); earcon(AB_SFX_LISTEN_END); }
             else if (s_state == AB_XZ_SPEAKING) { char b[120]; xz_abort(b, sizeof b, s_session); send_text(b); flush_play(); s_tts_stopping = false; listen_again(); }
             break;
         case C_STOP: if (s_state != AB_XZ_OFF) end_session(AB_XZ_OK); break;
-        case C_STT: if (s_state == AB_XZ_LISTENING) { s_mic_on = false; set_state(AB_XZ_THINKING); } break;
+        case C_STT: if (s_state == AB_XZ_LISTENING) { s_mic_on = false; set_state(AB_XZ_THINKING); earcon(AB_SFX_LISTEN_END); } break;
         case C_TTS_START: if (s_state != AB_XZ_OFF) { s_mic_on = false; s_tts_stopping = false; set_state(AB_XZ_SPEAKING); if (ab_fx_perf_on()) ab_fx_perf_mem_log("xz_tts"); } break;
         case C_TTS_STOP: if (s_state == AB_XZ_SPEAKING) s_tts_stopping = true; break;
         case C_DRAINED: if (s_state == AB_XZ_SPEAKING) listen_again(); break;
@@ -511,6 +535,7 @@ static bool ensure_tasks(void)
     if (s_cmd) return true;
     s_cmd = xQueueCreateWithCaps(12, sizeof(cmd_t), MALLOC_CAP_SPIRAM);
     s_playq = xQueueCreateWithCaps(40, sizeof(pkt_t *), MALLOC_CAP_SPIRAM);
+    s_wr_mx = xSemaphoreCreateMutex();
     if (!s_cmd || !s_playq) return false;
     /* PSRAM stacks: these tasks never write flash. The Opus encoder needs a deep stack. */
     if (xTaskCreatePinnedToCoreWithCaps(ctl_task, "xz_ctl", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;

@@ -84,6 +84,7 @@ bool ab_music_render(int i, uint32_t pos, int16_t *out, int n)
 #include "esp_log.h"
 #include "ab_xz.h"
 #include "ab_sfx.h"
+#include "ab_sfx_synth.h"
 #include "ab_audio_out.h"
 #ifndef AB_QEMU
 #include "esp_codec_dev.h"
@@ -102,6 +103,36 @@ int ab_music_pos_ms(void) { return (int)(s_pos / (RATE / 1000)); }
 int ab_music_error(void) { return s_err; }
 bool ab_music_voice_paused(void) { return s_voice_pause; }
 
+/* 0.5.8: a critical system sound (error, low battery) is mixed over the tune: the tune ducks -9 dB with 20 ms ramps, the sound runs
+ * through the same output stage, so it is limited with the music and never clips. Other sounds stay silent while music plays. */
+static volatile int s_ovl = -1; static volatile uint32_t s_ovl_pos; static float s_duck = 1.0f;
+void ab_music_overlay(ab_sfx_t s) { s_ovl_pos = 0; s_ovl = (int)s; }
+static int16_t ovl_ulaw(uint8_t u)
+{
+    u = ~u; const int sign = u & 0x80, e = (u >> 4) & 7, m = u & 0x0F;
+    const int v = (((m << 3) + 0x84) << e) - 0x84; return (int16_t)(sign ? -v : v);
+}
+static void overlay_mix(int16_t *b, int n)
+{
+    const int id = s_ovl;
+    const ab_patch_t *pt = id >= 0 ? ab_sfx_patch((ab_sfx_t)id) : NULL;
+    const uint32_t total = id < 0 ? 0 : pt ? ab_synth_samples(pt) : (id == AB_SFX_LOCK ? ab_sfx_lock_n : ab_sfx_clips[id].n);
+    const uint32_t pos = s_ovl_pos;
+    const bool active = id >= 0 && pos < total;
+    if (id >= 0 && !active) { s_ovl = -1; }
+    const float tgt = active ? 0.35f : 1.0f, step = (tgt - s_duck) / (float)n;
+    float g = s_duck;
+    for (int k = 0; k < n; k++) { g += step; b[k] = (int16_t)((float)b[k] * g); }
+    s_duck = tgt;
+    if (!active) { return; }
+    const int cnt = (total - pos) < (uint32_t)n ? (int)(total - pos) : n;
+    if (pt) { ab_synth_mix(pt, pos, b, cnt); }
+    else {
+        const uint8_t *u = id == AB_SFX_LOCK ? ab_sfx_lock_ulaw : ab_sfx_clips[id].ulaw;
+        for (int k = 0; k < cnt; k++) { const int v = b[k] + ovl_ulaw(u[pos + (uint32_t)k]) * 620 / 1024; b[k] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+    }
+    s_ovl_pos = pos + (uint32_t)n;
+}
 static bool out_open(void)
 {
 #ifdef AB_QEMU
@@ -172,6 +203,7 @@ static void task(void *arg)
 #endif
         s_out_gen = gen;
         const bool more = ab_music_render(s_cur, s_pos, buf, 320);
+        overlay_mix(buf, 320);
         ab_aout_process(&s_out, buf, 320);
         out_write(buf, 320);
         s_pos += 320;

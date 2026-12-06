@@ -894,7 +894,14 @@ static void status_timer_cb(lv_timer_t *)
     static int tick = 0;
     if ((tick++ % 5) == 0) {
         int pct; bool chg;
-        if (battery(pct, chg)) { sb->setBatteryPercent(chg, pct); batt::set(pct, chg); }
+        if (battery(pct, chg)) {
+            sb->setBatteryPercent(chg, pct); batt::set(pct, chg);
+            /* 0.5.8: low-battery sound, critical (plays over Música too): once under 15 %, once more under 5 %, re-armed above 20 % or on charge */
+            static int armed = 2;   /* 2 = nothing played, 1 = 15 % played, 0 = 5 % played */
+            if (chg || pct >= 20) { armed = 2; }
+            else if (pct < 5 && armed > 0) { armed = 0; ab_sfx_play(AB_SFX_LOW_BATT); }
+            else if (pct < 15 && armed > 1) { armed = 1; ab_sfx_play(AB_SFX_LOW_BATT); }
+        }
 #ifndef AB_QEMU
         else { batt::set(-1, false); }   /* no gauge: hide the indicator (the simulator keeps its fixed value) */
 #endif
@@ -992,6 +999,8 @@ void attach_ui(Phone *phone)
     gpio_config(&io);
     lv_timer_create(boot_btn_cb, 25, nullptr);
     lv_timer_create(status_timer_cb, 2000, nullptr);
+    lv_timer_t *bt = lv_timer_create([](lv_timer_t *t) { (void)t; ab_sfx_play(AB_SFX_BOOT); }, 1200, nullptr);   /* 0.5.8: boot chime once the UI is up */
+    lv_timer_set_repeat_count(bt, 1);
 }
 
 } // namespace ai_buddy::sys

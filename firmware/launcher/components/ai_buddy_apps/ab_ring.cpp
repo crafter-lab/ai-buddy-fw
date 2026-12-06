@@ -472,7 +472,7 @@ static void start_app(systems::base::App *app)
 static void enter(int level)
 {
     s_level = level;
-    ab_sfx_play(AB_SFX_CATEGORY);
+    ab_sfx_play(level == GAMES ? AB_SFX_APP_GAMES : AB_SFX_CATEGORY);   /* 0.5.8: Juegos has its own open sound */
     paint();
 }
 static void open_soon(int name_id, int glyph)
@@ -544,21 +544,21 @@ void open()
 #else
     switch (kMain[s_idx_main].act) {
 #endif
-    case A_SETTINGS: ab_sfx_play(AB_SFX_CONFIRM); start_app(SettingsApp::requestInstance()); break;
+    case A_SETTINGS: ab_sfx_play(AB_SFX_APP_SETTINGS); start_app(SettingsApp::requestInstance()); break;
     case A_CLOCK: lock::show_screen(sys::LOCK_ANALOG); break;     /* same screens as the lock carousel */
     case A_USAGE: lock::show_screen(sys::LOCK_USAGE); break;
-    case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
-    case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
-    case A_MUSIC: ab_sfx_play(AB_SFX_CONFIRM); music::open(); break;
-    case A_ESCUCHAR: ab_sfx_play(AB_SFX_CONFIRM); escuchar::open(); break;
+    case A_AGENTS: s_level = AGENTS; ab_sfx_play(AB_SFX_APP_AGENTS); paint(); break;
+    case A_FACES: s_level = STYLES; s_idx_st = sys::face_style() < style_count() ? sys::face_style() : 0; ab_sfx_play(AB_SFX_APP_FACES); paint(); break;
+    case A_MUSIC: ab_sfx_play(AB_SFX_APP_MUSIC); music::open(); break;
+    case A_ESCUCHAR: ab_sfx_play(AB_SFX_APP_LISTEN); escuchar::open(); break;
 #if AB_V6_FLOW
     case A_FOCUS: enter(FOCUS); break;
     case A_DESKTOP: enter(DESKTOP); break;
     case A_MCP: enter(MCP); break;
     case A_GAMES: enter(GAMES); break;
     case A_HUB: open_hub(); break;
-    case A_FOCUS_TIMER: ab_sfx_play(AB_SFX_CONFIRM); focus::open(focus::FOCUS); break;
-    case A_BREATH: ab_sfx_play(AB_SFX_CONFIRM); focus::open(focus::BREATH); break;
+    case A_FOCUS_TIMER: ab_sfx_play(AB_SFX_APP_FOCUS); focus::open(focus::FOCUS); break;
+    case A_BREATH: ab_sfx_play(AB_SFX_APP_FOCUS); focus::open(focus::BREATH); break;
     default: open_soon(item.name, item.glyph); break;
 #else
     default: ab_sfx_play(AB_SFX_ERROR); toast(tr(T_R_SOON)); break;
@@ -743,7 +743,7 @@ static void make_approve()
     s_ap_ok_l = txt(s_ap_ok, tr(T_APPROVE), &ab_font_hanken_16, 0x001018);
     lv_obj_center(s_ap_ok_l);
     lv_obj_add_event_cb(s_ap_ok, [](lv_event_t *) {
-        ab_sfx_play(AB_SFX_CONFIRM);
+        ab_sfx_play(AB_SFX_APPROVE);
         if (s_ap_toast) {
             lv_label_set_text(s_ap_toast, tr(T_APPROVED));
             lv_obj_remove_flag(s_ap_toast, LV_OBJ_FLAG_HIDDEN);

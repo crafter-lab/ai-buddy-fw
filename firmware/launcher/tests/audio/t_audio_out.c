@@ -6,7 +6,7 @@
  * volume curve, DC removed, limiter THD on a steady 1 kHz tone below the old hard clip. Build from firmware/launcher:
  *   cc -O2 -Wall -DAB_MUSIC_HOST -I components/ai_buddy_apps -o /tmp/t_audio_out tests/audio/t_audio_out.c \
  *      components/ai_buddy_apps/ab_audio_out.c components/ai_buddy_apps/ab_music.c components/ai_buddy_apps/ab_sfx_data.c \
- *      components/ai_buddy_apps/ab_sfx_lock.c -lm && /tmp/t_audio_out */
+ *      components/ai_buddy_apps/ab_sfx_lock.c components/ai_buddy_apps/ab_sfx_synth.c -lm && /tmp/t_audio_out */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +14,7 @@
 #include "ab_audio_out.h"
 #include "ab_music.h"
 #include "ab_sfx.h"
+#include "ab_sfx_synth.h"
 
 #define FS 16000
 static int fail;
@@ -128,12 +129,17 @@ int main(void)
         }
     }
     /* system sounds at SFX_LEVEL 620/1024 */
-    for (int id = 0; id < AB_SFX_COUNT; id++) {
-        const uint8_t *u = id == AB_SFX_LOCK ? ab_sfx_lock_ulaw : ab_sfx_clips[id].ulaw;
-        const int m = id == AB_SFX_LOCK ? (int)ab_sfx_lock_n : (int)ab_sfx_clips[id].n;
-        int16_t *b = malloc(m * 2); for (int i = 0; i < m; i++) b[i] = (int16_t)(ulaw(u[i]) * 620 / 1024);
-        static const char *nm[] = {"sfx tick", "sfx category", "sfx confirm", "sfx back", "sfx error", "sfx lock (new)"};
-        row(nm[id], b, m, 0); free(b);
+    for (int id = 0; id < AB_SFX_COUNT; id++) {   /* 0.5.8: clips + the synthesized sound pack (levels baked into the patches) */
+        const ab_patch_t *pt = ab_sfx_patch((ab_sfx_t)id);
+        int m; int16_t *b;
+        if (pt) { m = (int)ab_synth_samples(pt); b = malloc(m * 2); ab_synth_render(pt, 0, b, m); }
+        else {
+            const uint8_t *u = id == AB_SFX_LOCK ? ab_sfx_lock_ulaw : ab_sfx_clips[id].ulaw;
+            m = id == AB_SFX_LOCK ? (int)ab_sfx_lock_n : (int)ab_sfx_clips[id].n;
+            b = malloc(m * 2); for (int i = 0; i < m; i++) b[i] = (int16_t)(ulaw(u[i]) * 620 / 1024);
+        }
+        char nm[40]; snprintf(nm, sizeof nm, "sfx %s", ab_sfx_name((ab_sfx_t)id));
+        row(nm, b, m, 0); free(b);
     }
     /* SYNTHETIC speech-like proxy for TTS: 140 Hz voiced harmonics with two formant bumps, 4 Hz syllables, peak -1 dBFS */
     const int sn = FS * 6; int16_t *sp = malloc(sn * 2); float pk = 0; float *tmp = malloc(sn * sizeof(float));

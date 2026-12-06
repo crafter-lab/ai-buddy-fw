@@ -199,7 +199,7 @@ static void paint()
             lv_label_set_text(s_sub, "");
             lv_label_set_text(s_hd, tr(T_F_PAUSED)); lv_obj_set_style_text_color(s_hd, lv_color_hex(kAmber), 0);
         }
-        if (run && ph != s_phase) { if (s_phase >= 0) { ab_sfx_play(AB_SFX_TICK); } s_phase = ph; }
+        if (run && ph != s_phase) { ab_sfx_play(ph == 0 ? AB_SFX_BREATH_IN : ph == 2 ? AB_SFX_BREATH_OUT : AB_SFX_BREATH_HOLD); s_phase = ph; }   /* 0.5.8: a soft cue per phase */
         s_breaths = (int)(e / cyc);
     } else if (done) {
         lv_label_set_text(s_go_lbl, tr(T_F_AGAIN));
@@ -225,7 +225,7 @@ static void finish()
     s_acc_ms = elapsed() < s_total_ms ? elapsed() : s_total_ms;
     if (s_mode == BREATH) { s_breaths = (int)(s_acc_ms / ((uint32_t)cycle_s() * 1000u)); }
     s_st = DONE;
-    ab_sfx_play(AB_SFX_CONFIRM);
+    ab_sfx_play(AB_SFX_FOCUS_END);   /* 0.5.8: the 00:00 chime */
     ESP_UTILS_LOGI("focus: %s done (%u s)", s_mode == BREATH ? "breathing" : "focus", (unsigned)(s_acc_ms / 1000));
     if (!visible()) { open(s_mode); return; }   /* a Focus that ends in the background comes back to say so */
     paint();

@@ -230,6 +230,7 @@ void unlock()
 {
     if (!s_root) { return; }
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
+    if (s_locked) { ab_sfx_play(AB_SFX_UNLOCK); }   /* 0.5.8 */
     s_locked = false;
     ab_lockface_set_view(AB_LOCK_CLOCK);   /* frees the face timer/widgets while hidden */
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);

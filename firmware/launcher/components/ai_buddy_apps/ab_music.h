@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "ab_sfx.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +30,7 @@ int ab_music_current(void);
 int ab_music_pos_ms(void);
 int ab_music_error(void);          /* 0 ok, 1 speaker busy (voice), 2 audio open failed */
 bool ab_music_voice_paused(void);  /* 0.5.7: paused while xiaozhi talks; resumes on its own afterwards */
+void ab_music_overlay(ab_sfx_t s);   /* 0.5.8: critical system sound mixed over the playing tune (tune ducked -9 dB meanwhile) */
 void ab_music_yield_to_voice(void);/* 0.5.7: pause for a conversation (instead of stop) and wait until the speaker is free */
 
 #ifdef __cplusplus
