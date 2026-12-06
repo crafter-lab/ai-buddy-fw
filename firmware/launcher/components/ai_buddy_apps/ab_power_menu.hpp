@@ -10,5 +10,6 @@ void init();            /* LVGL lock held */
 void open();            /* PWR long hold */
 void close();
 bool visible();
+void sim_select(int sel);   /* QEMU scenarios: highlight stop 0 Apagar, 1 Reiniciar, 2 Cancelar */
 void choose(int i);     /* 0 Apagar, 1 Reiniciar, 2 Cancelar (touch, and the QEMU scenario) */
 }
