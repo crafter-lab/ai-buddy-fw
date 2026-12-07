@@ -987,6 +987,48 @@
       readerMeta.textContent = (T.reader_title || "Lector") + " · " + n + " pág." + preview;
     }
 
+    const C = T.chat || {};
+    const beepSub = $("beeperStatusSub");
+    if (beepSub && C.beeper_note) {
+      beepSub.textContent = C.beeper_note + (C.beeper_token_saved ? " · token en Llavero" : "");
+    }
+    const roToggle = $("beeperReadOnlyToggle");
+    if (roToggle) roToggle.checked = C.read_only !== false;
+    const replyRow = $("beeperReplyRow");
+    if (replyRow) replyRow.classList.toggle("hidden", C.read_only !== false);
+    const chatsList = $("beeperChatsList");
+    if (chatsList) {
+      chatsList.innerHTML = "";
+      for (const ch of C.chats || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const sel = ch.chat_id === C.selected_chat_id;
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(ch.title)} <span class="tag ${sel ? "accent" : ""}">${escapeHtml(ch.network)}</span>${ch.unread ? ` <span class="tag warn">${ch.unread} sin leer</span>` : ""}</div>
+            <div class="row-sub">${escapeHtml(ch.preview || "Toca Leer para abrir mensajes")}</div>
+          </div>
+          <button class="btn" type="button">${sel ? "Leyendo" : "Leer"}</button>
+        `;
+        row.querySelector("button").addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.tunnelApps, await invoke("tunnel_beeper_open_chat", { chatId: ch.chat_id }));
+            renderAppsMcpView();
+          } catch (err) {
+            if (beepSub) beepSub.textContent = String(err);
+          }
+        });
+        chatsList.appendChild(row);
+      }
+    }
+    const msgsBox = $("beeperMsgsPreview");
+    if (msgsBox) {
+      const msgs = C.messages || [];
+      msgsBox.classList.toggle("hidden", msgs.length === 0);
+      msgsBox.textContent = msgs.map((m) => `${m.sender}: ${m.text}`).join("\n");
+    }
+
     const haSub = $("haStatusSub");
     if (haSub) {
       haSub.textContent = (T.ha_note || "Modo local") + (T.ha_token_saved ? " · token guardado en Llavero" : "");
@@ -1698,6 +1740,46 @@
         $("tunnelReaderMeta").textContent = "Error: " + String(e);
       }
     });
+    const btnBeepConn = $("btnBeeperConnect");
+    if (btnBeepConn) {
+      btnBeepConn.addEventListener("click", async () => {
+        if (!invoke) return;
+        $("beeperStatusSub").textContent = "Conectando con Beeper Desktop MCP (:23373)...";
+        try {
+          Object.assign(appState.tunnelApps, await invoke("tunnel_beeper_configure", {
+            token: $("beeperTokenInput").value,
+            readOnly: $("beeperReadOnlyToggle").checked,
+          }));
+          $("beeperTokenInput").value = "";
+          renderAppsMcpView();
+        } catch (err) {
+          $("beeperStatusSub").textContent = String(err);
+        }
+      });
+    }
+    const btnBeepSync = $("btnBeeperSync");
+    if (btnBeepSync) {
+      btnBeepSync.addEventListener("click", async () => {
+        if (!invoke) return;
+        $("beeperStatusSub").textContent = "Leyendo chats desde Beeper MCP...";
+        try {
+          Object.assign(appState.tunnelApps, await invoke("tunnel_beeper_sync"));
+          renderAppsMcpView();
+        } catch (err) {
+          $("beeperStatusSub").textContent = String(err);
+        }
+      });
+    }
+    const roEl = $("beeperReadOnlyToggle");
+    if (roEl) {
+      roEl.addEventListener("change", async (e) => {
+        if (!invoke) return;
+        try {
+          Object.assign(appState.tunnelApps, await invoke("tunnel_beeper_set_readonly", { readOnly: e.target.checked }));
+          renderAppsMcpView();
+        } catch (_) {}
+      });
+    }
     $("btnChatQueue").addEventListener("click", async () => {
       if (!invoke) return;
       try {

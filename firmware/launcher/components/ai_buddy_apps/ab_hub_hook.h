@@ -43,8 +43,8 @@ typedef struct {
 /* 0.6.6-a: Terminal 32x16 (#84) and Reader/Browser (#33) live mailboxes. */
 typedef struct { int valid; int n; char hdr[30]; char lines[14][34]; } ab_hub_term_t;
 typedef struct { int valid; int page; int total; int nlinks; char title[36]; char body[160]; char links[3][24]; } ab_hub_read_t;
-/* 0.6.7-a: Chat/Beeper (#32, #54) and Casa/Home Assistant (#85) live mailboxes. */
-typedef struct { int valid; int sent; char from[28]; char msg[68]; char draft[68]; } ab_hub_chat_t;
+/* 0.6.7-a / 0.7.1: Chat/Beeper (#32, #54) with real Read Mode and Casa (#85) live mailboxes. */
+typedef struct { int valid; int sent; int read_only; int idx; int tot; char from[28]; char msg[68]; char draft[68]; } ab_hub_chat_t;
 typedef struct { int valid; int n; char name[3][26]; int on[3]; int sens[3]; } ab_hub_home_t;
 /* 0.6.8-a: Real Usage (#86) & live active agents mailbox (0 keys/tokens on device). */
 typedef struct {

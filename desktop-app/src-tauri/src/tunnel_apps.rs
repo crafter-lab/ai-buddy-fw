@@ -17,6 +17,9 @@ use tauri::{AppHandle, Emitter, State};
 
 const HA_KC_SERVICE: &str = "com.aibuddy.hub.ha";
 const HA_KC_ACCOUNT: &str = "token";
+const BEEPER_KC_SERVICE: &str = "com.aibuddy.hub.beeper";
+const BEEPER_KC_ACCOUNT: &str = "token";
+const BEEPER_MCP_URL: &str = "http://127.0.0.1:23373/v0/mcp";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingPhysicalAction {
@@ -42,12 +45,36 @@ pub struct ReaderLink {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BeeperChatItem {
+    pub chat_id: String,
+    pub title: String,
+    pub network: String,
+    pub preview: String,
+    pub unread: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BeeperMsgItem {
+    pub sender: String,
+    pub text: String,
+    pub timestamp: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChatState {
     pub from: String,
     pub preview: String,
     pub draft: String,
     pub status: String, // "idle" | "waiting_device" | "sent"
     pub source: String,
+    pub read_only: bool,
+    pub beeper_token_saved: bool,
+    pub beeper_live: bool,
+    pub beeper_note: String,
+    pub selected_chat_id: String,
+    pub chat_idx: usize,
+    pub chats: Vec<BeeperChatItem>,
+    pub messages: Vec<BeeperMsgItem>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -128,6 +155,21 @@ fn ha_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn beeper_token() -> Option<String> {
+    crate::platform::secret_get(BEEPER_KC_SERVICE, BEEPER_KC_ACCOUNT)
+        .and_then(|v| String::from_utf8(v).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn beeper_port_listening() -> bool {
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], 23373)),
+        std::time::Duration::from_millis(120),
+    )
+    .is_ok()
+}
+
 pub fn new_state() -> TunnelAppsState {
     let saved_ha_url = load_ha_url();
     let has_tok = ha_token().is_some();
@@ -153,11 +195,31 @@ pub fn new_state() -> TunnelAppsState {
         reader_page_idx: Mutex::new(0),
         reader_links: Mutex::new(Vec::new()),
         chat: Mutex::new(ChatState {
-            from: "Beeper Hub".into(),
-            preview: "Listo para borradores · elige respuesta con bisel".into(),
-            draft: "Sí, voy en camino".into(),
+            from: "Beeper MCP".into(),
+            preview: if beeper_token().is_some() {
+                "Pulsa Sincronizar Beeper para leer tus chats reales.".into()
+            } else {
+                "Pega tu token de Beeper Desktop (Settings > Integrations > +) para Modo Lectura real.".into()
+            },
+            draft: "Ok, lo reviso ahora".into(),
             status: "idle".into(),
-            source: "Beeper / Hub".into(),
+            source: "Beeper Desktop MCP".into(),
+            read_only: true,
+            beeper_token_saved: beeper_token().is_some(),
+            beeper_live: false,
+            beeper_note: if beeper_port_listening() {
+                if beeper_token().is_some() {
+                    "Beeper :23373 activo · token guardado en Llavero · Modo Lectura".into()
+                } else {
+                    "Beeper :23373 detectado en tu Mac · pega tu Access Token (solo Llavero)".into()
+                }
+            } else {
+                "Abre Beeper Desktop y activa Beeper Desktop API (:23373)".into()
+            },
+            selected_chat_id: String::new(),
+            chat_idx: 0,
+            chats: Vec::new(),
+            messages: Vec::new(),
         }),
         ha_url: Mutex::new(saved_ha_url),
         ha_live: Mutex::new(false),
@@ -782,6 +844,261 @@ pub fn push_home_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::l
     }
 }
 
+/// Parses Streamable HTTP MCP response (either plain JSON or `data: {...}` SSE lines).
+pub fn parse_mcp_http_body(raw: &str) -> Result<Value, String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') {
+        return serde_json::from_str::<Value>(trimmed).map_err(|e| format!("JSON MCP inválido: {e}"));
+    }
+    let mut last_json: Option<Value> = None;
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if let Some(data) = l.strip_prefix("data:") {
+            let d = data.trim();
+            if d.starts_with('{') {
+                if let Ok(v) = serde_json::from_str::<Value>(d) {
+                    last_json = Some(v);
+                }
+            }
+        }
+    }
+    last_json.ok_or_else(|| "Beeper MCP no devolvió una respuesta JSON-RPC válida.".into())
+}
+
+fn extract_mcp_tool_text(resp: &Value) -> Result<String, String> {
+    if let Some(err) = resp.get("error") {
+        let msg = err.get("message").and_then(|v| v.as_str()).unwrap_or("Error MCP");
+        return Err(format!("Beeper MCP error: {msg}"));
+    }
+    let result = resp.get("result").unwrap_or(resp);
+    if let Some(arr) = result.get("content").and_then(|v| v.as_array()) {
+        let mut out = String::new();
+        for item in arr {
+            if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(t);
+            }
+        }
+        if !out.is_empty() {
+            return Ok(out);
+        }
+    }
+    if let Some(sc) = result.get("structuredContent") {
+        return Ok(sc.to_string());
+    }
+    Ok(result.to_string())
+}
+
+fn beeper_mcp_post(token: &str, session_id: Option<&str>, body: &str) -> Result<(Option<String>, String), String> {
+    let mut cfg = format!(
+        "url = \"{BEEPER_MCP_URL}\"\nheader = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\nheader = \"Accept: application/json, text/event-stream\"\n",
+        token.replace(['"', '\r', '\n'], "")
+    );
+    if let Some(sid) = session_id {
+        if !sid.is_empty() {
+            cfg.push_str(&format!("header = \"Mcp-Session-Id: {}\"\n", sid.replace(['"', '\r', '\n'], "")));
+        }
+    }
+    cfg.push_str(&format!(
+        "data-raw = \"{}\"\n",
+        body.replace('\\', "\\\\").replace('"', "\\\"")
+    ));
+    let mut child = Command::new("/usr/bin/curl")
+        .args(["-sS", "-i", "--max-time", "8", "-X", "POST", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("No se pudo lanzar curl para Beeper MCP: {e}"))?;
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(cfg.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("Error leyendo Beeper MCP: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("Beeper MCP (:23373) no respondió: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let (headers_str, resp_body) = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"))
+        .unwrap_or(("", &raw));
+    if let Some(status_line) = headers_str.lines().next() {
+        if status_line.contains(" 401 ") || status_line.contains(" 403 ") {
+            return Err("Token de Beeper rechazado (401/403). Genera uno nuevo en Beeper > Settings > Integrations.".into());
+        }
+    }
+    let mut new_sid: Option<String> = None;
+    for line in headers_str.lines() {
+        let low = line.to_ascii_lowercase();
+        if low.starts_with("mcp-session-id:") {
+            if let Some((_, v)) = line.split_once(':') {
+                new_sid = Some(v.trim().to_string());
+            }
+        }
+    }
+    Ok((new_sid, resp_body.to_string()))
+}
+
+fn beeper_mcp_call_tool(token: &str, tool_name: &str, args: Value) -> Result<String, String> {
+    let init_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "ai-buddy-hub", "version": "1.2.0" }
+        }
+    })
+    .to_string();
+    let (sid, _) = beeper_mcp_post(token, None, &init_req)?;
+    let call_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": tool_name,
+            "arguments": args
+        }
+    })
+    .to_string();
+    let (_, body) = beeper_mcp_post(token, sid.as_deref(), &call_req)?;
+    let parsed = parse_mcp_http_body(&body)?;
+    extract_mcp_tool_text(&parsed)
+}
+
+/// Parses Beeper `search_chats` tool output (supports JSON array/items or formatted text fallback).
+pub fn parse_beeper_chats_text(raw: &str) -> Vec<BeeperChatItem> {
+    let mut out = Vec::new();
+    if let Ok(v) = serde_json::from_str::<Value>(raw.trim()) {
+        let arr = v
+            .as_array()
+            .or_else(|| v.get("items").and_then(|x| x.as_array()))
+            .or_else(|| v.get("chats").and_then(|x| x.as_array()));
+        if let Some(items) = arr {
+            for c in items.iter().take(12) {
+                let id = c
+                    .get("id")
+                    .or_else(|| c.get("chatID"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let title = c
+                    .get("title")
+                    .or_else(|| c.get("name"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("Chat")
+                    .chars()
+                    .take(36)
+                    .collect();
+                let network = c
+                    .get("network")
+                    .or_else(|| c.get("accountID"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("Beeper")
+                    .chars()
+                    .take(18)
+                    .collect();
+                let preview = c
+                    .get("preview")
+                    .and_then(|p| p.get("text").or(Some(p)))
+                    .or_else(|| c.get("lastMessage").and_then(|m| m.get("text")))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(90)
+                    .collect();
+                let unread = c.get("unreadCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                if !id.is_empty() {
+                    out.push(BeeperChatItem { chat_id: id, title, network, preview, unread });
+                }
+            }
+            return out;
+        }
+    }
+    // Text/Markdown fallback if Beeper MCP returns formatted lines (e.g. `- **Title** (WhatsApp) [id: !abc]`)
+    for (idx, line) in raw.lines().filter(|l| !l.trim().is_empty()).take(10).enumerate() {
+        let clean = line.trim().trim_start_matches(['-', '*', ' ']).replace("**", "");
+        if clean.len() < 3 {
+            continue;
+        }
+        let cid = clean
+            .split("chatID:")
+            .nth(1)
+            .or_else(|| clean.split("id:").nth(1))
+            .map(|s| s.trim().trim_end_matches([')', ']', ',']).split_whitespace().next().unwrap_or("").to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("chat-{idx}"));
+        out.push(BeeperChatItem {
+            chat_id: cid,
+            title: clean.chars().take(32).collect(),
+            network: "Beeper".into(),
+            preview: clean.chars().take(84).collect(),
+            unread: 0,
+        });
+    }
+    out
+}
+
+/// Parses Beeper `list_messages` tool output into clean read-only messages.
+pub fn parse_beeper_messages_text(raw: &str) -> Vec<BeeperMsgItem> {
+    let mut out = Vec::new();
+    if let Ok(v) = serde_json::from_str::<Value>(raw.trim()) {
+        let arr = v
+            .as_array()
+            .or_else(|| v.get("items").and_then(|x| x.as_array()))
+            .or_else(|| v.get("messages").and_then(|x| x.as_array()));
+        if let Some(items) = arr {
+            for m in items.iter().take(12) {
+                let sender = m
+                    .get("senderName")
+                    .or_else(|| m.get("sender"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("Contacto")
+                    .chars()
+                    .take(24)
+                    .collect();
+                let text = m
+                    .get("text")
+                    .or_else(|| m.get("body"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("(adjunto)")
+                    .chars()
+                    .take(140)
+                    .collect();
+                let ts = m
+                    .get("timestamp")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(19)
+                    .collect();
+                out.push(BeeperMsgItem { sender, text, timestamp: ts });
+            }
+            return out;
+        }
+    }
+    for line in raw.lines().filter(|l| !l.trim().is_empty()).take(10) {
+        let clean = line.trim().trim_start_matches(['-', '*', ' ']).replace("**", "");
+        if let Some((who, body)) = clean.split_once(':') {
+            out.push(BeeperMsgItem {
+                sender: who.trim().chars().take(24).collect(),
+                text: body.trim().chars().take(140).collect(),
+                timestamp: String::new(),
+            });
+        } else {
+            out.push(BeeperMsgItem {
+                sender: "Mensaje".into(),
+                text: clean.chars().take(140).collect(),
+                timestamp: String::new(),
+            });
+        }
+    }
+    out
+}
+
 pub fn push_chat_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::link::LinkState) {
     if !crate::link::session_is_up(link) {
         return;
@@ -790,11 +1107,14 @@ pub fn push_chat_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::l
     let f: String = c.from.chars().take(26).collect();
     let m: String = c.preview.chars().take(64).collect();
     let d: String = c.draft.chars().take(64).collect();
+    let ro = if c.read_only { "1" } else { "0" };
+    let idx = if c.chats.is_empty() { 0 } else { c.chat_idx + 1 }.to_string();
+    let tot = c.chats.len().to_string();
     let _ = crate::link::send_msg(
         app,
         link,
         "chat_m",
-        &[("f", &f), ("m", &m), ("d", &d), ("st", &c.status)],
+        &[("f", &f), ("m", &m), ("d", &d), ("st", &c.status), ("ro", ro), ("i", &idx), ("n", &tot)],
     );
 }
 
@@ -807,21 +1127,80 @@ pub fn handle_device_chat_msg(
 ) {
     match ty {
         "creq" => push_chat_to_device(app, hub, link),
+        "cnav" => {
+            let dir = kv
+                .iter()
+                .find(|(k, _)| k == "d")
+                .and_then(|(_, v)| v.parse::<i32>().ok())
+                .unwrap_or(1);
+            let next_chat_id = {
+                let mut c = hub.chat.lock().unwrap();
+                if c.chats.is_empty() {
+                    None
+                } else {
+                    let len = c.chats.len() as i32;
+                    let ni = ((c.chat_idx as i32 + dir).rem_euclid(len)) as usize;
+                    c.chat_idx = ni;
+                    let item = c.chats[ni].clone();
+                    c.selected_chat_id = item.chat_id.clone();
+                    c.from = format!("{} · {}", item.title, item.network).chars().take(26).collect();
+                    c.preview = if item.preview.is_empty() { "Cargando mensajes...".into() } else { item.preview };
+                    c.status = "idle".into();
+                    Some(item.chat_id)
+                }
+            };
+            let _ = app.emit("tunnel_apps", snapshot(hub));
+            push_chat_to_device(app, hub, link);
+            if let (Some(cid), Some(tok)) = (next_chat_id, beeper_token()) {
+                let st_c = Arc::clone(hub);
+                let app_c = app.clone();
+                let link_c = Arc::clone(link);
+                std::thread::spawn(move || {
+                    if let Ok(raw) = beeper_mcp_call_tool(&tok, "list_messages", serde_json::json!({ "chatID": cid })) {
+                        let msgs = parse_beeper_messages_text(&raw);
+                        if let Some(latest) = msgs.first() {
+                            let mut c = st_c.chat.lock().unwrap();
+                            c.preview = format!("{}: {}", latest.sender, latest.text).chars().take(90).collect();
+                            c.messages = msgs;
+                        }
+                        let _ = app_c.emit("tunnel_apps", snapshot(&st_c));
+                        push_chat_to_device(&app_c, &st_c, &link_c);
+                    }
+                });
+            }
+        }
         "csend" => {
             // Physically confirmed on the device's S_CHATOK screen over HMAC-authenticated BLE.
+            let is_ro = hub.chat.lock().unwrap().read_only;
+            if is_ro {
+                return;
+            }
             let draft = kv
                 .iter()
                 .find(|(k, _)| k == "d")
                 .map(|(_, v)| v.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let (target, body) = {
+            let (chat_id, target, body) = {
                 let mut c = hub.chat.lock().unwrap();
                 if let Some(d) = draft {
                     c.draft = d;
                 }
                 c.status = "sent".into();
-                (c.from.clone(), c.draft.clone())
+                (c.selected_chat_id.clone(), c.from.clone(), c.draft.clone())
             };
+            let mut note_suffix = String::new();
+            if !chat_id.is_empty() {
+                if let Some(tok) = beeper_token() {
+                    match beeper_mcp_call_tool(
+                        &tok,
+                        "send_message",
+                        serde_json::json!({ "chatID": chat_id, "text": body }),
+                    ) {
+                        Ok(_) => note_suffix = " (Beeper MCP OK)".into(),
+                        Err(e) => note_suffix = format!(" (err: {e})"),
+                    }
+                }
+            }
             let ask_id = next_ask_id(hub);
             {
                 let mut list = hub.actions.lock().unwrap();
@@ -831,7 +1210,7 @@ pub fn handle_device_chat_msg(
                         ask_id,
                         kind: "chat_send".into(),
                         target: target.clone(),
-                        summary: format!("{target}: {body}").chars().take(64).collect(),
+                        summary: format!("{target}: {body}{note_suffix}").chars().take(64).collect(),
                         status: "approved".into(),
                     },
                 );
@@ -842,6 +1221,149 @@ pub fn handle_device_chat_msg(
         }
         _ => {}
     }
+}
+
+#[tauri::command]
+pub fn tunnel_beeper_configure(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    token: String,
+    read_only: bool,
+) -> Result<TunnelAppsSnapshot, String> {
+    if !token.trim().is_empty() {
+        if !crate::platform::secret_set(BEEPER_KC_SERVICE, BEEPER_KC_ACCOUNT, token.trim().as_bytes()) {
+            return Err("No se pudo guardar el token de Beeper MCP en el Llavero.".into());
+        }
+    }
+    {
+        let mut c = st.chat.lock().unwrap();
+        c.read_only = read_only;
+        c.beeper_token_saved = beeper_token().is_some();
+    }
+    tunnel_beeper_sync(app, st, link)
+}
+
+#[tauri::command]
+pub fn tunnel_beeper_set_readonly(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    read_only: bool,
+) -> TunnelAppsSnapshot {
+    {
+        let mut c = st.chat.lock().unwrap();
+        c.read_only = read_only;
+    }
+    let snap = snapshot(&st);
+    let _ = app.emit("tunnel_apps", &snap);
+    push_chat_to_device(&app, &st, &link);
+    snap
+}
+
+#[tauri::command]
+pub fn tunnel_beeper_sync(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+) -> Result<TunnelAppsSnapshot, String> {
+    let Some(tok) = beeper_token() else {
+        let mut c = st.chat.lock().unwrap();
+        c.beeper_live = false;
+        c.beeper_token_saved = false;
+        c.beeper_note = "Pega tu Access Token de Beeper Desktop (Settings > Integrations > +).".into();
+        let snap = snapshot(&st);
+        let _ = app.emit("tunnel_apps", &snap);
+        return Err("Falta el Access Token de Beeper MCP.".into());
+    };
+    let raw = beeper_mcp_call_tool(
+        &tok,
+        "search_chats",
+        serde_json::json!({ "inbox": "primary", "limit": 10 }),
+    );
+    match raw {
+        Ok(txt) => {
+            let chats = parse_beeper_chats_text(&txt);
+            let first_cid = chats.first().map(|x| x.chat_id.clone());
+            let mut first_msgs = Vec::new();
+            if let Some(ref cid) = first_cid {
+                if let Ok(mraw) = beeper_mcp_call_tool(&tok, "list_messages", serde_json::json!({ "chatID": cid })) {
+                    first_msgs = parse_beeper_messages_text(&mraw);
+                }
+            }
+            {
+                let mut c = st.chat.lock().unwrap();
+                c.beeper_live = true;
+                c.beeper_token_saved = true;
+                c.beeper_note = format!(
+                    "Beeper MCP conectado (:23373) · {} chats reales · {}",
+                    chats.len(),
+                    if c.read_only { "Modo solo lectura" } else { "Lectura + envío con toque físico" }
+                );
+                if let Some(first) = chats.first() {
+                    c.selected_chat_id = first.chat_id.clone();
+                    c.chat_idx = 0;
+                    c.from = format!("{} · {}", first.title, first.network).chars().take(26).collect();
+                    c.preview = first_msgs
+                        .first()
+                        .map(|m| format!("{}: {}", m.sender, m.text))
+                        .unwrap_or_else(|| first.preview.clone())
+                        .chars()
+                        .take(90)
+                        .collect();
+                }
+                c.chats = chats;
+                c.messages = first_msgs;
+            }
+            let snap = snapshot(&st);
+            let _ = app.emit("tunnel_apps", &snap);
+            push_chat_to_device(&app, &st, &link);
+            Ok(snap)
+        }
+        Err(e) => {
+            {
+                let mut c = st.chat.lock().unwrap();
+                c.beeper_live = false;
+                c.beeper_note = e.clone();
+            }
+            let _ = app.emit("tunnel_apps", snapshot(&st));
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn tunnel_beeper_open_chat(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    chat_id: String,
+) -> Result<TunnelAppsSnapshot, String> {
+    let Some(tok) = beeper_token() else {
+        return Err("Configura tu token de Beeper MCP primero.".into());
+    };
+    let mraw = beeper_mcp_call_tool(&tok, "list_messages", serde_json::json!({ "chatID": chat_id }))?;
+    let msgs = parse_beeper_messages_text(&mraw);
+    {
+        let mut c = st.chat.lock().unwrap();
+        if let Some((idx, item)) = c.chats.iter().enumerate().find(|(_, x)| x.chat_id == chat_id).map(|(i, x)| (i, x.clone())) {
+            c.chat_idx = idx;
+            c.selected_chat_id = item.chat_id.clone();
+            c.from = format!("{} · {}", item.title, item.network).chars().take(26).collect();
+            c.preview = msgs
+                .first()
+                .map(|m| format!("{}: {}", m.sender, m.text))
+                .unwrap_or_else(|| item.preview.clone())
+                .chars()
+                .take(90)
+                .collect();
+        }
+        c.messages = msgs;
+    }
+    let snap = snapshot(&st);
+    let _ = app.emit("tunnel_apps", &snap);
+    push_chat_to_device(&app, &st, &link);
+    Ok(snap)
 }
 
 pub fn handle_device_home_msg(
@@ -1208,5 +1730,13 @@ mod tests {
         assert_eq!(devs.len(), 2);
         assert!(!devs[0].sensitive && devs[0].on);
         assert!(devs[1].sensitive && !devs[1].on);
+
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"[{\\\"id\\\":\\\"!c1\\\",\\\"title\\\":\\\"Equipo\\\",\\\"network\\\":\\\"WhatsApp\\\",\\\"unreadCount\\\":2}]\"}]}}\n\n";
+        let v = parse_mcp_http_body(sse).unwrap();
+        let txt = extract_mcp_tool_text(&v).unwrap();
+        let chats = parse_beeper_chats_text(&txt);
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].title, "Equipo");
+        assert_eq!(chats[0].network, "WhatsApp");
     }
 }

@@ -908,19 +908,46 @@
             </div>
           </div>
 
-          <h2 class="section-heading">Chat / Beeper (#32) y Home Automation (#85) · Toque físico obligatorio</h2>
+          <h2 class="section-heading">Beeper Desktop MCP (:23373 · Modo Lectura real) (#32, #54)</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">Borrador Chat / Beeper</div>
+                <div class="row-title">Beeper Desktop API (token solo en Llavero)</div>
+                <div class="row-sub" id="beeperStatusSub">En Beeper Desktop > Settings > Integrations > Approved connections > + crea un Access Token y pégalo aquí.</div>
+              </div>
+              <div class="row-actions">
+                <input class="text-input" id="beeperTokenInput" type="password" placeholder="Access Token Beeper" autocomplete="off" aria-label="Token Beeper MCP" />
+                <button class="btn btn-primary" id="btnBeeperConnect" type="button">Conectar Beeper</button>
+                <button class="btn" id="btnBeeperSync" type="button">Leer chats</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Modo solo lectura (recomendado)</div>
+                <div class="row-sub">Activo por defecto: lee tus chats y mensajes reales en Mac y AI Buddy con 0 envíos.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="beeperReadOnlyToggle" checked />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div id="beeperChatsList"></div>
+            <pre class="code-preview hidden" id="beeperMsgsPreview"></pre>
+            <div class="row" id="beeperReplyRow">
+              <div class="row-stack">
+                <div class="row-title">Borrador opcional (desactiva solo lectura para enviar con toque físico)</div>
                 <div class="row-sub" id="chatQueueSub">Nunca envía desde el Mac: exige toque físico firmado (answer ok=1) en el AI Buddy.</div>
               </div>
               <div class="row-actions">
                 <input class="text-input" id="chatRecipInput" type="text" placeholder="Destinatario" aria-label="Destinatario" />
                 <input class="qr-input" id="chatMsgInput" type="text" placeholder="Mensaje borrador..." aria-label="Mensaje borrador" />
-                <button class="btn btn-primary" id="btnChatQueue" type="button">Pedir toque físico</button>
+                <button class="btn" id="btnChatQueue" type="button">Pedir toque físico</button>
               </div>
             </div>
+          </div>
+
+          <h2 class="section-heading">Casa / Domótica real (#85 · Toque físico en acciones sensibles)</h2>
+          <div class="group">
             <div class="row">
               <div class="row-stack">
                 <div class="row-title">Home Assistant (token solo en Llavero)</div>

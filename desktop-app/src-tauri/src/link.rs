@@ -664,7 +664,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     ) {
                         crate::tunnel_apps::handle_device_reader_msg(app, &ta, &lnk, &ty, &kv);
                     }
-                } else if ty == "creq" || ty == "csend" {
+                } else if ty == "creq" || ty == "cnav" || ty == "csend" {
                     if let (Some(ta), Some(lnk)) = (
                         app.try_state::<crate::tunnel_apps::TunnelAppsState>(),
                         app.try_state::<crate::link::LinkState>(),

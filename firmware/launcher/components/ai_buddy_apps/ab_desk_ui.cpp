@@ -489,18 +489,42 @@ static void paint_example()
     case S_CHAT: {
         if (s_hub_ops && s_hub_ops->chat_act) {
             const bool up = s_hub_ops->state() == AB_HUB_SESSION;
-            hdr2("CHAT", up ? L("Mac conectado \xC2\xB7 bisel: respuesta", "Mac connected \xC2\xB7 rim: reply") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
-            lv_obj_t *m = xbox(-24, 128, 244, 56, 0x1B2433, 0, 14);
-            in_t(m, &ab_font_hanken_14, kTeal, (s_chat_cur.valid && s_chat_cur.from[0]) ? s_chat_cur.from : "Beeper Hub", LV_ALIGN_TOP_LEFT, 12, 6);
-            lv_obj_t *ml = in_t(m, &ab_font_hanken_14, kText, (s_chat_cur.valid && s_chat_cur.msg[0]) ? s_chat_cur.msg : L("Sin borradores pendientes", "No pending drafts"), LV_ALIGN_TOP_LEFT, 12, 27);
-            lv_obj_set_width(ml, 220); lv_label_set_long_mode(ml, LV_LABEL_LONG_CLIP);
-            lv_obj_t *d = xbox(24, 194, 244, 56, 0x0F2A22, 0x2EE6A6, 14);
-            in_t(d, &ab_font_hanken_14, kTeal, (s_sent || (s_chat_cur.valid && s_chat_cur.sent)) ? L("Enviado (f\xC3\xADsico)", "Sent (physical)") : L("Respuesta lista", "Reply ready"), LV_ALIGN_TOP_LEFT, 12, 6);
-            lv_obj_t *dl = in_t(d, &ab_font_hanken_14, kText, chat_reply_text(), LV_ALIGN_TOP_LEFT, 12, 27);
-            lv_obj_set_width(dl, 220); lv_label_set_long_mode(dl, LV_LABEL_LONG_CLIP);
-            lv_obj_t *btn = xbox(0, 264, 212, 40, kTeal, 0, 20);
-            in_t(btn, &ab_font_hanken_14, 0x001018, L("Enviar (pide toque)", "Send (asks a tap)"), LV_ALIGN_CENTER, 0, 0);
-            xt(&ab_font_hanken_14, kAmber, L("confirmaci\xC3\xB3n f\xC3\xADsica \xC2\xB7 nunca por voz", "physical tap \xC2\xB7 never by voice"), 0, 322);
+            const bool ro = !s_chat_cur.valid || s_chat_cur.read_only != 0;
+            char sub[48];
+            if (!up) {
+                snprintf(sub, sizeof sub, "%s", L("Esperando al Mac...", "Waiting for Mac..."));
+            } else if (ro && s_chat_cur.tot > 0) {
+                snprintf(sub, sizeof sub, L("Lectura %d/%d \xC2\xB7 bisel: otro chat", "Read %d/%d \xC2\xB7 rim: next chat"), s_chat_cur.idx, s_chat_cur.tot);
+            } else if (ro) {
+                snprintf(sub, sizeof sub, "%s", L("Beeper MCP \xC2\xB7 Modo lectura", "Beeper MCP \xC2\xB7 Read mode"));
+            } else {
+                snprintf(sub, sizeof sub, "%s", L("Beeper MCP \xC2\xB7 bisel: respuesta", "Beeper MCP \xC2\xB7 rim: reply"));
+            }
+            hdr2("CHAT \xC2\xB7 BEEPER", sub, up ? kGreen : kAmber);
+            if (ro) {
+                lv_obj_t *m = xbox(0, 130, 304, 152, 0x141A24, kTeal, 16);
+                in_t(m, &ab_font_hanken_16, kTeal, (s_chat_cur.valid && s_chat_cur.from[0]) ? s_chat_cur.from : "Beeper MCP", LV_ALIGN_TOP_LEFT, 14, 10);
+                lv_obj_t *ml = in_t(m, &ab_font_hanken_14, kText,
+                    (s_chat_cur.valid && s_chat_cur.msg[0]) ? s_chat_cur.msg
+                    : L("Conecta tu token de Beeper MCP\nen AI Buddy.app para leer chats.", "Connect Beeper MCP token in\nAI Buddy.app to read chats."),
+                    LV_ALIGN_TOP_LEFT, 14, 38);
+                lv_obj_set_width(ml, 276);
+                lv_obj_t *btn = xbox(0, 298, 212, 38, 0x1B2433, 0x3B4656, 19);
+                in_t(btn, &ab_font_hanken_14, kTeal, L("Siguiente chat", "Next chat"), LV_ALIGN_CENTER, 0, 0);
+                xt(&ab_font_hanken_14, 0x6B7280, L("Modo solo lectura \xC2\xB7 0 env\xC3\xADos", "Read-only mode \xC2\xB7 0 sends"), 0, 350);
+            } else {
+                lv_obj_t *m = xbox(-24, 128, 244, 56, 0x1B2433, 0, 14);
+                in_t(m, &ab_font_hanken_14, kTeal, (s_chat_cur.valid && s_chat_cur.from[0]) ? s_chat_cur.from : "Beeper MCP", LV_ALIGN_TOP_LEFT, 12, 6);
+                lv_obj_t *ml = in_t(m, &ab_font_hanken_14, kText, (s_chat_cur.valid && s_chat_cur.msg[0]) ? s_chat_cur.msg : L("Sin mensajes cargados", "No messages loaded"), LV_ALIGN_TOP_LEFT, 12, 27);
+                lv_obj_set_width(ml, 220); lv_label_set_long_mode(ml, LV_LABEL_LONG_CLIP);
+                lv_obj_t *d = xbox(24, 194, 244, 56, 0x0F2A22, 0x2EE6A6, 14);
+                in_t(d, &ab_font_hanken_14, kTeal, (s_sent || (s_chat_cur.valid && s_chat_cur.sent)) ? L("Enviado (f\xC3\xADsico)", "Sent (physical)") : L("Respuesta lista", "Reply ready"), LV_ALIGN_TOP_LEFT, 12, 6);
+                lv_obj_t *dl = in_t(d, &ab_font_hanken_14, kText, chat_reply_text(), LV_ALIGN_TOP_LEFT, 12, 27);
+                lv_obj_set_width(dl, 220); lv_label_set_long_mode(dl, LV_LABEL_LONG_CLIP);
+                lv_obj_t *btn = xbox(0, 264, 212, 40, kTeal, 0, 20);
+                in_t(btn, &ab_font_hanken_14, 0x001018, L("Enviar (pide toque)", "Send (asks a tap)"), LV_ALIGN_CENTER, 0, 0);
+                xt(&ab_font_hanken_14, kAmber, L("confirmaci\xC3\xB3n f\xC3\xADsica \xC2\xB7 nunca por voz", "physical tap \xC2\xB7 never by voice"), 0, 322);
+            }
         } else {
             hdr2("CHAT", tr(T_R_SOON), kTeal);   /* visible name Chat; the module underneath stays Beeper */
             lv_obj_t *m = xbox(-36, 128, 220, 54, 0x1B2433, 0, 14);
@@ -890,9 +914,14 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
         }
     }
     else if (s_scr == S_CHAT && s_hub_ops && s_hub_ops->chat_act) {
-        s_chat_qidx = (s_chat_qidx + d + 4) % 4;
-        s_sent = 0;
-        ab_sfx_play(AB_SFX_TICK); paint();
+        if (!s_chat_cur.valid || s_chat_cur.read_only != 0) {
+            s_hub_ops->chat_act(d > 0 ? 2 : -2, nullptr);
+            ab_sfx_play(AB_SFX_TICK);
+        } else {
+            s_chat_qidx = (s_chat_qidx + d + 4) % 4;
+            s_sent = 0;
+            ab_sfx_play(AB_SFX_TICK); paint();
+        }
     }
     else if (s_scr == S_CHATOK) { s_scr = S_CHAT; ab_sfx_play(AB_SFX_BACK); paint(); }      /* turn = cancel */
     else if (s_scr == S_HOMEACT) { s_scr = S_HOME; ab_sfx_play(AB_SFX_BACK); paint(); }
@@ -998,7 +1027,14 @@ static void tap()
             }
         }
     }
-    else if (s_scr == S_CHAT) { s_scr = S_CHATOK; s_sent = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
+    else if (s_scr == S_CHAT) {
+        if (s_hub_ops && s_hub_ops->chat_act && (!s_chat_cur.valid || s_chat_cur.read_only != 0)) {
+            s_hub_ops->chat_act(2, nullptr);
+            ab_sfx_play(AB_SFX_TICK);
+        } else {
+            s_scr = S_CHATOK; s_sent = 0; ab_sfx_play(AB_SFX_TICK); paint();
+        }
+    }
     else if (s_scr == S_CHATOK) {
         if (s_hub_ops && s_hub_ops->chat_act) { s_hub_ops->chat_act(1, chat_reply_text()); }
         s_scr = S_CHAT; s_sent = 1; ab_sfx_play(AB_SFX_CONFIRM); paint();

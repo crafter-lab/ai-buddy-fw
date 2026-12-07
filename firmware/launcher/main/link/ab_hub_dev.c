@@ -294,11 +294,14 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         }
         return;
     }
-    if (!strcmp(type, "chat_m")) {   /* 0.6.7-a: Chat/Beeper thread + draft f=from m=msg d=draft st=sent|idle */
-        const char *st = ab_kv_get(kv, n, "st");
+    if (!strcmp(type, "chat_m")) {   /* 0.6.7-a / 0.7.1: Chat/Beeper thread + Read Mode f=from m=msg d=draft st=sent|idle ro=1|0 i=idx n=tot */
+        const char *st = ab_kv_get(kv, n, "st"), *ro = ab_kv_get(kv, n, "ro"), *si = ab_kv_get(kv, n, "i"), *sn = ab_kv_get(kv, n, "n");
         portENTER_CRITICAL(&s_ask_mux);
         s_chat_box.valid = 1;
         s_chat_box.sent = (st && !strcmp(st, "sent")) ? 1 : 0;
+        s_chat_box.read_only = ro ? (atoi(ro) ? 1 : 0) : 1;
+        s_chat_box.idx = si ? atoi(si) : 0;
+        s_chat_box.tot = sn ? atoi(sn) : 0;
         copy_kv(s_chat_box.from, sizeof s_chat_box.from, kv, n, "f");
         copy_kv(s_chat_box.msg, sizeof s_chat_box.msg, kv, n, "m");
         copy_kv(s_chat_box.draft, sizeof s_chat_box.draft, kv, n, "d");
@@ -681,7 +684,8 @@ static int op_chat_act(int send, const char *draft)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     int r = -1;
     if (ab_link_session_up(&s_l)) {
-        if (send) { r = ab_link_send(&s_l, "csend", "d", draft ? draft : "", NULL); }
+        if (send == 1) { r = ab_link_send(&s_l, "csend", "d", draft ? draft : "", NULL); }
+        else if (send == 2 || send == -2) { r = ab_link_send(&s_l, "cnav", "d", send > 0 ? "1" : "-1", NULL); }
         else { r = ab_link_send(&s_l, "creq", "q", "1", NULL); }
     }
     xSemaphoreGive(s_mx);
@@ -828,7 +832,7 @@ void ab_hub_register(void)
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.0", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.1", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {
