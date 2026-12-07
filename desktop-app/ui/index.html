@@ -503,6 +503,7 @@
           <h2 class="section-heading">Controles</h2>
           <div class="group remote-panel">
             <div class="remote-grid" id="remotePad">
+              <button class="remote-key key-power" data-k="power" type="button">Encender / Apagar</button>
               <button class="remote-key" data-k="home" type="button">Inicio</button>
               <button class="remote-key" data-k="up" type="button">Arriba</button>
               <button class="remote-key" data-k="menu" type="button">Menú</button>
@@ -864,29 +865,31 @@
 
         <!-- SECTION 2D: APPS TÚNEL Y MCP APPS (0.9.0) -->
         <section class="view hidden" id="view-apps_mcp" aria-label="Apps y MCP">
-          <h2 class="section-heading">Apps Túnel · Terminal 32x16 y Lector (#30, #53)</h2>
+          <h2 class="section-heading">Apps Túnel · Terminal 32x16 y Lector (#30, #53, #84, #33)</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">Terminal segura (grilla 32x16)</div>
-                <div class="row-sub">Formatea salida limpia para la pantalla circular del aparato.</div>
+                <div class="row-title">Terminal en vivo (grilla 32x16)</div>
+                <div class="row-sub">Ejecuta comandos en tu Mac y envía la salida en vivo al AI Buddy.</div>
               </div>
               <div class="row-actions">
-                <button class="btn" id="btnTermDate" type="button">date</button>
+                <input class="qr-input" id="termCmdInput" type="text" placeholder="Ej. git status -sb" autocomplete="off" aria-label="Comando de terminal" />
+                <button class="btn" id="btnTermRun" type="button">Ejecutar</button>
+                <button class="btn" id="btnTermDate" type="button">git</button>
                 <button class="btn" id="btnTermUptime" type="button">uptime</button>
-                <button class="btn" id="btnTermUname" type="button">uname</button>
+                <button class="btn" id="btnTermUname" type="button">ls</button>
               </div>
             </div>
             <pre class="code-preview" id="tunnelTermOut"></pre>
 
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">Lector paginado (#33)</div>
-                <div class="row-sub" id="tunnelReaderMeta">Texto limpio · 1 página</div>
+                <div class="row-title">Lector web paginado (#33)</div>
+                <div class="row-sub" id="tunnelReaderMeta">URL (https://...) o texto · enlaces numerados · 0 JS en aparato</div>
               </div>
               <div class="row-actions">
-                <input class="qr-input" id="readerBodyInput" type="text" placeholder="Pega texto para paginar al aparato..." aria-label="Texto para lector" />
-                <button class="btn" id="btnReaderLoad" type="button">Paginar</button>
+                <input class="qr-input" id="readerBodyInput" type="text" placeholder="https://news.ycombinator.com o texto..." aria-label="URL o texto para lector" />
+                <button class="btn" id="btnReaderLoad" type="button">Abrir en aparato</button>
               </div>
             </div>
           </div>

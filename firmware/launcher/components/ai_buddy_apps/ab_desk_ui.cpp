@@ -62,6 +62,9 @@ static bool s_pres_laser, s_pres_run, s_laser_down;
 static ab_hub_net_t s_net_cur;
 static ab_hub_env_t s_env_cur = {0, 2, 0, 1, 0};
 static int s_env_sel = -1;
+/* 0.6.6-a: live Terminal 32x16 & Reader/Browser state */
+static ab_hub_term_t s_term_cur;
+static ab_hub_read_t s_read_cur;
 static void load_env_sel()
 {
     if (s_env_sel < 0) {
@@ -163,14 +166,16 @@ static void draw_cv(lv_event_t *e)
             const int t[4][4] = {{kC, 226 - 114, kC, 226 - 78}, {kC, 226 + 78, kC, 226 + 114}, {kC - 114, 226, kC - 78, 226}, {kC + 78, 226, kC + 114, 226}};
             for (int i = 0; i < 4; i++) { l.p1.x = t[i][0]; l.p1.y = t[i][1]; l.p2.x = t[i][2]; l.p2.y = t[i][3]; lv_draw_line(layer, &l); }
         }
-    } else if (s_scr == S_READ) {   /* the example image: a framed card with a hill and a sun */
-        lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = 10; r.bg_color = lv_color_hex(0x1B2433);
-        r.border_width = 2; r.border_color = lv_color_hex(0x3B4656);
-        lv_area_t a = {kC - 120, 128, kC + 120, 196}; lv_draw_rect(layer, &r, &a);
-        lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t); t.color = lv_color_hex(0x3B4656);
-        t.p[0].x = kC - 70; t.p[0].y = 194; t.p[1].x = kC - 18; t.p[1].y = 146; t.p[2].x = kC + 34; t.p[2].y = 194; lv_draw_triangle(layer, &t);
-        lv_draw_rect_dsc_t sun; lv_draw_rect_dsc_init(&sun); sun.radius = LV_RADIUS_CIRCLE; sun.bg_color = lv_color_hex(kTeal);
-        lv_area_t sa = {kC + 52, 148, kC + 72, 168}; lv_draw_rect(layer, &sun, &sa);
+    } else if (s_scr == S_READ) {   /* example image only when no live hub reader backend */
+        if (!(s_hub_ops && s_hub_ops->read_req)) {
+            lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = 10; r.bg_color = lv_color_hex(0x1B2433);
+            r.border_width = 2; r.border_color = lv_color_hex(0x3B4656);
+            lv_area_t a = {kC - 120, 128, kC + 120, 196}; lv_draw_rect(layer, &r, &a);
+            lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t); t.color = lv_color_hex(0x3B4656);
+            t.p[0].x = kC - 70; t.p[0].y = 194; t.p[1].x = kC - 18; t.p[1].y = 146; t.p[2].x = kC + 34; t.p[2].y = 194; lv_draw_triangle(layer, &t);
+            lv_draw_rect_dsc_t sun; lv_draw_rect_dsc_init(&sun); sun.radius = LV_RADIUS_CIRCLE; sun.bg_color = lv_color_hex(kTeal);
+            lv_area_t sa = {kC + 52, 148, kC + 72, 168}; lv_draw_rect(layer, &sun, &sa);
+        }
     } else if (s_scr == S_CHATOK || s_scr == S_HOMEACT) {   /* the physical-confirmation ring: amber (send) or red (sensitive action) */
         lv_draw_arc_dsc_t c; lv_draw_arc_dsc_init(&c);
         c.center.x = kC; c.center.y = kC; c.radius = 206; c.width = 4; c.start_angle = 0; c.end_angle = 360;
@@ -342,28 +347,90 @@ static void paint_example()
         }
         break;
     case S_TERM: {
-        hdr2("TERMINAL \xC2\xB7 32x16", tr(T_R_SOON), kTeal);
-        lv_obj_t *bx = xbox(0, 128, 300, 196, 0x0B111A, 0x2B3544, 10);
-        static const char *kLn[] = {"$ make -C hub test", "cc t_crypto.c -fsanitize", "[OK] x25519 + hmac 14/14", "[OK] python cross-check",
-                                    "$ tailscale ping caja", "pong 38ms via DERP", "$ git status -s", " M hub/pair.c", "$ _"};
-        static const uint32_t kCol[] = {kText, kDim, kGreen, kGreen, kText, 0x60A5FA, kText, kAmber, kText};
-        const int n = (int)(sizeof kLn / sizeof kLn[0]), first = s_term_off % (n - 6);
-        for (int i = 0; i < 7; i++) { in_t(bx, &ab_font_hanken_14, kCol[first + i], kLn[first + i], LV_ALIGN_TOP_LEFT, 12, 10 + i * 25); }
-        xt(&ab_font_hanken_14, kDim, L("Ejemplo \xC2\xB7 gira 24\xC2\xB0: scroll", "Example \xC2\xB7 turn 24\xC2\xB0: scroll"), 0, 340);
+        if (s_hub_ops && s_hub_ops->term_cmd) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            char th[48];
+            snprintf(th, sizeof th, "TERMINAL \xC2\xB7 %s", (s_term_cur.valid && s_term_cur.hdr[0]) ? s_term_cur.hdr : "32x16");
+            hdr2(th, up ? L("Mac conectado \xC2\xB7 bisel: scroll", "Mac connected \xC2\xB7 rim: scroll") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+            lv_obj_t *bx = xbox(0, 120, 314, 186, 0x0B111A, 0x2B3544, 10);
+            if (s_term_cur.valid && s_term_cur.n > 0) {
+                const int max_off = s_term_cur.n > 7 ? s_term_cur.n - 7 : 0;
+                const int first = s_term_off > max_off ? max_off : s_term_off;
+                for (int i = 0; i < 7 && (first + i) < s_term_cur.n; i++) {
+                    const char *ln = s_term_cur.lines[first + i];
+                    uint32_t col = kText;
+                    if (ln[0] == '#' || ln[0] == '[') col = kGreen;
+                    else if (ln[0] == ' ' && (ln[1] == 'M' || ln[1] == '?')) col = kAmber;
+                    in_t(bx, &ab_font_hanken_14, col, ln, LV_ALIGN_TOP_LEFT, 10, 8 + i * 24);
+                }
+            } else {
+                in_t(bx, &ab_font_hanken_14, kDim, up ? L("Toca un comando abajo o\nejecuta desde AI Buddy.app", "Tap a command below or\nrun from AI Buddy.app") : L("Conecta tu Mac para\nabrir la terminal", "Connect your Mac to\nopen the terminal"), LV_ALIGN_CENTER, 0, 0);
+            }
+            static const char *kCmdLbl[4] = {"git", "ls", "ts", "sys"};
+            for (int i = 0; i < 4; i++) {
+                lv_obj_t *cb = xbox(-108 + i * 72, 318, 64, 34, 0x151B27, 0x2B3544, 17);
+                in_t(cb, &ab_font_hanken_14, kTeal, kCmdLbl[i], LV_ALIGN_CENTER, 0, 0);
+            }
+            xt(&ab_font_hanken_14, 0x6B7280, L("toca comando \xC2\xB7 desliza abajo: salir", "tap cmd \xC2\xB7 swipe down: exit"), 0, 366);
+        } else {
+            hdr2("TERMINAL \xC2\xB7 32x16", tr(T_R_SOON), kTeal);
+            lv_obj_t *bx = xbox(0, 128, 300, 196, 0x0B111A, 0x2B3544, 10);
+            static const char *kLn[] = {"$ make -C hub test", "cc t_crypto.c -fsanitize", "[OK] x25519 + hmac 14/14", "[OK] python cross-check",
+                                        "$ tailscale ping caja", "pong 38ms via DERP", "$ git status -s", " M hub/pair.c", "$ _"};
+            static const uint32_t kCol[] = {kText, kDim, kGreen, kGreen, kText, 0x60A5FA, kText, kAmber, kText};
+            const int n = (int)(sizeof kLn / sizeof kLn[0]), first = s_term_off % (n - 6);
+            for (int i = 0; i < 7; i++) { in_t(bx, &ab_font_hanken_14, kCol[first + i], kLn[first + i], LV_ALIGN_TOP_LEFT, 12, 10 + i * 25); }
+            xt(&ab_font_hanken_14, kDim, L("Ejemplo \xC2\xB7 gira 24\xC2\xB0: scroll", "Example \xC2\xB7 turn 24\xC2\xB0: scroll"), 0, 340);
+        }
         break;
     }
     case S_READ: {
-        hdr2(L("LECTOR", "READER"), tr(T_R_SOON), kTeal);
-        xt(&ab_font_hanken_14, kDim, L("1 img m\xC3\xA1x \xC2\xB7 Ejemplo", "1 img max \xC2\xB7 Example"), 0, 200);
-        static const char *kT[4] = {"Notas de arquitectura v6", "El puente BLE", "Tailscale y la caja", "Lo que falta"};
-        static const char *kB[4] = {"El hub recorta el art\xC3\xAD" "culo y\nenv\xC3\xAD" "a texto limpio en bloques\ncortos con m\xC3\xA1ximo 1 imagen.",
-                                    "El aparato no guarda llaves:\nel Mac firma y el aparato\nsolo muestra.",
-                                    "La caja responde por la\ntailnet; si cae, xiaozhi\ny el Mac siguen.",
-                                    "Hub, emparejar de verdad\ny las m\xC3\xA9tricas reales\n(fase 2 y fase 5)."};
-        lv_obj_t *t = xt(&ab_font_hanken_16, kText, kT[s_page], -60, 224); lv_obj_set_width(t, 260); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 224);
-        lv_obj_t *bd = xt(&ab_font_hanken_14, kDim, kB[s_page], 0, 252); lv_obj_set_width(bd, 260); lv_obj_align(bd, LV_ALIGN_TOP_MID, 0, 252);
-        snprintf(b, sizeof b, L("p\xC3\xA1g %d/4 \xC2\xB7 gira 24\xC2\xB0: avanzar", "page %d/4 \xC2\xB7 turn 24\xC2\xB0: next"), s_page + 1);
-        xt(&ab_font_hanken_14, 0x6B7280, b, 0, 340);
+        if (s_hub_ops && s_hub_ops->read_req) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            if (s_read_cur.valid) {
+                snprintf(b, sizeof b, L("p\xC3\xA1g %d/%d \xC2\xB7 en vivo", "page %d/%d \xC2\xB7 live"), s_read_cur.page, s_read_cur.total);
+                hdr2(L("LECTOR", "READER"), up ? b : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+                lv_obj_t *t = xt(&ab_font_hanken_16, kText, s_read_cur.title[0] ? s_read_cur.title : L("Lectura", "Reading"), 0, 122);
+                lv_obj_set_width(t, 290); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 122);
+                lv_obj_t *bd = xt(&ab_font_hanken_14, kDim, s_read_cur.body[0] ? s_read_cur.body : L("Cargando p\xC3\xA1gina...", "Loading page..."), 0, 152);
+                lv_obj_set_width(bd, 296); lv_obj_align(bd, LV_ALIGN_TOP_MID, 0, 152);
+                if (s_read_cur.nlinks > 0) {
+                    const int nl = s_read_cur.nlinks > 3 ? 3 : s_read_cur.nlinks;
+                    const int bw = nl == 1 ? 220 : nl == 2 ? 136 : 94;
+                    const int step = bw + 8;
+                    const int start_x = -((nl - 1) * step) / 2;
+                    for (int i = 0; i < nl; i++) {
+                        char lb[28];
+                        snprintf(lb, sizeof lb, "[%d] %.10s", i + 1, s_read_cur.links[i]);
+                        lv_obj_t *lk = xbox(start_x + i * step, 292, bw, 32, 0x0F2A22, kTeal, 16);
+                        in_t(lk, &ab_font_hanken_14, kText, lb, LV_ALIGN_CENTER, 0, 0);
+                    }
+                }
+            } else {
+                hdr2(L("LECTOR", "READER"), up ? L("Mac conectado \xC2\xB7 0 JS", "Mac connected \xC2\xB7 0 JS") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+                lv_obj_t *msg = xt(&ab_font_hanken_16, kText, L("Elige un sitio abajo o\nabre una URL en tu Mac", "Pick a site below or\nopen a URL on your Mac"), 0, 178);
+                lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, 0);
+                lv_obj_set_width(msg, 280); lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, 178);
+            }
+            static const char *kSites[3] = {"HN", "Wiki", "Repo"};
+            for (int i = 0; i < 3; i++) {
+                lv_obj_t *sb = xbox(-84 + i * 84, 338, 76, 34, 0x151B27, 0x2B3544, 17);
+                in_t(sb, &ab_font_hanken_14, kTeal, kSites[i], LV_ALIGN_CENTER, 0, 0);
+            }
+            xt(&ab_font_hanken_14, 0x6B7280, L("bisel: p\xC3\xA1g \xC2\xB7 toca enlace o sitio", "rim: page \xC2\xB7 tap link or site"), 0, 382);
+        } else {
+            hdr2(L("LECTOR", "READER"), tr(T_R_SOON), kTeal);
+            xt(&ab_font_hanken_14, kDim, L("1 img m\xC3\xA1x \xC2\xB7 Ejemplo", "1 img max \xC2\xB7 Example"), 0, 200);
+            static const char *kT[4] = {"Notas de arquitectura v6", "El puente BLE", "Tailscale y la caja", "Lo que falta"};
+            static const char *kB[4] = {"El hub recorta el art\xC3\xAD" "culo y\nenv\xC3\xAD" "a texto limpio en bloques\ncortos con m\xC3\xA1ximo 1 imagen.",
+                                        "El aparato no guarda llaves:\nel Mac firma y el aparato\nsolo muestra.",
+                                        "La caja responde por la\ntailnet; si cae, xiaozhi\ny el Mac siguen.",
+                                        "Hub, emparejar de verdad\ny las m\xC3\xA9tricas reales\n(fase 2 y fase 5)."};
+            lv_obj_t *t = xt(&ab_font_hanken_16, kText, kT[s_page], -60, 224); lv_obj_set_width(t, 260); lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 224);
+            lv_obj_t *bd = xt(&ab_font_hanken_14, kDim, kB[s_page], 0, 252); lv_obj_set_width(bd, 260); lv_obj_align(bd, LV_ALIGN_TOP_MID, 0, 252);
+            snprintf(b, sizeof b, L("p\xC3\xA1g %d/4 \xC2\xB7 gira 24\xC2\xB0: avanzar", "page %d/4 \xC2\xB7 turn 24\xC2\xB0: next"), s_page + 1);
+            xt(&ab_font_hanken_14, 0x6B7280, b, 0, 340);
+        }
         break;
     }
     case S_CHAT: {
@@ -493,6 +560,20 @@ static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKi
         if (s_hub_ops->env_poll) {
             ab_hub_env_t ev = {};
             if (s_hub_ops->env_poll(&ev)) { s_env_cur = ev; dirty = true; }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_TERM) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->term_poll) {
+            ab_hub_term_t tm = {};
+            if (s_hub_ops->term_poll(&tm)) { s_term_cur = tm; s_term_off = 0; dirty = true; }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_READ) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->read_poll) {
+            ab_hub_read_t rd = {};
+            if (s_hub_ops->read_poll(&rd)) { s_read_cur = rd; s_page = rd.page > 0 ? rd.page - 1 : 0; dirty = true; }
         }
         if (dirty) { s_hub_seen = st; paint(); }
     } else if (s_scr == S_TRACK || s_scr == S_POINT) {
@@ -668,8 +749,27 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
         if (s_hub_ops && s_hub_ops->pres_send) { s_hub_ops->pres_send(d > 0 ? "next" : "prev"); }
         ab_sfx_play(AB_SFX_TICK);
     }
-    else if (s_scr == S_TERM) { s_term_off = (s_term_off + (d > 0 ? 1 : 2)) % 3; ab_sfx_play(AB_SFX_TICK); paint(); }
-    else if (s_scr == S_READ) { s_page = (s_page + d + 4) % 4; ab_sfx_play(AB_SFX_TICK); paint(); }
+    else if (s_scr == S_TERM) {
+        if (s_hub_ops && s_term_cur.valid) {
+            const int max_off = s_term_cur.n > 7 ? s_term_cur.n - 7 : 0;
+            const int n = s_term_off + d;
+            s_term_off = n < 0 ? 0 : n > max_off ? max_off : n;
+        } else {
+            s_term_off = (s_term_off + (d > 0 ? 1 : 2)) % 3;
+        }
+        ab_sfx_play(AB_SFX_TICK); paint();
+    }
+    else if (s_scr == S_READ) {
+        if (s_hub_ops && s_hub_ops->read_nav && s_read_cur.valid && s_read_cur.total > 1) {
+            const int tot = s_read_cur.total;
+            s_page = (s_page + d + tot) % tot;
+            s_hub_ops->read_nav(s_page, 0);
+            ab_sfx_play(AB_SFX_TICK);
+        } else {
+            s_page = (s_page + d + 4) % 4;
+            ab_sfx_play(AB_SFX_TICK); paint();
+        }
+    }
     else if (s_scr == S_CHATOK) { s_scr = S_CHAT; ab_sfx_play(AB_SFX_BACK); paint(); }      /* turn = cancel */
     else if (s_scr == S_HOMEACT) { s_scr = S_HOME; ab_sfx_play(AB_SFX_BACK); paint(); }
 }
@@ -710,6 +810,31 @@ static void tap()
     else if (s_scr == S_TSDOWN) {
         if (s_hub_ops && s_hub_ops->net_req) { s_hub_ops->net_req(); ab_sfx_play(AB_SFX_CONFIRM); }
         else { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
+    }
+    else if (s_scr == S_TERM && s_hub_ops && s_hub_ops->term_cmd && s_p0.y >= 312 && s_p0.y <= 360) {
+        static const char *kCmdIds[4] = {"git", "ls", "ts", "sys"};
+        const int col = (s_p0.x - 93) / 72;
+        if (col >= 0 && col < 4) {
+            s_hub_ops->term_cmd(kCmdIds[col]);
+            ab_sfx_play(AB_SFX_CONFIRM);
+        }
+    }
+    else if (s_scr == S_READ && s_hub_ops && s_hub_ops->read_req) {
+        if (s_read_cur.valid && s_read_cur.nlinks > 0 && s_p0.y >= 288 && s_p0.y <= 328 && s_hub_ops->read_nav) {
+            const int nl = s_read_cur.nlinks > 3 ? 3 : s_read_cur.nlinks;
+            int idx = (s_p0.x - 90) * nl / 286;
+            if (idx < 0) idx = 0;
+            if (idx >= nl) idx = nl - 1;
+            s_hub_ops->read_nav(-1, idx + 1);
+            ab_sfx_play(AB_SFX_CONFIRM);
+        } else if (s_p0.y >= 332 && s_p0.y <= 376) {
+            static const char *kSiteIds[3] = {"hn", "wiki", "docs"};
+            int idx = (s_p0.x - 110) / 84;
+            if (idx < 0) idx = 0;
+            if (idx > 2) idx = 2;
+            s_hub_ops->read_req(kSiteIds[idx]);
+            ab_sfx_play(AB_SFX_CONFIRM);
+        }
     }
     else if (s_scr == S_ENV && s_p0.y >= 124 && s_p0.y < 320) {
         const int row = (s_p0.y - 128) / 48;
@@ -1002,8 +1127,24 @@ void open(int stop)
             else if (s_hub_ops->net_req) { s_hub_ops->net_req(); }
         }
         break;
-    case 7: s_scr = S_TERM; s_term_off = 0; break;
-    case 8: s_scr = S_READ; s_page = 0; break;
+    case 7:
+        s_scr = S_TERM; s_term_off = 0;
+        if (s_hub_ops && s_hub_ops->term_poll) {
+            ab_hub_term_t tm = {};
+            s_hub_ops->term_poll(&tm);
+            if (tm.valid) { s_term_cur = tm; }
+            else if (s_hub_ops->term_cmd && s_hub_ops->state() == AB_HUB_SESSION) { s_hub_ops->term_cmd("git"); }
+        }
+        break;
+    case 8:
+        s_scr = S_READ; s_page = 0;
+        if (s_hub_ops && s_hub_ops->read_poll) {
+            ab_hub_read_t rd = {};
+            s_hub_ops->read_poll(&rd);
+            if (rd.valid) { s_read_cur = rd; s_page = rd.page > 0 ? rd.page - 1 : 0; }
+            else if (s_hub_ops->read_req && s_hub_ops->state() == AB_HUB_SESSION) { s_hub_ops->read_req("cur"); }
+        }
+        break;
     case 9: s_scr = S_CHAT; s_sent = 0; break;
     case 10: s_scr = S_HOME; s_opened = 0; break;
     case 11:
@@ -1036,7 +1177,8 @@ void sim_hub(int st, unsigned pin)
     static const ab_hub_ops_t kFake = {
         fk_pm, fk_dial, fk_state, fk_pin, fk_paired,
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr, nullptr
     };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }

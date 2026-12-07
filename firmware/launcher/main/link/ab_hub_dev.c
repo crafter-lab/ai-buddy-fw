@@ -38,6 +38,11 @@ static volatile int s_net_dirty;
 static ab_hub_env_t s_env_box = {0, 2, 0, 1, 0};
 static volatile int s_env_dirty;
 static ab_hub_sync_t s_sync_box;
+/* 0.6.6-a: Terminal 32x16 & Reader/Browser live mailboxes */
+static ab_hub_term_t s_term_box;
+static volatile int s_term_dirty;
+static ab_hub_read_t s_read_box;
+static volatile int s_read_dirty;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -219,8 +224,64 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         ESP_LOGI(TAG, "focus rx m=%d on=%d", s_sync_box.fc_min, s_sync_box.fc_on);
         return;
     }
-    if (!strcmp(type, "rc")) {   /* Control from the Mac: k = up..play_pause, optional t = target id */
-        static const char *const kKeys[] = {"up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"};
+    if (!strcmp(type, "term_c")) {   /* 0.6.6-a: Terminal clear + header (#84) */
+        portENTER_CRITICAL(&s_ask_mux);
+        memset(&s_term_box, 0, sizeof s_term_box);
+        s_term_box.valid = 1;
+        copy_kv(s_term_box.hdr, sizeof s_term_box.hdr, kv, n, "h");
+        s_term_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        return;
+    }
+    if (!strcmp(type, "term_l")) {   /* 0.6.6-a: Terminal line i=0..13 t=... */
+        const char *si = ab_kv_get(kv, n, "i");
+        const int idx = si ? atoi(si) : -1;
+        if (idx >= 0 && idx < 14) {
+            portENTER_CRITICAL(&s_ask_mux);
+            s_term_box.valid = 1;
+            copy_kv(s_term_box.lines[idx], sizeof s_term_box.lines[idx], kv, n, "t");
+            if (idx + 1 > s_term_box.n) { s_term_box.n = idx + 1; }
+            s_term_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "read_h")) {   /* 0.6.6-a: Reader header p=1..n n=total t=title l=links (#33) */
+        const char *sp = ab_kv_get(kv, n, "p"), *sn = ab_kv_get(kv, n, "n"), *sl = ab_kv_get(kv, n, "l");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_read_box.valid = 1;
+        s_read_box.page = sp ? atoi(sp) : 1;
+        s_read_box.total = sn ? atoi(sn) : 1;
+        if (s_read_box.total < 1) { s_read_box.total = 1; }
+        s_read_box.nlinks = sl ? atoi(sl) : 0;
+        if (s_read_box.nlinks > 3) { s_read_box.nlinks = 3; }
+        copy_kv(s_read_box.title, sizeof s_read_box.title, kv, n, "t");
+        s_read_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        return;
+    }
+    if (!strcmp(type, "read_b")) {   /* 0.6.6-a: Reader body text */
+        portENTER_CRITICAL(&s_ask_mux);
+        s_read_box.valid = 1;
+        copy_kv(s_read_box.body, sizeof s_read_box.body, kv, n, "b");
+        s_read_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        return;
+    }
+    if (!strcmp(type, "read_k")) {   /* 0.6.6-a: Reader clickable numbered link i=1..3 t=label */
+        const char *si = ab_kv_get(kv, n, "i");
+        const int idx = si ? atoi(si) - 1 : -1;
+        if (idx >= 0 && idx < 3) {
+            portENTER_CRITICAL(&s_ask_mux);
+            copy_kv(s_read_box.links[idx], sizeof s_read_box.links[idx], kv, n, "t");
+            if (idx + 1 > s_read_box.nlinks) { s_read_box.nlinks = idx + 1; }
+            s_read_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "rc")) {   /* Control from the Mac: k = up..play_pause, power, optional t = target id */
+        static const char *const kKeys[] = {"up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause", "power"};
         const char *k = ab_kv_get(kv, n, "k");
         const char *t = ab_kv_get(kv, n, "t");
         for (int i = 0; k && i < (int)(sizeof kKeys / sizeof kKeys[0]); i++) {
@@ -480,6 +541,58 @@ static void op_focus_report(int mins, int active)
     }
     xSemaphoreGive(s_mx);
 }
+/* 0.6.6-a: Terminal 32x16 & Reader/Browser ops. */
+static int op_term_poll(ab_hub_term_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int d = s_term_dirty;
+    if (out) { *out = s_term_box; }
+    s_term_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return d;
+}
+static int op_term_cmd(const char *id)
+{
+    if (!id || !id[0]) { return 0; }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "tcmd", "id", id, NULL) : -1;
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
+static int op_read_poll(ab_hub_read_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int d = s_read_dirty;
+    if (out) { *out = s_read_box; }
+    s_read_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return d;
+}
+static int op_read_req(const char *u)
+{
+    if (!u || !u[0]) { return 0; }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "rreq", "u", u, NULL) : -1;
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
+static int op_read_nav(int page_0, int link_1)
+{
+    char num[16];
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int r = -1;
+    if (ab_link_session_up(&s_l)) {
+        if (link_1 >= 1) {
+            snprintf(num, sizeof num, "%d", link_1);
+            r = ab_link_send(&s_l, "rlink", "n", num, NULL);
+        } else if (page_0 >= 0) {
+            snprintf(num, sizeof num, "%d", page_0);
+            r = ab_link_send(&s_l, "rpage", "p", num, NULL);
+        }
+    }
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -553,13 +666,14 @@ void ab_hub_register(void)
         op_ask_poll, op_answer, op_ctl_send, op_ctl_poll, op_ptr_send,
         op_pres_send, op_laser_send,
         op_net_poll, op_net_req, op_env_poll, op_env_sel_send,
-        op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report
+        op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
+        op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav
     };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.5-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.6-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

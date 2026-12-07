@@ -20,11 +20,11 @@ extern "C" const ab_remote_ops_t *ab_remote_ops(void) { return s_ops; }
 namespace ai_buddy::mando {
 
 /* hook actions: same numbers as ab_rc_action_t (main/remote/ab_remote.h; checked there with a static assert) */
-enum { RC_UP = 1, RC_DOWN, RC_LEFT, RC_RIGHT, RC_OK, RC_BACK, RC_HOME, RC_MENU, RC_VOL_UP, RC_VOL_DOWN, RC_MUTE, RC_PLAY };
+enum { RC_UP = 1, RC_DOWN, RC_LEFT, RC_RIGHT, RC_OK, RC_BACK, RC_HOME, RC_MENU, RC_VOL_UP, RC_VOL_DOWN, RC_MUTE, RC_PLAY, RC_POWER };
 enum { M_DPAD = 0, M_VOL, M_POINTER };
 enum { G_TAP = 3, G_LONG = 5, G_SWIPE_RIGHT = 9 };   /* ab_rc_gesture_t */
 
-static lv_obj_t *s_root, *s_title, *s_status, *s_hint, *s_pad, *s_key[5], *s_key_l[5], *s_mode[3], *s_mode_l[3], *s_touch;
+static lv_obj_t *s_root, *s_title, *s_status, *s_hint, *s_pad, *s_key[5], *s_key_l[5], *s_mode[3], *s_mode_l[3], *s_touch, *s_pwr, *s_pwr_l;
 static lv_timer_t *s_tm;
 static int s_m = M_DPAD;
 static lv_point_t s_p0, s_plast;
@@ -168,6 +168,10 @@ static void on_input(lv_event_t *e)
         paint();
         return;
     }
+    if (std::abs(dx) < 20 && std::abs(dy) < 20 && s_pwr && in_box(s_pwr, p.x, p.y)) {
+        send(RC_POWER);
+        return;
+    }
     for (int i = 0; i < 3; i++) {
         if (std::abs(dx) < 20 && std::abs(dy) < 20 && in_box(s_mode[i], p.x, p.y)) {
             s_m = i; ab_sfx_play(AB_SFX_TICK); ESP_UTILS_LOGI("mando: mode %d", i); paint(); return;
@@ -222,6 +226,14 @@ static void build()
         lv_obj_set_style_border_width(s_mode[i], 1, 0);
         s_mode_l[i] = label(s_mode[i], &ab_font_hanken_14, 0x9CA3AF);
     }
+    /* 0.6.6-a: dedicated red Power On/Off button (HID Consumer 0x0030 + IR NEC Power) */
+    s_pwr = box(s_root, 50, 50, 0x3A1215, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_pwr, 344, 100);
+    lv_obj_set_style_border_color(s_pwr, lv_color_hex(0xEF4444), 0);
+    lv_obj_set_style_border_width(s_pwr, 2, 0);
+    s_pwr_l = label(s_pwr, &ab_font_hanken_14, 0xFCA5A5);
+    lv_label_set_text(s_pwr_l, "PWR");
+    lv_obj_center(s_pwr_l);
     s_hint = label(s_root, &ab_font_hanken_14, 0x6B7280);
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
 }

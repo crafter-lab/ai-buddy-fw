@@ -40,6 +40,9 @@ typedef struct {
     int fc_min, fc_on;
     char face_mode[16];
 } ab_hub_sync_t;
+/* 0.6.6-a: Terminal 32x16 (#84) and Reader/Browser (#33) live mailboxes. */
+typedef struct { int valid; int n; char hdr[30]; char lines[14][34]; } ab_hub_term_t;
+typedef struct { int valid; int page; int total; int nlinks; char title[36]; char body[160]; char links[3][24]; } ab_hub_read_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
@@ -61,6 +64,11 @@ typedef struct {
     void (*cfg_report)(int b, int v, int sfx, int lang_en, int gyro, int gnav, int aod, int su_kb, int st_kb);
     void (*alarm_report)(int hh, int mm, int on, int days_mask);
     void (*focus_report)(int mins, int active);
+    int (*term_poll)(ab_hub_term_t *out); /* 0.6.6-a: Terminal 32x16 snapshot; returns 1 if changed */
+    int (*term_cmd)(const char *id);      /* 0.6.6-a: trigger Terminal command preset (@tcmd id=..) */
+    int (*read_poll)(ab_hub_read_t *out); /* 0.6.6-a: Reader page + links snapshot; returns 1 if changed */
+    int (*read_req)(const char *u);       /* 0.6.6-a: request URL or bookmark (@rreq u=..) */
+    int (*read_nav)(int page_0, int link_1); /* 0.6.6-a: @rpage p=.. (page_0 >= 0) or @rlink n=.. (link_1 >= 1) */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

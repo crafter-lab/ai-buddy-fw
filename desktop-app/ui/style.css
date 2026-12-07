@@ -755,6 +755,14 @@ html[data-vibrancy="true"] .sidebar {
   font-weight: 600;
 }
 
+.remote-key.key-power {
+  grid-column: 1 / -1;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--danger, #ff453a);
+  font-weight: 600;
+}
+
 .remote-hint {
   font-size: 11.5px;
   color: var(--text-3);

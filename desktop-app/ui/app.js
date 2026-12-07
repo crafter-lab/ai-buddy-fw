@@ -1620,17 +1620,30 @@
         renderAppsMcpView();
       } catch (_) {}
     };
-    $("btnTermDate").addEventListener("click", () => runTerm("date"));
+    $("btnTermDate").addEventListener("click", () => runTerm("git"));
     $("btnTermUptime").addEventListener("click", () => runTerm("uptime"));
-    $("btnTermUname").addEventListener("click", () => runTerm("uname"));
+    $("btnTermUname").addEventListener("click", () => runTerm("ls"));
+    $("btnTermRun").addEventListener("click", () => {
+      const cmd = $("termCmdInput").value.trim();
+      if (cmd) runTerm(cmd);
+    });
+    $("termCmdInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const cmd = $("termCmdInput").value.trim();
+        if (cmd) runTerm(cmd);
+      }
+    });
     $("btnReaderLoad").addEventListener("click", async () => {
       if (!invoke) return;
       const body = $("readerBodyInput").value.trim();
       if (!body) return;
+      $("tunnelReaderMeta").textContent = "Cargando y enviando al AI Buddy...";
       try {
         Object.assign(appState.tunnelApps, await invoke("tunnel_reader_load", { title: "Lectura rápida", body }));
         renderAppsMcpView();
-      } catch (_) {}
+      } catch (e) {
+        $("tunnelReaderMeta").textContent = "Error: " + String(e);
+      }
     });
     $("btnChatQueue").addEventListener("click", async () => {
       if (!invoke) return;

@@ -637,6 +637,21 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                             let _ = crate::tailscale::push_to_device(&app_bg, &lnk);
                         }
                     });
+                } else if ty == "tcmd" {
+                    let id = kv.iter().find(|(k, _)| k == "id").map(|(_, v)| v.clone()).unwrap_or_else(|| "git".into());
+                    if let (Some(ta), Some(lnk)) = (
+                        app.try_state::<crate::tunnel_apps::TunnelAppsState>(),
+                        app.try_state::<crate::link::LinkState>(),
+                    ) {
+                        crate::tunnel_apps::handle_device_term_cmd(app, &ta, &lnk, id);
+                    }
+                } else if ty == "rreq" || ty == "rpage" || ty == "rlink" {
+                    if let (Some(ta), Some(lnk)) = (
+                        app.try_state::<crate::tunnel_apps::TunnelAppsState>(),
+                        app.try_state::<crate::link::LinkState>(),
+                    ) {
+                        crate::tunnel_apps::handle_device_reader_msg(app, &ta, &lnk, &ty, &kv);
+                    }
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {
@@ -1473,7 +1488,7 @@ pub fn link_unpair(app: AppHandle, hub: State<LinkState>) {
 /// Control: asks the device to send one HID/IR action to the selected target device (the device holds the target link).
 #[tauri::command]
 pub fn link_send_remote(app: AppHandle, hub: State<LinkState>, key: String, target: Option<String>) -> Result<(), String> {
-    const KEYS: [&str; 12] = ["up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"];
+    const KEYS: [&str; 13] = ["up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause", "power"];
     if !KEYS.contains(&key.as_str()) {
         return Err("tecla desconocida".into());
     }

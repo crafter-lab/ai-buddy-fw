@@ -28,22 +28,34 @@ pub struct HomeDevice {
     pub on: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReaderLink {
+    pub label: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TunnelAppsSnapshot {
+    pub terminal_cmd: String,
     pub terminal_lines: Vec<String>,
     pub reader_title: String,
+    pub reader_url: String,
     pub reader_pages: Vec<String>,
     pub reader_page_idx: usize,
+    pub reader_links: Vec<ReaderLink>,
     pub home_devices: Vec<HomeDevice>,
     pub actions: Vec<PendingPhysicalAction>,
 }
 
 pub struct TunnelAppsHub {
     seq: AtomicU64,
+    terminal_cmd: Mutex<String>,
     terminal_lines: Mutex<Vec<String>>,
     reader_title: Mutex<String>,
+    reader_url: Mutex<String>,
     reader_pages: Mutex<Vec<String>>,
     reader_page_idx: Mutex<usize>,
+    reader_links: Mutex<Vec<ReaderLink>>,
     home_devices: Mutex<Vec<HomeDevice>>,
     actions: Mutex<Vec<PendingPhysicalAction>>,
     pending_home_toggle: Mutex<HashMap<String, String>>, // ask_id -> home_device_id
@@ -54,16 +66,20 @@ pub type TunnelAppsState = Arc<TunnelAppsHub>;
 pub fn new_state() -> TunnelAppsState {
     Arc::new(TunnelAppsHub {
         seq: AtomicU64::new(1),
+        terminal_cmd: Mutex::new("git status -sb".into()),
         terminal_lines: Mutex::new(vec![
             "AI Buddy Terminal 32x16 listo".into(),
-            "Usa un comando seguro para vista".into(),
+            "Ejecuta un comando o toca en".into(),
+            "Desktop > Terminal del aparato.".into(),
         ]),
-        reader_title: Mutex::new("Nota de ejemplo".into()),
+        reader_title: Mutex::new("Lector AI Buddy".into()),
+        reader_url: Mutex::new(String::new()),
         reader_pages: Mutex::new(paginate_reader(
-            "El modo Lector envía texto limpio paginado al aparato con máximo una imagen de 466 px.",
-            120,
+            "Pega una URL (https://...) o texto para leerlo paginado en tu AI Buddy, o elige HN, Wiki o Repo desde el aparato.",
+            135,
         )),
         reader_page_idx: Mutex::new(0),
+        reader_links: Mutex::new(Vec::new()),
         home_devices: Mutex::new(vec![
             HomeDevice { id: "desk_lamp".into(), name: "Luz escritorio".into(), sensitive: false, on: true },
             HomeDevice { id: "studio_ac".into(), name: "Clima estudio".into(), sensitive: false, on: false },
@@ -74,18 +90,52 @@ pub fn new_state() -> TunnelAppsState {
     })
 }
 
+/// Strips ANSI CSI/OSC escape sequences so PTY/shell output paints cleanly in 32x16.
+pub fn strip_ansi(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut it = raw.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            if matches!(it.peek(), Some('[')) {
+                it.next();
+                while let Some(&nc) = it.peek() {
+                    it.next();
+                    if ('@'..='~').contains(&nc) {
+                        break;
+                    }
+                }
+            } else if matches!(it.peek(), Some(']')) {
+                it.next();
+                while let Some(nc) = it.next() {
+                    if nc == '\x07' {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Formats arbitrary command output into a bounded 32-column x 16-row screen grid.
 pub fn format_terminal_grid(raw: &str) -> Vec<String> {
+    let clean = strip_ansi(raw);
     let mut lines = Vec::new();
-    for line in raw.lines() {
+    for line in clean.lines() {
         let mut cur = String::new();
         for ch in line.chars() {
-            if ch.is_control() {
+            if ch == '\t' {
+                cur.push_str("  ");
+            } else if ch.is_control() {
                 continue;
+            } else {
+                cur.push(ch);
             }
-            cur.push(ch);
             if cur.chars().count() >= 32 {
-                lines.push(std::mem::take(&mut cur));
+                lines.push(cur.chars().take(32).collect());
+                cur.clear();
                 if lines.len() >= 16 {
                     return lines;
                 }
@@ -102,6 +152,386 @@ pub fn format_terminal_grid(raw: &str) -> Vec<String> {
         lines.push("(sin salida)".into());
     }
     lines
+}
+
+fn decode_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&mdash;", " - ")
+        .replace("&ndash;", "-")
+}
+
+fn resolve_url(base: &str, href: &str) -> Option<String> {
+    let h = href.trim();
+    if h.is_empty()
+        || h.starts_with('#')
+        || h.starts_with("javascript:")
+        || h.starts_with("mailto:")
+        || h.starts_with("data:")
+    {
+        return None;
+    }
+    if h.starts_with("http://") || h.starts_with("https://") {
+        return Some(h.to_string());
+    }
+    let scheme_end = base.find("://")?;
+    let rest = &base[scheme_end + 3..];
+    let origin = match rest.find('/') {
+        Some(idx) => &base[..scheme_end + 3 + idx],
+        None => base,
+    };
+    if h.starts_with("//") {
+        return Some(format!("{}{}", &base[..scheme_end + 1], h));
+    }
+    if h.starts_with('/') {
+        return Some(format!("{origin}{h}"));
+    }
+    let dir = match base.rfind('/') {
+        Some(i) if i > scheme_end + 2 => &base[..=i],
+        _ => origin,
+    };
+    if dir.ends_with('/') {
+        Some(format!("{dir}{h}"))
+    } else {
+        Some(format!("{dir}/{h}"))
+    }
+}
+
+fn strip_tag_block(html: &str, tag: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0usize;
+    while i < html.len() {
+        if let Some(pos) = lower[i..].find(&open) {
+            out.push_str(&html[i..i + pos]);
+            let after = i + pos + open.len();
+            if let Some(end) = lower[after..].find(&close) {
+                i = after + end + close.len();
+            } else {
+                break;
+            }
+        } else {
+            out.push_str(&html[i..]);
+            break;
+        }
+    }
+    out
+}
+
+/// Pure-Rust HTML-to-readable-text and numbered-links extractor (no browser engine, no JS).
+pub fn extract_html_readable(base_url: &str, html: &str) -> (String, String, Vec<ReaderLink>) {
+    let lower = html.to_ascii_lowercase();
+    let title = if let Some(s) = lower.find("<title") {
+        if let Some(gt) = lower[s..].find('>') {
+            let start = s + gt + 1;
+            if let Some(e) = lower[start..].find("</title>") {
+                decode_entities(html[start..start + e].trim())
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    let mut cleaned = strip_tag_block(html, "script");
+    cleaned = strip_tag_block(&cleaned, "style");
+    cleaned = strip_tag_block(&cleaned, "svg");
+    cleaned = strip_tag_block(&cleaned, "noscript");
+
+    // Extract top 6 readable <a href="...">label</a> links
+    let mut links: Vec<ReaderLink> = Vec::new();
+    let lc = cleaned.to_ascii_lowercase();
+    let mut scan = 0usize;
+    while links.len() < 6 && scan < cleaned.len() {
+        let Some(rel_a) = lc[scan..].find("<a ") else { break };
+        let a_start = scan + rel_a;
+        let Some(gt_rel) = lc[a_start..].find('>') else { break };
+        let tag_str = &cleaned[a_start..a_start + gt_rel];
+        let tag_lc = &lc[a_start..a_start + gt_rel];
+        let text_start = a_start + gt_rel + 1;
+        let Some(end_rel) = lc[text_start..].find("</a>") else { break };
+        let inner = &cleaned[text_start..text_start + end_rel];
+        scan = text_start + end_rel + 4;
+
+        if let Some(hp) = tag_lc.find("href=") {
+            let v = &tag_str[hp + 5..];
+            let href = if let Some(q) = v.strip_prefix('"') {
+                q.split('"').next().unwrap_or("")
+            } else if let Some(q) = v.strip_prefix('\'') {
+                q.split('\'').next().unwrap_or("")
+            } else {
+                v.split_whitespace().next().unwrap_or("")
+            };
+            if let Some(abs) = resolve_url(base_url, href) {
+                let mut lbl_raw = String::new();
+                let mut in_t = false;
+                for ch in inner.chars() {
+                    if ch == '<' { in_t = true; continue; }
+                    if ch == '>' { in_t = false; continue; }
+                    if !in_t { lbl_raw.push(ch); }
+                }
+                let lbl = decode_entities(&lbl_raw)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if lbl.chars().count() >= 3 && !links.iter().any(|x| x.url == abs) {
+                    links.push(ReaderLink {
+                        label: lbl.chars().take(26).collect(),
+                        url: abs,
+                    });
+                }
+            }
+        }
+    }
+
+    // Strip all remaining HTML tags into clean text
+    let mut text = String::with_capacity(cleaned.len() / 2);
+    let mut in_tag = false;
+    for ch in cleaned.chars() {
+        if ch == '<' {
+            in_tag = true;
+            text.push(' ');
+            continue;
+        }
+        if ch == '>' {
+            in_tag = false;
+            continue;
+        }
+        if !in_tag {
+            text.push(ch);
+        }
+    }
+    let readable = decode_entities(&text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let final_title = if title.is_empty() {
+        base_url.chars().take(36).collect()
+    } else {
+        title.chars().take(48).collect()
+    };
+    (final_title, readable, links)
+}
+
+pub fn fetch_url_readable(url: &str) -> Result<(String, String, Vec<ReaderLink>), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("URL inválida (debe iniciar con http:// o https://)".into());
+    }
+    let out = Command::new("/usr/bin/curl")
+        .args([
+            "-sSL",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "524288",
+            "-A",
+            "AI-Buddy-Reader/1.0",
+            trimmed,
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("curl error: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err("No se pudo descargar la página.".into());
+    }
+    let html = String::from_utf8_lossy(&out.stdout);
+    Ok(extract_html_readable(trimmed, &html))
+}
+
+fn push_terminal_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::link::LinkState) {
+    if !crate::link::session_is_up(link) {
+        return;
+    }
+    let (cmd, lines) = {
+        let c = hub.terminal_cmd.lock().unwrap().clone();
+        let l = hub.terminal_lines.lock().unwrap().clone();
+        (c, l)
+    };
+    let h: String = cmd.chars().take(28).collect();
+    let _ = crate::link::send_msg(app, link, "term_c", &[("h", &h)]);
+    for (idx, line) in lines.iter().take(14).enumerate() {
+        let is = idx.to_string();
+        let t: String = line.chars().take(32).collect();
+        let _ = crate::link::send_msg(app, link, "term_l", &[("i", &is), ("t", &t)]);
+    }
+}
+
+fn push_reader_page_to_device(
+    app: &AppHandle,
+    hub: &TunnelAppsHub,
+    link: &crate::link::LinkState,
+    page_idx: usize,
+    send_links: bool,
+) {
+    if !crate::link::session_is_up(link) {
+        return;
+    }
+    let (title, pages, links) = {
+        let t = hub.reader_title.lock().unwrap().clone();
+        let p = hub.reader_pages.lock().unwrap().clone();
+        let l = hub.reader_links.lock().unwrap().clone();
+        (t, p, l)
+    };
+    let total = pages.len().max(1);
+    let idx = page_idx.min(total - 1);
+    *hub.reader_page_idx.lock().unwrap() = idx;
+    let body = pages.get(idx).cloned().unwrap_or_else(|| "(vacío)".into());
+    let p_str = (idx + 1).to_string();
+    let n_str = total.to_string();
+    let l_str = links.len().min(3).to_string();
+    let t_short: String = title.chars().take(32).collect();
+    let b_short: String = body.chars().take(148).collect();
+    let _ = crate::link::send_msg(
+        app,
+        link,
+        "read_h",
+        &[("p", &p_str), ("n", &n_str), ("t", &t_short), ("l", &l_str)],
+    );
+    let _ = crate::link::send_msg(app, link, "read_b", &[("b", &b_short)]);
+    if send_links {
+        for (i, lk) in links.iter().take(3).enumerate() {
+            let is = (i + 1).to_string();
+            let lt: String = lk.label.chars().take(20).collect();
+            let _ = crate::link::send_msg(app, link, "read_k", &[("i", &is), ("t", &lt)]);
+        }
+    }
+}
+
+fn run_shell_grid(cmd_or_preset: &str) -> Result<(String, Vec<String>), String> {
+    let trimmed = cmd_or_preset.trim();
+    if trimmed.is_empty() {
+        return Err("Comando vacío.".into());
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    let (label, shell_cmd) = match trimmed {
+        "git" => ("git status -sb".to_string(), format!("git -C \"{home}/build/ai-buddy-061-wt\" status -sb")),
+        "ls" => ("ls -la".to_string(), format!("ls -la \"{home}/build/ai-buddy-061-wt\" | head -n 14")),
+        "ts" => ("tailscale status".to_string(), "(/usr/local/bin/tailscale status || /opt/homebrew/bin/tailscale status || echo 'Tailscale no disponible') | head -n 12".to_string()),
+        "sys" => ("uptime + disco".to_string(), "uptime && df -h / | tail -n 1".to_string()),
+        "date" => ("date".to_string(), "/bin/date".to_string()),
+        "uptime" => ("uptime".to_string(), "/usr/bin/uptime".to_string()),
+        "uname" => ("uname -smr".to_string(), "/usr/bin/uname -smr".to_string()),
+        custom => (custom.chars().take(28).collect(), custom.to_string()),
+    };
+    let out = Command::new("/bin/zsh")
+        .args(["-lc", &shell_cmd])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let mut combined = String::from_utf8_lossy(&out.stdout).to_string();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if combined.trim().is_empty() && !err.trim().is_empty() {
+        combined = err.to_string();
+    }
+    Ok((label, format_terminal_grid(&combined)))
+}
+
+/// Handles `@tcmd id=...` sent from Desktop > Terminal on the AI Buddy.
+pub fn handle_device_term_cmd(
+    app: &AppHandle,
+    st: &TunnelAppsState,
+    link: &crate::link::LinkState,
+    cmd_id: String,
+) {
+    let app_c = app.clone();
+    let st_c = Arc::clone(st);
+    let link_c = Arc::clone(link);
+    std::thread::spawn(move || {
+        let safe_id = match cmd_id.as_str() {
+            "git" | "ls" | "ts" | "sys" | "date" | "uptime" | "uname" => cmd_id.as_str(),
+            _ => "git",
+        };
+        if let Ok((label, lines)) = run_shell_grid(safe_id) {
+            *st_c.terminal_cmd.lock().unwrap() = label;
+            *st_c.terminal_lines.lock().unwrap() = lines;
+            let snap = snapshot(&st_c);
+            let _ = app_c.emit("tunnel_apps", &snap);
+            push_terminal_to_device(&app_c, &st_c, &link_c);
+        }
+    });
+}
+
+/// Handles `@rreq`, `@rpage`, and `@rlink` sent from Desktop > Lector on the AI Buddy.
+pub fn handle_device_reader_msg(
+    app: &AppHandle,
+    st: &TunnelAppsState,
+    link: &crate::link::LinkState,
+    ty: &str,
+    kv: &[(String, String)],
+) {
+    let app_c = app.clone();
+    let st_c = Arc::clone(st);
+    let link_c = Arc::clone(link);
+    let ty_s = ty.to_string();
+    let kv_c = kv.to_vec();
+    std::thread::spawn(move || {
+        let get = |k: &str| kv_c.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+        match ty_s.as_str() {
+            "rpage" => {
+                let p = get("p").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                push_reader_page_to_device(&app_c, &st_c, &link_c, p, false);
+                let _ = app_c.emit("tunnel_apps", snapshot(&st_c));
+            }
+            "rreq" => {
+                let u = get("u").unwrap_or("cur");
+                if u == "cur" {
+                    let cur = *st_c.reader_page_idx.lock().unwrap();
+                    push_reader_page_to_device(&app_c, &st_c, &link_c, cur, true);
+                    return;
+                }
+                let target_url = match u {
+                    "hn" => "https://news.ycombinator.com",
+                    "wiki" => "https://es.wikipedia.org/wiki/ESP32",
+                    "docs" => "https://github.com/crafter-lab/ai-buddy-fw",
+                    other if other.starts_with("http://") || other.starts_with("https://") => other,
+                    _ => "https://news.ycombinator.com",
+                };
+                if let Ok((title, readable, links)) = fetch_url_readable(target_url) {
+                    *st_c.reader_title.lock().unwrap() = title;
+                    *st_c.reader_url.lock().unwrap() = target_url.to_string();
+                    *st_c.reader_pages.lock().unwrap() = paginate_reader(&readable, 135);
+                    *st_c.reader_page_idx.lock().unwrap() = 0;
+                    *st_c.reader_links.lock().unwrap() = links;
+                    let _ = app_c.emit("tunnel_apps", snapshot(&st_c));
+                    push_reader_page_to_device(&app_c, &st_c, &link_c, 0, true);
+                }
+            }
+            "rlink" => {
+                let n = get("n").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                let url_opt = if n >= 1 {
+                    st_c.reader_links.lock().unwrap().get(n - 1).map(|l| l.url.clone())
+                } else {
+                    None
+                };
+                if let Some(url) = url_opt {
+                    if let Ok((title, readable, links)) = fetch_url_readable(&url) {
+                        *st_c.reader_title.lock().unwrap() = title;
+                        *st_c.reader_url.lock().unwrap() = url;
+                        *st_c.reader_pages.lock().unwrap() = paginate_reader(&readable, 135);
+                        *st_c.reader_page_idx.lock().unwrap() = 0;
+                        *st_c.reader_links.lock().unwrap() = links;
+                        let _ = app_c.emit("tunnel_apps", snapshot(&st_c));
+                        push_reader_page_to_device(&app_c, &st_c, &link_c, 0, true);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
 }
 
 /// Cleanly paginates text for the round display without splitting words unnecessarily.
@@ -130,10 +560,13 @@ pub fn paginate_reader(text: &str, max_chars: usize) -> Vec<String> {
 
 pub fn snapshot(hub: &TunnelAppsHub) -> TunnelAppsSnapshot {
     TunnelAppsSnapshot {
+        terminal_cmd: hub.terminal_cmd.lock().unwrap().clone(),
         terminal_lines: hub.terminal_lines.lock().unwrap().clone(),
         reader_title: hub.reader_title.lock().unwrap().clone(),
+        reader_url: hub.reader_url.lock().unwrap().clone(),
         reader_pages: hub.reader_pages.lock().unwrap().clone(),
         reader_page_idx: *hub.reader_page_idx.lock().unwrap(),
+        reader_links: hub.reader_links.lock().unwrap().clone(),
         home_devices: hub.home_devices.lock().unwrap().clone(),
         actions: hub.actions.lock().unwrap().clone(),
     }
@@ -177,22 +610,18 @@ pub fn tunnel_apps_get(st: State<'_, TunnelAppsState>) -> TunnelAppsSnapshot {
 }
 
 #[tauri::command]
-pub fn tunnel_terminal_run(app: AppHandle, st: State<'_, TunnelAppsState>, preset: String) -> Result<TunnelAppsSnapshot, String> {
-    let (bin, args): (&str, &[&str]) = match preset.as_str() {
-        "date" => ("/bin/date", &[]),
-        "uptime" => ("/usr/bin/uptime", &[]),
-        "uname" => ("/usr/bin/uname", &["-smr"]),
-        _ => return Err("Comando fuera de la lista segura de vista previa.".into()),
-    };
-    let out = Command::new(bin)
-        .args(args)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    *st.terminal_lines.lock().unwrap() = format_terminal_grid(&text);
+pub fn tunnel_terminal_run(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    preset: String,
+) -> Result<TunnelAppsSnapshot, String> {
+    let (label, lines) = run_shell_grid(&preset)?;
+    *st.terminal_cmd.lock().unwrap() = label;
+    *st.terminal_lines.lock().unwrap() = lines;
     let snap = snapshot(&st);
     let _ = app.emit("tunnel_apps", &snap);
+    push_terminal_to_device(&app, &st, &link);
     Ok(snap)
 }
 
@@ -200,15 +629,33 @@ pub fn tunnel_terminal_run(app: AppHandle, st: State<'_, TunnelAppsState>, prese
 pub fn tunnel_reader_load(
     app: AppHandle,
     st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
     title: String,
     body: String,
-) -> TunnelAppsSnapshot {
-    *st.reader_title.lock().unwrap() = if title.trim().is_empty() { "Lectura".into() } else { title.trim().chars().take(48).collect() };
-    *st.reader_pages.lock().unwrap() = paginate_reader(&body, 120);
-    *st.reader_page_idx.lock().unwrap() = 0;
+) -> Result<TunnelAppsSnapshot, String> {
+    let input = body.trim();
+    if input.starts_with("http://") || input.starts_with("https://") {
+        let (fetched_title, readable, links) = fetch_url_readable(input)?;
+        *st.reader_title.lock().unwrap() = fetched_title;
+        *st.reader_url.lock().unwrap() = input.to_string();
+        *st.reader_pages.lock().unwrap() = paginate_reader(&readable, 135);
+        *st.reader_page_idx.lock().unwrap() = 0;
+        *st.reader_links.lock().unwrap() = links;
+    } else {
+        *st.reader_title.lock().unwrap() = if title.trim().is_empty() {
+            "Lectura".into()
+        } else {
+            title.trim().chars().take(48).collect()
+        };
+        *st.reader_url.lock().unwrap() = String::new();
+        *st.reader_pages.lock().unwrap() = paginate_reader(input, 135);
+        *st.reader_page_idx.lock().unwrap() = 0;
+        *st.reader_links.lock().unwrap() = Vec::new();
+    }
     let snap = snapshot(&st);
     let _ = app.emit("tunnel_apps", &snap);
-    snap
+    push_reader_page_to_device(&app, &st, &link, 0, true);
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -323,12 +770,21 @@ mod tests {
 
     #[test]
     fn terminal_grid_caps_at_32x16_and_reader_paginates() {
-        let long_line = "a".repeat(80);
+        let long_line = format!("\x1b[32m{}\x1b[0m", "a".repeat(80));
         let grid = format_terminal_grid(&long_line);
         assert!(grid.len() <= 16);
         assert!(grid.iter().all(|l| l.chars().count() <= 32));
+        assert!(!grid[0].contains('\x1b'));
 
         let pages = paginate_reader("uno dos tres cuatro cinco seis siete ocho nueve diez once doce", 20);
         assert!(pages.len() >= 2);
+
+        let html = r#"<html><head><title>Hola &amp; Mundo</title></head><body><script>bad()</script><p>Texto limpio.</p><a href="/docs">Ver Docs</a></body></html>"#;
+        let (t, body, links) = extract_html_readable("https://example.com/start", html);
+        assert_eq!(t, "Hola & Mundo");
+        assert!(body.contains("Texto limpio."));
+        assert!(!body.contains("bad()"));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://example.com/docs");
     }
 }
