@@ -654,6 +654,7 @@ pub fn run() {
             context::context_save_rules,
             island::island_get,
             island::island_set_enabled,
+            island::island_set_expanded,
             island::island_open_main,
             tailscale::tailscale_status,
             tailscale::tailscale_push_device,

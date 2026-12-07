@@ -1,5 +1,6 @@
-/* AI Buddy Island Controller (0.7.0)
- * 5 states: idle, ears, allow (sticky, NO Allow button), low_battery, expanded (150ms open / 450ms close).
+/* AI Buddy Camera-Notch Island Controller (refined 2026-12-06)
+ * Compact 32 pt camera-hugging ears when idle (0 px over workspace); expands native window
+ * height to 104 pt ONLY while hovered (150 ms open / 350 ms close) or on sticky approval card.
  */
 (() => {
   "use strict";
@@ -15,14 +16,20 @@
     focusMin: 25,
     contextMode: "idle",
     hovered: false,
+    lastExpandedSent: null,
   };
 
   let openTimer = null;
   let closeTimer = null;
 
+  function syncWindowSize(expanded) {
+    if (st.lastExpandedSent === expanded) return;
+    st.lastExpandedSent = expanded;
+    invoke && invoke("island_set_expanded", { expanded }).catch(() => {});
+  }
+
   function render() {
     const pill = $("islandPill");
-    const sum = $("islandSummary");
     const badge = $("islandBadge");
     const allowBox = $("islandAllowBox");
     const expBox = $("islandExpanded");
@@ -37,35 +44,35 @@
 
     if (st.pending) {
       pill.classList.add("state-allow");
-      sum.textContent = "¿Permitir? · " + (st.pending.agent || "Claude Code");
+      $("islandSummary").textContent = "¿Permitir? · " + (st.pending.agent || "Claude Code");
       $("islandAllowTitle").textContent = st.pending.title || "Solicitud pendiente";
       allowBox.classList.remove("hidden");
+      syncWindowSize(true);
       return;
     }
 
     if (L.low_battery && L.up) {
       pill.classList.add("state-low");
-      sum.textContent = "Batería baja";
-    } else if (st.focusActive) {
+    } else if (st.focusActive || L.up) {
       pill.classList.add("state-ears");
-      sum.textContent = "Focus · " + st.focusMin + " min";
-    } else if (st.contextMode && st.contextMode !== "idle") {
-      pill.classList.add("state-ears");
-      sum.textContent = "Modo " + st.contextMode;
-    } else if (L.up) {
-      pill.classList.add("state-ears");
-      sum.textContent = L.mode === "virtual" ? "AI Buddy virtual" : "AI Buddy listo";
     } else {
       pill.classList.add("state-idle");
-      sum.textContent = L.state === "reconnecting" ? "Reconectando..." : "AI Buddy";
     }
 
     if (st.hovered) {
       pill.classList.add("state-expanded");
       const fw = L.peer_fw ? "fw " + L.peer_fw : "sin aparato";
       const bat = hasBat ? " · " + L.battery + "%" : "";
-      $("islandExpMeta").textContent = (L.up ? "Conectado" : "En espera") + " · " + fw + bat;
+      const prefix = st.focusActive
+        ? "Focus " + st.focusMin + " min"
+        : L.up
+          ? (L.mode === "virtual" ? "Virtual" : "Conectado")
+          : (L.state === "reconnecting" ? "Reconectando..." : "En espera");
+      $("islandExpMeta").textContent = prefix + " · " + fw + bat;
       expBox.classList.remove("hidden");
+      syncWindowSize(true);
+    } else {
+      syncWindowSize(false);
     }
   }
 
@@ -82,7 +89,7 @@
     closeTimer = setTimeout(() => {
       st.hovered = false;
       render();
-    }, 450);
+    }, 350);
   });
 
   $("btnIslandCancel").addEventListener("click", () => {

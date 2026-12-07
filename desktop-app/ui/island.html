@@ -8,18 +8,24 @@
 </head>
 <body>
   <div class="island-root">
-    <div class="island-pill" id="islandPill" role="status" aria-live="polite">
-      <div class="island-top">
-        <div class="island-eyes" aria-hidden="true">
-          <span class="island-eye"></span>
-          <span class="island-eye"></span>
+    <div class="island-pill state-idle" id="islandPill" role="status" aria-live="polite">
+      <!-- Top 32 pt notch strip: left ear (eyes) | center camera notch gap | right ear (battery/status) -->
+      <div class="island-notch-row">
+        <div class="island-ear island-ear-left">
+          <div class="island-eyes" aria-hidden="true">
+            <span class="island-eye"></span>
+            <span class="island-eye"></span>
+          </div>
         </div>
-        <div class="island-summary" id="islandSummary">AI Buddy</div>
-        <div class="island-badge" id="islandBadge">--</div>
+        <div class="island-camera-gap" aria-hidden="true"></div>
+        <div class="island-ear island-ear-right">
+          <span class="island-badge" id="islandBadge">--</span>
+        </div>
       </div>
 
-      <!-- Sticky Claude Code approval alert (NO Allow button on Mac; physical tap on device only) -->
+      <!-- Sticky Claude Code approval alert (drops below camera; NO Allow button on Mac) -->
       <div class="island-allow hidden" id="islandAllowBox">
+        <div class="island-allow-head" id="islandSummary">¿Permitir? · Claude Code</div>
         <div class="island-allow-title" id="islandAllowTitle">Permiso pendiente</div>
         <div class="island-allow-foot">
           <span class="island-hint">Toca el AI Buddy</span>
@@ -27,9 +33,9 @@
         </div>
       </div>
 
-      <!-- Hover expanded panel -->
+      <!-- Hover expanded panel (drops smoothly below camera only on hover) -->
       <div class="island-expanded hidden" id="islandExpanded">
-        <div class="island-exp-meta" id="islandExpMeta">Sin conectar</div>
+        <div class="island-exp-meta" id="islandExpMeta">AI Buddy</div>
         <div class="island-exp-actions">
           <button class="island-btn primary" id="btnIslandOpen" type="button">Abrir</button>
           <button class="island-btn" id="btnIslandRemote" type="button">Control</button>
