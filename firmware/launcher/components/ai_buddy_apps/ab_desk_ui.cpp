@@ -182,29 +182,6 @@ static void draw_cv(lv_event_t *e)
                 lv_draw_rect(layer, &r, &m);
             }
         }
-    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
-        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
-    }
-}
-static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
-{
-    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
-    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
-    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
-    const float dead = 2.8f;
-    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
-    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
-    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
-    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
-    if (dx || dy) {
-        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
-        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
-        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
-        lv_obj_invalidate(s_cv);
-    } else if (s_air_dot_x || s_air_dot_y) {
-        s_air_dot_x = 0; s_air_dot_y = 0;
-        lv_obj_invalidate(s_cv);
     }
 }
 
@@ -424,29 +401,6 @@ static void paint_example()
         break;
     }
     default: break;
-    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
-        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
-    }
-}
-static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
-{
-    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
-    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
-    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
-    const float dead = 2.8f;
-    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
-    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
-    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
-    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
-    if (dx || dy) {
-        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
-        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
-        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
-        lv_obj_invalidate(s_cv);
-    } else if (s_air_dot_x || s_air_dot_y) {
-        s_air_dot_x = 0; s_air_dot_y = 0;
-        lv_obj_invalidate(s_cv);
     }
 }
 static void dial_val(char *b, size_t n) { snprintf(b, n, "%d", s_dmode ? s_vol : s_bright); }
@@ -669,29 +623,6 @@ static void tap()
         s_muted = !s_muted;
         if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send("mute", s_muted ? 1 : 0); }
         ab_sfx_play(AB_SFX_TICK); paint();
-    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
-        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
-    }
-}
-static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
-{
-    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
-    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
-    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
-    const float dead = 2.8f;
-    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
-    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
-    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
-    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
-    if (dx || dy) {
-        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
-        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
-        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
-        lv_obj_invalidate(s_cv);
-    } else if (s_air_dot_x || s_air_dot_y) {
-        s_air_dot_x = 0; s_air_dot_y = 0;
-        lv_obj_invalidate(s_cv);
     }
 }
 void on_gesture(int dx, int dy, int dt_ms)
@@ -757,29 +688,6 @@ static void on_input(lv_event_t *e)
             if (s_bezel_moved || std::abs(s_ang_total) >= kStepDeg * 0.5f || (dx * dx + dy * dy) >= kTapMax * kTapMax) { return; }
         }
         on_gesture(p.x - s_p0.x, p.y - s_p0.y, (int)lv_tick_elaps(t0));
-    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
-        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
-    }
-}
-static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
-{
-    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
-    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
-    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
-    const float dead = 2.8f;
-    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
-    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
-    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
-    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
-    if (dx || dy) {
-        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
-        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
-        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
-        lv_obj_invalidate(s_cv);
-    } else if (s_air_dot_x || s_air_dot_y) {
-        s_air_dot_x = 0; s_air_dot_y = 0;
-        lv_obj_invalidate(s_cv);
     }
 }
 
