@@ -418,29 +418,40 @@ fn write_out(app: &AppHandle, hub: &LinkHub, lines: Vec<String>) {
             }
         }
         Some(Conn::Ble(addr)) => {
-            let addr = addr.clone();
-            let app = app.clone();
-            let quiet = hub.auto_mode.load(Ordering::SeqCst);
-            tauri::async_runtime::spawn(async move {
-                let Ok(h) = tauri_plugin_blec::get_handler() else { return };
-                for l in lines {
-                    let tok = first_token(&l).to_string();
-                    let bytes = format!("{l}\n").into_bytes();
-                    let mut n_ok = 0;
-                    for chunk in bytes.chunks(20) {   // fits the smallest ATT MTU; the device reassembles up to '\n'
-                        if let Err(e) = h.send_data_to(&addr, NUS_RX, Some(NUS_SVC), chunk, WriteType::WithResponse).await {
-                            if quiet {
-                                llog(&format!("tx {tok} failed (chunk {n_ok}): {e}"));
-                            } else {
-                                fail(&app, &format!("Falló la escritura {tok} al aparato (trozo {n_ok}): {e}"));
+            use std::sync::OnceLock;
+            use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+            type BleJob = (String, AppHandle, bool, Vec<String>);
+            static BLE_TX_Q: OnceLock<UnboundedSender<BleJob>> = OnceLock::new();
+            let tx = BLE_TX_Q.get_or_init(|| {
+                let (tx, mut rx) = unbounded_channel::<BleJob>();
+                tauri::async_runtime::spawn(async move {
+                    while let Some((addr, app, quiet, lines)) = rx.recv().await {
+                        let Ok(h) = tauri_plugin_blec::get_handler() else { continue };
+                        for l in lines {
+                            let tok = first_token(&l).to_string();
+                            let bytes = format!("{l}\n").into_bytes();
+                            let mut n_ok = 0;
+                            let mut failed = false;
+                            for chunk in bytes.chunks(20) {   // fits the smallest ATT MTU; strictly serialized per line
+                                if let Err(e) = h.send_data_to(&addr, NUS_RX, Some(NUS_SVC), chunk, WriteType::WithResponse).await {
+                                    if quiet {
+                                        llog(&format!("tx {tok} failed (chunk {n_ok}): {e}"));
+                                    } else {
+                                        fail(&app, &format!("Falló la escritura {tok} al aparato (trozo {n_ok}): {e}"));
+                                    }
+                                    failed = true;
+                                    break;
+                                }
+                                n_ok += 1;
                             }
-                            return;
+                            if failed { break; }
+                            llog(&format!("tx {tok} ({} B in {n_ok} writes) ok", bytes.len()));
                         }
-                        n_ok += 1;
                     }
-                    llog(&format!("tx {tok} ({} B in {n_ok} writes) ok", bytes.len()));
-                }
+                });
+                tx
             });
+            let _ = tx.send((addr.clone(), app.clone(), hub.auto_mode.load(Ordering::SeqCst), lines));
         }
         None => llog("tx dropped: no connection"),
     }
