@@ -1068,27 +1068,39 @@
     const homeList = $("homeDevicesList");
     if (homeList) {
       homeList.innerHTML = "";
-      for (const d of T.home_devices || []) {
+      const devs = T.home_devices || [];
+      if (devs.length === 0) {
+        homeList.innerHTML = `<div class="empty-row">Sin dispositivos configurados aún (0 dispositivos falsos). Añade arriba una Rutina Alexa (webhook), un Atajo macOS o conecta Home Assistant.</div>`;
+      }
+      for (const d of devs) {
         const row = document.createElement("div");
         row.className = "row";
+        const provTag = d.provider === "alexa_webhook" ? "Alexa" : d.provider === "shortcut" ? "Atajo macOS" : "HA";
         row.innerHTML = `
           <div class="row-stack">
-            <div class="row-title">${escapeHtml(d.name)}</div>
-            <div class="row-sub">${d.sensitive ? "Acción sensible · exige toque físico en el aparato" : "Control local rápido"}</div>
+            <div class="row-title">${escapeHtml(d.name)} <span class="tag">${escapeHtml(provTag)}</span></div>
+            <div class="row-sub">${d.sensitive ? "Acción sensible · exige toque físico en el aparato" : "Acción real conectada"}</div>
           </div>
           <div class="row-actions">
-            <span class="tag ${d.on ? "ok" : ""}">${d.on ? "Activo" : "Apagado"}</span>
-            <button class="btn" type="button">${d.sensitive ? "Pedir toque" : "Alternar"}</button>
+            <button class="btn" data-act="run" type="button">${d.sensitive ? "Pedir toque" : "Ejecutar"}</button>
+            <button class="btn" data-act="del" type="button">Quitar</button>
           </div>
         `;
-        row.querySelector("button").addEventListener("click", async () => {
+        row.querySelector('[data-act="run"]').addEventListener("click", async () => {
           if (!invoke) return;
           try {
             Object.assign(appState.tunnelApps, await invoke("tunnel_home_toggle", { deviceId: d.id }));
             renderAppsMcpView();
           } catch (err) {
-            $("chatQueueSub").textContent = String(err);
+            $("haStatusSub").textContent = String(err);
           }
+        });
+        row.querySelector('[data-act="del"]').addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.tunnelApps, await invoke("tunnel_home_remove_action", { deviceId: d.id }));
+            renderAppsMcpView();
+          } catch (_) {}
         });
         homeList.appendChild(row);
       }
@@ -1844,6 +1856,26 @@
         $("chatQueueSub").textContent = String(err);
       }
     });
+    const btnHomeAdd = $("btnHomeAddAction");
+    if (btnHomeAdd) {
+      btnHomeAdd.addEventListener("click", async () => {
+        if (!invoke) return;
+        const name = $("homeActName").value;
+        const provider = $("homeProviderSel").value;
+        const target = $("homeActTarget").value;
+        const sens = /cerradura|puerta|lock|alarm/i.test(name);
+        try {
+          Object.assign(appState.tunnelApps, await invoke("tunnel_home_add_action", {
+            name, provider, target, sensitive: sens,
+          }));
+          $("homeActName").value = "";
+          $("homeActTarget").value = "";
+          renderAppsMcpView();
+        } catch (err) {
+          $("haStatusSub").textContent = String(err);
+        }
+      });
+    }
     $("btnHaSave").addEventListener("click", async () => {
       if (!invoke) return;
       try {

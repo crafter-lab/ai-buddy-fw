@@ -36,6 +36,10 @@ pub struct HomeDevice {
     pub name: String,
     pub sensitive: bool,
     pub on: bool,
+    #[serde(default)]
+    pub provider: String, // "alexa_webhook" | "shortcut" | "ha"
+    #[serde(default)]
+    pub target: String,   // webhook URL, macOS Shortcut name, or HA entity_id
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,6 +131,30 @@ fn ha_config_path() -> PathBuf {
     PathBuf::from(home).join(".aibuddy").join("home-assistant.json")
 }
 
+fn home_actions_path() -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join(".aibuddy").join("home-actions.json")
+}
+
+fn load_saved_home_devices() -> Vec<HomeDevice> {
+    fs::read_to_string(home_actions_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<HomeDevice>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_home_devices(devs: &[HomeDevice]) {
+    let p = home_actions_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(raw) = serde_json::to_string_pretty(devs) {
+        let _ = fs::write(p, raw);
+    }
+}
+
 fn load_ha_url() -> String {
     fs::read_to_string(ha_config_path())
         .ok()
@@ -173,10 +201,13 @@ fn beeper_port_listening() -> bool {
 pub fn new_state() -> TunnelAppsState {
     let saved_ha_url = load_ha_url();
     let has_tok = ha_token().is_some();
-    let ha_note = if !saved_ha_url.is_empty() && has_tok {
-        "Configurado en Llavero · listo para sincronizar".into()
+    let saved_devs = load_saved_home_devices();
+    let ha_note = if !saved_devs.is_empty() {
+        format!("{} acciones reales configuradas (Alexa / Atajos / HA)", saved_devs.len())
+    } else if !saved_ha_url.is_empty() && has_tok {
+        "Home Assistant guardado en Llavero · pulsa Conectar HA".into()
     } else {
-        "Modo local (configura URL + token en Llavero para Home Assistant real)".into()
+        "Sin hub conectado todavía · añade una Rutina Alexa (webhook), un Atajo de macOS o Home Assistant.".into()
     };
     Arc::new(TunnelAppsHub {
         seq: AtomicU64::new(1),
@@ -222,13 +253,9 @@ pub fn new_state() -> TunnelAppsState {
             messages: Vec::new(),
         }),
         ha_url: Mutex::new(saved_ha_url),
-        ha_live: Mutex::new(false),
+        ha_live: Mutex::new(!saved_devs.is_empty()),
         ha_note: Mutex::new(ha_note),
-        home_devices: Mutex::new(vec![
-            HomeDevice { id: "light.estudio".into(), name: "Luz estudio".into(), sensitive: false, on: true },
-            HomeDevice { id: "climate.estudio".into(), name: "Clima estudio".into(), sensitive: false, on: false },
-            HomeDevice { id: "lock.puerta".into(), name: "Cerradura puerta".into(), sensitive: true, on: true },
-        ]),
+        home_devices: Mutex::new(saved_devs),
         actions: Mutex::new(Vec::new()),
         pending_home_toggle: Mutex::new(HashMap::new()),
     })
@@ -753,6 +780,8 @@ pub fn parse_ha_states_json(raw: &str) -> Result<Vec<HomeDevice>, String> {
             name: friendly.chars().take(24).collect(),
             sensitive,
             on,
+            provider: "ha".into(),
+            target: eid.to_string(),
         });
         if out.len() >= 6 {
             break;
@@ -825,11 +854,59 @@ fn call_ha_toggle_if_configured(hub: &TunnelAppsHub, entity_id: &str, currently_
     }
 }
 
+fn execute_home_device_real(hub: &TunnelAppsHub, dev: &HomeDevice) -> Option<String> {
+    match dev.provider.as_str() {
+        "alexa_webhook" => {
+            let url = dev.target.trim();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Some("Webhook Alexa inválido (usa http:// o https://)".into());
+            }
+            let out = Command::new("/usr/bin/curl")
+                .args(["-sS", "--max-time", "8", "-L", url])
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output();
+            match out {
+                Ok(o) if o.status.success() => Some(format!("Rutina Alexa disparada: {}", dev.name)),
+                Ok(o) => Some(format!("Error webhook Alexa: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => Some(format!("No se pudo lanzar curl: {e}")),
+            }
+        }
+        "shortcut" => {
+            let name = dev.target.trim();
+            if name.is_empty() {
+                return Some("Nombre de Atajo macOS vacío".into());
+            }
+            let out = Command::new("/usr/bin/shortcuts")
+                .args(["run", name])
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output();
+            match out {
+                Ok(o) if o.status.success() => Some(format!("Atajo ejecutado: {name}")),
+                Ok(o) => Some(format!("Error en Atajo: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => Some(format!("No se pudo ejecutar shortcuts: {e}")),
+            }
+        }
+        _ => call_ha_toggle_if_configured(hub, &dev.id, dev.on),
+    }
+}
+
 pub fn push_home_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::link::LinkState) {
     if !crate::link::session_is_up(link) {
         return;
     }
     let devs = hub.home_devices.lock().unwrap().clone();
+    if devs.is_empty() {
+        let _ = crate::link::send_msg(
+            app,
+            link,
+            "home_e",
+            &[("i", "0"), ("n", ""), ("on", "0"), ("s", "0"), ("cnt", "0")],
+        );
+        return;
+    }
+    let cnt_s = devs.len().min(3).to_string();
     for (idx, d) in devs.iter().take(3).enumerate() {
         let is = idx.to_string();
         let nm: String = d.name.chars().take(22).collect();
@@ -839,7 +916,7 @@ pub fn push_home_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::l
             app,
             link,
             "home_e",
-            &[("i", &is), ("n", &nm), ("on", on), ("s", sens)],
+            &[("i", &is), ("n", &nm), ("on", on), ("s", sens), ("cnt", &cnt_s)],
         );
     }
 }
@@ -1398,12 +1475,13 @@ pub fn handle_device_home_msg(
             let app_c = app.clone();
             let link_c = Arc::clone(link);
             std::thread::spawn(move || {
-                let ha_res = call_ha_toggle_if_configured(&st_c, &dev.id, dev.on);
+                let ha_res = execute_home_device_real(&st_c, &dev);
                 {
                     let mut devs = st_c.home_devices.lock().unwrap();
                     if let Some(d) = devs.get_mut(idx) {
                         d.on = !d.on;
                     }
+                    save_home_devices(&devs);
                 }
                 if let Some(note) = ha_res {
                     *st_c.ha_note.lock().unwrap() = note;
@@ -1638,35 +1716,109 @@ pub fn tunnel_ha_configure(
 }
 
 #[tauri::command]
+pub fn tunnel_home_add_action(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    name: String,
+    provider: String,
+    target: String,
+    sensitive: bool,
+) -> Result<TunnelAppsSnapshot, String> {
+    let clean_name: String = name.trim().chars().take(24).collect();
+    let clean_target = target.trim().to_string();
+    if clean_name.is_empty() || clean_target.is_empty() {
+        return Err("Escribe un nombre y la URL de rutina Alexa o nombre del Atajo macOS.".into());
+    }
+    if provider == "alexa_webhook" && !(clean_target.starts_with("http://") || clean_target.starts_with("https://")) {
+        return Err("El webhook de Alexa (Voice Monkey / mkZense / IFTTT) debe empezar con https://".into());
+    }
+    let id = format!("{}_{}", provider, st.seq.fetch_add(1, Ordering::SeqCst));
+    {
+        let mut devs = st.home_devices.lock().unwrap();
+        devs.push(HomeDevice {
+            id,
+            name: clean_name.clone(),
+            sensitive,
+            on: false,
+            provider: provider.clone(),
+            target: clean_target,
+        });
+        save_home_devices(&devs);
+    }
+    *st.ha_live.lock().unwrap() = true;
+    *st.ha_note.lock().unwrap() = format!("Añadido ({provider}): {clean_name}");
+    let snap = snapshot(&st);
+    let _ = app.emit("tunnel_apps", &snap);
+    push_home_to_device(&app, &st, &link);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn tunnel_home_remove_action(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    device_id: String,
+) -> TunnelAppsSnapshot {
+    {
+        let mut devs = st.home_devices.lock().unwrap();
+        devs.retain(|d| d.id != device_id);
+        save_home_devices(&devs);
+    }
+    let snap = snapshot(&st);
+    let _ = app.emit("tunnel_apps", &snap);
+    push_home_to_device(&app, &st, &link);
+    snap
+}
+
+#[tauri::command]
+pub fn tunnel_home_list_shortcuts() -> Vec<String> {
+    let out = Command::new("/usr/bin/shortcuts")
+        .arg("list")
+        .stderr(Stdio::null())
+        .output();
+    match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .take(30)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[tauri::command]
 pub fn tunnel_home_toggle(
     app: AppHandle,
     st: State<'_, TunnelAppsState>,
     link: State<'_, crate::link::LinkState>,
     device_id: String,
 ) -> Result<TunnelAppsSnapshot, String> {
-    let (found, sensitive, name, prev_on) = {
+    let target_dev = {
         let mut devs = st.home_devices.lock().unwrap();
         if let Some(d) = devs.iter_mut().find(|x| x.id == device_id) {
-            let p = d.on;
+            let snap_d = d.clone();
             if !d.sensitive {
                 d.on = !d.on;
-                (true, false, d.name.clone(), p)
-            } else {
-                (true, true, d.name.clone(), p)
+                save_home_devices(&devs);
             }
+            Some(snap_d)
         } else {
-            (false, false, String::new(), false)
+            None
         }
     };
-    if !found {
-        return Err("Dispositivo de Home Automation desconocido.".into());
-    }
-    if !sensitive {
-        if let Some(note) = call_ha_toggle_if_configured(&st, &device_id, prev_on) {
+    let Some(dev) = target_dev else {
+        return Err("Dispositivo de Casa desconocido.".into());
+    };
+    if !dev.sensitive {
+        if let Some(note) = execute_home_device_real(&st, &dev) {
             *st.ha_note.lock().unwrap() = note;
         }
         push_home_to_device(&app, &st, &link);
     } else {
+        let name = dev.name.clone();
         if !crate::link::session_is_up(&link) {
             return Err("Las acciones sensibles (cerradura) requieren confirmación física en el AI Buddy.".into());
         }

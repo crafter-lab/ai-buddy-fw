@@ -310,19 +310,22 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         portEXIT_CRITICAL(&s_ask_mux);
         return;
     }
-    if (!strcmp(type, "home_e")) {   /* 0.6.7-a: Casa/HA entity i=0..2 n=name on=0|1 s=0|1 */
-        const char *si = ab_kv_get(kv, n, "i"), *son = ab_kv_get(kv, n, "on"), *ss = ab_kv_get(kv, n, "s");
+    if (!strcmp(type, "home_e")) {   /* 0.6.7-a / 0.7.3: Casa entity i=0..2 n=name on=0|1 s=0|1 cnt=0..3 */
+        const char *si = ab_kv_get(kv, n, "i"), *son = ab_kv_get(kv, n, "on"), *ss = ab_kv_get(kv, n, "s"), *scnt = ab_kv_get(kv, n, "cnt");
         const int idx = si ? atoi(si) : -1;
-        if (idx >= 0 && idx < 3) {
-            portENTER_CRITICAL(&s_ask_mux);
-            s_home_box.valid = 1;
+        portENTER_CRITICAL(&s_ask_mux);
+        s_home_box.valid = 1;
+        if (scnt && atoi(scnt) == 0) {
+            s_home_box.n = 0;
+        } else if (idx >= 0 && idx < 3) {
             copy_kv(s_home_box.name[idx], sizeof s_home_box.name[idx], kv, n, "n");
             s_home_box.on[idx] = son ? (atoi(son) ? 1 : 0) : 0;
             s_home_box.sens[idx] = ss ? (atoi(ss) ? 1 : 0) : 0;
-            if (idx + 1 > s_home_box.n) { s_home_box.n = idx + 1; }
-            s_home_dirty = 1;
-            portEXIT_CRITICAL(&s_ask_mux);
+            if (scnt) { s_home_box.n = atoi(scnt); if (s_home_box.n > 3) s_home_box.n = 3; }
+            else if (idx + 1 > s_home_box.n) { s_home_box.n = idx + 1; }
         }
+        s_home_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
         return;
     }
     if (!strcmp(type, "usage_tot")) {   /* 0.6.8-a: Live usage total p=0..100 tok=.. cost=.. act=.. */
@@ -841,7 +844,7 @@ void ab_hub_register(void)
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.2", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.3", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

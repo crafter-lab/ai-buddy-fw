@@ -560,24 +560,32 @@ static void paint_example()
     case S_HOME: {
         if (s_hub_ops && s_hub_ops->home_act) {
             const bool up = s_hub_ops->state() == AB_HUB_SESSION;
-            hdr2("CASA \xC2\xB7 HOME", up ? L("Mac conectado \xC2\xB7 0 tokens aqu\xC3\xAD", "Mac connected \xC2\xB7 0 tokens here") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
-            const char *kDef[3] = {L("Luz estudio", "Study light"), L("Clima estudio", "Studio climate"), L("Cerradura", "Lock")};
-            const int cnt = (s_home_cur.valid && s_home_cur.n > 0) ? (s_home_cur.n > 3 ? 3 : s_home_cur.n) : 3;
-            for (int i = 0; i < cnt; i++) {
-                const char *nm = (s_home_cur.valid && s_home_cur.name[i][0]) ? s_home_cur.name[i] : kDef[i];
-                const bool sens = s_home_cur.valid ? (s_home_cur.sens[i] != 0) : (i == 2);
-                const bool is_on = s_home_cur.valid ? (s_home_cur.on[i] != 0) : (i < 2 ? s_home_on[i] : (s_opened != 0));
-                lv_obj_t *r = xbox(0, 130 + i * 56, 300, 46, 0x141A24, sens ? 0xF59E0B : 0, 12);
-                in_t(r, &ab_font_hanken_14, kText, nm, LV_ALIGN_LEFT_MID, 14, 0);
-                if (!sens) { toggle(r, is_on); }
-                else {
-                    lv_obj_t *t = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_set_size(t, 96, 28); lv_obj_align(t, LV_ALIGN_RIGHT_MID, -10, 0);
-                    lv_obj_set_style_radius(t, 14, 0); lv_obj_set_style_bg_color(t, lv_color_hex(0x3A2A10), 0); lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-                    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
-                    in_t(t, &ab_font_hanken_14, kAmber, is_on ? L("activa", "active") : L("Toque 1 s", "Hold 1 s"), LV_ALIGN_CENTER, 0, 0);
+            hdr2("CASA \xC2\xB7 HUB", up ? L("Alexa / Atajos / HA \xC2\xB7 en vivo", "Alexa / Shortcuts / HA \xC2\xB7 live") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+            const int cnt = s_home_cur.valid ? (s_home_cur.n > 3 ? 3 : s_home_cur.n) : 0;
+            if (cnt == 0) {
+                lv_obj_t *m = xbox(0, 148, 296, 124, 0x141A24, 0x2B3544, 16);
+                lv_obj_t *t = in_t(m, &ab_font_hanken_16, kText, L("Sin dispositivos configurados", "No devices configured"), LV_ALIGN_TOP_MID, 0, 18);
+                lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+                lv_obj_t *sb = in_t(m, &ab_font_hanken_14, kDim, L("A\xC3\xB1" "ade una rutina Alexa,\nAtajo macOS o Home Assistant\nen AI Buddy.app > Apps y MCP.", "Add an Alexa routine,\nmacOS Shortcut or Home Assistant\nin AI Buddy.app > Apps & MCP."), LV_ALIGN_TOP_MID, 0, 50);
+                lv_obj_set_style_text_align(sb, LV_TEXT_ALIGN_CENTER, 0);
+                xt(&ab_font_hanken_14, kDim, L("0 dispositivos falsos", "0 fake devices"), 0, 314);
+            } else {
+                for (int i = 0; i < cnt; i++) {
+                    const char *nm = s_home_cur.name[i][0] ? s_home_cur.name[i] : "Acci\xC3\xB3n";
+                    const bool sens = s_home_cur.sens[i] != 0;
+                    const bool is_on = s_home_cur.on[i] != 0;
+                    lv_obj_t *r = xbox(0, 130 + i * 56, 300, 46, 0x141A24, sens ? 0xF59E0B : 0, 12);
+                    in_t(r, &ab_font_hanken_14, kText, nm, LV_ALIGN_LEFT_MID, 14, 0);
+                    if (!sens) { toggle(r, is_on); }
+                    else {
+                        lv_obj_t *t = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_set_size(t, 96, 28); lv_obj_align(t, LV_ALIGN_RIGHT_MID, -10, 0);
+                        lv_obj_set_style_radius(t, 14, 0); lv_obj_set_style_bg_color(t, lv_color_hex(0x3A2A10), 0); lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+                        lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+                        in_t(t, &ab_font_hanken_14, kAmber, is_on ? L("activa", "active") : L("Toque 1 s", "Hold 1 s"), LV_ALIGN_CENTER, 0, 0);
+                    }
                 }
+                xt(&ab_font_hanken_14, kDim, L("sensibles exigen mantener 1 s", "sensitive items need 1 s hold"), 0, 314);
             }
-            xt(&ab_font_hanken_14, kDim, L("sensibles exigen mantener 1 s", "sensitive items need 1 s hold"), 0, 314);
         } else {
             hdr2("HOME AUTOMATION", tr(T_R_SOON), kTeal);
             const char *kN[3] = {L("Luz estudio", "Study light"), L("Clima \xC2\xB7 22 \xC2\xB0" "C", "Climate \xC2\xB7 22 \xC2\xB0" "C"), L("Cerradura", "Lock")};
