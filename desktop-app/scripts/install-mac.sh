@@ -13,7 +13,7 @@ if [[ ! -d $SRC ]]; then
     exit 1
 fi
 SIGN_ID="${AI_BUDDY_SIGN_IDENTITY:-}"
-if [[ -z "$SIGN_ID" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -q '"AI Buddy Local Dev"'; then
+if [[ -z "$SIGN_ID" ]] && security find-identity -p codesigning 2>/dev/null | grep -q '"AI Buddy Local Dev"'; then
     SIGN_ID="AI Buddy Local Dev"
 fi
 if [[ -n "$SIGN_ID" ]]; then

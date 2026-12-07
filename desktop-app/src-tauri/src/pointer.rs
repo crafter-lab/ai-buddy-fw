@@ -114,6 +114,7 @@ mod macos_ptr {
 
     type FnAxTrusted = unsafe extern "C" fn() -> bool;
     type FnAxTrustedOpts = unsafe extern "C" fn(*const c_void) -> bool;
+    type FnCgBool = unsafe extern "C" fn() -> bool;
     type FnEventCreate = unsafe extern "C" fn(*const c_void) -> *mut c_void;
     type FnEventLoc = unsafe extern "C" fn(*const c_void) -> CGPoint;
     type FnMouseEvent = unsafe extern "C" fn(*const c_void, u32, CGPoint, u32) -> *mut c_void;
@@ -133,6 +134,8 @@ mod macos_ptr {
     struct CgApi {
         ax_trusted: Option<FnAxTrusted>,
         ax_trusted_opts: Option<FnAxTrustedOpts>,
+        cg_preflight_post: Option<FnCgBool>,
+        cg_request_post: Option<FnCgBool>,
         ax_prompt_key: *const c_void,
         cf_bool_true: *const c_void,
         cf_dict_create: Option<FnCFDictCreate>,
@@ -170,6 +173,8 @@ mod macos_ptr {
                 let f_scroll = sym(h_cg, "CGEventCreateScrollWheelEvent");
                 let f_post = sym(h_cg, "CGEventPost");
                 let f_rel = sym(h_cg, "CFRelease");
+                let f_pre_post = sym(h_cg, "CGPreflightPostEventAccess");
+                let f_req_post = sym(h_cg, "CGRequestPostEventAccess");
                 if f_create.is_null() || f_loc.is_null() || f_mouse.is_null() || f_post.is_null() || f_rel.is_null() {
                     return None;
                 }
@@ -204,6 +209,8 @@ mod macos_ptr {
                 Some(CgApi {
                     ax_trusted,
                     ax_trusted_opts,
+                    cg_preflight_post: if f_pre_post.is_null() { None } else { Some(std::mem::transmute(f_pre_post)) },
+                    cg_request_post: if f_req_post.is_null() { None } else { Some(std::mem::transmute(f_req_post)) },
                     ax_prompt_key,
                     cf_bool_true,
                     cf_dict_create,
@@ -220,14 +227,17 @@ mod macos_ptr {
     }
 
     pub fn is_accessibility_trusted() -> bool {
-        load_api()
-            .and_then(|a| a.ax_trusted)
-            .map(|f| unsafe { f() })
-            .unwrap_or(false)
+        let Some(api) = load_api() else { return false };
+        let ax = api.ax_trusted.map(|f| unsafe { f() }).unwrap_or(false);
+        let post = api.cg_preflight_post.map(|f| unsafe { f() }).unwrap_or(ax);
+        ax || post
     }
 
     pub fn open_accessibility_prefs() {
         if let Some(api) = load_api() {
+            if let Some(req) = api.cg_request_post {
+                unsafe { let _ = req(); }
+            }
             if let (Some(check_opts), Some(dict_create)) = (api.ax_trusted_opts, api.cf_dict_create) {
                 if !api.ax_prompt_key.is_null() && !api.cf_bool_true.is_null() {
                     unsafe {
@@ -250,7 +260,7 @@ mod macos_ptr {
             }
         }
         let _ = Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .arg("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
@@ -260,7 +270,7 @@ mod macos_ptr {
     /// Returns `true` if Accessibility allowed posting the event, `false` if blocked.
     pub fn apply_mouse(dx: f64, dy: f64, click: u8, scroll: i32) -> bool {
         let Some(api) = load_api() else { return false };
-        if !api.ax_trusted.map(|f| unsafe { f() }).unwrap_or(false) {
+        if !is_accessibility_trusted() {
             return false;
         }
         unsafe {
