@@ -764,8 +764,8 @@ static void hub_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(6000));   /* let the UI and Wi-Fi settle after boot */
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200)); ticks++;
-        /* Flip-to-mute detector: auto-calibrates face-up az polarity on first flat rest. */
-        if (ab_imu_ok() && ab_link_session_up(&s_l)) {
+        /* Flip-to-mute detector: skips I2C polling while screen is dark/off to extend battery life (0.7.0). */
+        if (!ab_energy_is_sleeping() && ab_imu_ok() && ab_link_session_up(&s_l)) {
             float ax = 0, ay = 0, az = 0;
             if (ab_imu_read(&ax, &ay, &az, NULL, NULL, NULL)) {
                 const float xy = sqrtf(ax * ax + ay * ay);
@@ -828,7 +828,7 @@ void ab_hub_register(void)
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.9-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.0", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

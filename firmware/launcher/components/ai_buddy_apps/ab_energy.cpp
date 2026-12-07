@@ -17,6 +17,8 @@
 #include "ab_batt_ui.hpp"
 #ifndef AB_QEMU
 #include "bsp/esp-bsp.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_wifi.h"
 #endif
 
 LV_FONT_DECLARE(ab_font_hanken_14)
@@ -25,6 +27,8 @@ LV_FONT_DECLARE(ab_font_hanken_16)
 namespace ai_buddy::energy {
 
 static ab_en_state_t s_st = AB_EN_ACTIVE;
+static void *s_panel_h = nullptr;
+static bool s_panel_off = false;
 static lv_obj_t *s_cover, *s_usb;          /* s_cover: simulator stand-in for the backlight; s_usb: "Pausa USB" mark on the lock layer */
 static lv_obj_t *s_bolt, *s_l1, *s_l2, *s_arc;
 static lv_timer_t *s_tm;
@@ -36,6 +40,7 @@ static int s_sim_idle = -1;
 static bool s_enabled;
 #endif
 
+void set_panel(void *panel_handle) { s_panel_h = panel_handle; }
 int state() { return (int)s_st; }
 bool usb_hold() { return s_usb_now && s_st == AB_EN_ACTIVE && lock::locked() && lv_display_get_inactive_time(nullptr) >= AB_EN_DIM_MS; }
 
@@ -69,7 +74,23 @@ static void set_state(ab_en_state_t n)
     if (n == AB_EN_OFF && !lock::locked()) { lock::show(); }   /* waking always lands on the lock screen */
     if (s_st == AB_EN_OFF && n == AB_EN_ACTIVE) { s_woke_at = lv_tick_get(); }
     s_st = n;
+#ifndef AB_QEMU
+    /* 0.7.0 battery optimization: hardware AMOLED display off + Wi-Fi MAX_MODEM when AB_EN_OFF; instant wake on active. */
+    const bool want_off = (n == AB_EN_OFF);
+    if (s_panel_h && want_off != s_panel_off) {
+        if (!want_off) { esp_lcd_panel_disp_on_off((esp_lcd_panel_handle_t)s_panel_h, true); }
+        apply_backlight();
+        if (want_off) { esp_lcd_panel_disp_on_off((esp_lcd_panel_handle_t)s_panel_h, false); }
+        s_panel_off = want_off;
+    } else {
+        apply_backlight();
+    }
+    if (!voice::active()) {
+        esp_wifi_set_ps(want_off ? WIFI_PS_MAX_MODEM : WIFI_PS_MIN_MODEM);
+    }
+#else
     apply_backlight();
+#endif
 }
 
 bool wake()
@@ -226,3 +247,8 @@ void sim_enable(bool) {}
 #endif
 
 } // namespace ai_buddy::energy
+
+extern "C" bool ab_energy_is_sleeping(void)
+{
+    return ai_buddy::energy::state() == AB_EN_OFF || ai_buddy::energy::dark();
+}

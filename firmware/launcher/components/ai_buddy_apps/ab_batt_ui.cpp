@@ -93,6 +93,7 @@ static void tick(lv_timer_t *)
     const bool dim = lock::locked() && (sys::lock_aod() || lock::aod_view());
     const bool big = energy::dark();
     if (dim != s_dim || big != s_big) { s_dim = dim; s_big = big; paint(); }
+    if (s_tm) { lv_timer_set_period(s_tm, (big || energy::state() == 2) ? 1000 : 150); }
 }
 
 static void draw_bolt(lv_event_t *e)   /* small lightning bolt, 10 x 15, charge colour */

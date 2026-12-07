@@ -5,6 +5,7 @@
 #include <cstdint>
 namespace ai_buddy::energy {
 void init();                    /* LVGL lock held, after every other layer_sys UI */
+void set_panel(void *panel_handle); /* 0.7.0: hardware AMOLED disp_on_off on AB_EN_OFF */
 int  state();                   /* ab_en_state_t */
 bool usb_hold();                /* USB-C present while the idle time would have dimmed: "Pausa USB" */
 bool wake();                    /* true if the screen was dim or off and was just woken (the caller swallows its input) */

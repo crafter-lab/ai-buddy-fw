@@ -8,6 +8,7 @@
 #include "ab_world_ui.h"
 #include "ab_world.h"
 #include "ab_pets.h"
+#include "ab_sys_c.h"
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #endif
@@ -155,14 +156,33 @@ static int bot_of(const char *id)
     return -1;
 }
 
-/* ---- view buffer ---- */
+/* ---- view buffer (0.7.0: division-free row-cached upscaler for 30+ FPS Patio) ---- */
 static void view_fill(uint16_t c) { for (int i = 0; i < S * S; i++) { s_vbuf[i] = c; } }
 static void view_up(const uint16_t *src, int sw, int sh, int k, int ox, int crop)
 {
+    uint16_t line[S];
+    int last_sy = -1;
+    const int k_max = sw - 1;
     for (int y = 0; y < S; y++) {
-        int sy = (y + crop) / k; if (sy >= sh) { sy = sh - 1; }
-        const uint16_t *row = src + sy * sw; uint16_t *d = s_vbuf + y * S;
-        for (int x = 0; x < S; x++) { int sx = (x + crop) / k + ox; if (sx >= sw) { sx = sw - 1; } d[x] = row[sx]; }
+        int sy = (y + crop) / k;
+        if (sy >= sh) { sy = sh - 1; }
+        if (sy != last_sy) {
+            last_sy = sy;
+            const uint16_t *row = src + sy * sw;
+            int sx = ox + (crop / k);
+            int rem = k - (crop % k);
+            uint16_t px = row[sx < 0 ? 0 : (sx > k_max ? k_max : sx)];
+            int x = 0;
+            while (x < S) {
+                int run = rem;
+                if (x + run > S) { run = S - x; }
+                for (int r = 0; r < run; r++) { line[x++] = px; }
+                sx++;
+                px = row[sx < 0 ? 0 : (sx > k_max ? k_max : sx)];
+                rem = k;
+            }
+        }
+        memcpy(s_vbuf + y * S, line, sizeof(line));
     }
     lv_image_cache_drop(&s_view_dsc);
     lv_obj_invalidate(s_view);
@@ -214,6 +234,7 @@ static void patio_draw(void)
 static void anim_cb(lv_timer_t *t)
 {
     (void)t;
+    if (ab_energy_is_sleeping()) { s_drift_last = 0; return; }   /* 0.7.0: save battery while screen is dark/off */
     if (s_scene == AB_WUI_PATIO && s_drift) {
         const uint32_t now = lv_tick_get();
         uint32_t el = s_drift_last ? lv_tick_diff(now, s_drift_last) : 0; if (el > 500) { el = 500; }
@@ -396,7 +417,8 @@ void ab_wui_init(lv_obj_t *parent)
     /* shared: title pill top, hint pill bottom */
     s_title = mk_pill(s_root, 0x101114, 230, 0xFFFFFF, 0);
     s_hint = mk_pill(s_root, 0x101114, 220, 0x2EE6A6, 0);
-    s_anim = lv_timer_create(anim_cb, 125, NULL);
+    /* 0.7.0: 33 ms (~30 FPS) smooth Patio & sprite animation (pauses automatically when screen is dark/off) */
+    s_anim = lv_timer_create(anim_cb, 33, NULL);
     show_only(AB_WUI_NONE);
 }
 

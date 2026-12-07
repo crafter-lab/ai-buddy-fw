@@ -14,6 +14,7 @@ bool ab_sys_battery(int *percent, bool *charging);
 bool ab_sys_wifi_connected(void);
 bool ab_sys_time_synced(void);
 void ab_sys_flash_call_c(void (*fn)(void *), void *arg);
+bool ab_energy_is_sleeping(void); /* 0.7.0: true when screen is OFF or dark lock (pause background animations/IMU poll) */
 
 #ifdef __cplusplus
 }

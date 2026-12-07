@@ -36,6 +36,9 @@
 #include "ab_stylesheet/stylesheet.hpp"
 #include <string.h>
 #include "esp_app_desc.h"
+#ifndef AB_QEMU
+#include "esp_pm.h"
+#endif
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -100,6 +103,15 @@ extern "C" void app_main(void)
     /* 0.5.5: CONFIG_LOG_DEFAULT_LEVEL is WARN. Only main and ai_buddy_apps are compiled with INFO (LOG_LOCAL_LEVEL),
        so raising the runtime level keeps their telemetry and changes nothing for code built at WARN. */
     esp_log_level_set("*", ESP_LOG_INFO);
+#if !defined(AB_QEMU) && defined(CONFIG_PM_ENABLE)
+    /* 0.7.0 battery optimization: DFS 240 MHz active <-> 80 MHz idle (APB stays 80 MHz for Octal PSRAM, QSPI and BLE; light sleep off to keep USB-JTAG/BLE instant). */
+    const esp_pm_config_t pm_cfg = {
+        .max_freq_mhz = 240,
+        .min_freq_mhz = 80,
+        .light_sleep_enable = false,
+    };
+    esp_pm_configure(&pm_cfg);
+#endif
     const char *ver = esp_app_get_description()->version;   /* "ai-buddy-launcher-X.Y.Z": print the real version, not a literal */
     const char *num = strstr(ver, "launcher-");   /* 0.5.9: strrchr('-') cut "0.5.9-a" down to "a" */
     ESP_UTILS_LOGI("ai-buddy launcher %s (factory): anillo + Agentes + xiaozhi por voz dentro del launcher (nada en ota_0)", num ? num + 9 : ver);
@@ -168,6 +180,7 @@ extern "C" void app_main(void)
 
     ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_brightness_init(), "Init display brightness failed");
     ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_backlight_on(), "Turn on display backlight failed");
+    ai_buddy::energy::set_panel(panel_handle);
     ESP_UTILS_CHECK_ERROR_EXIT(esp_lv_adapter_start(), "Start LVGL adapter failed");
 
     /* Configure GUI lock */
