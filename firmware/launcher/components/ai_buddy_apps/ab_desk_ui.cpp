@@ -13,6 +13,7 @@
 #include "ab_sfx.h"
 #include "ab_i18n.hpp"
 #include "ab_hub_hook.h"
+#include "ab_imu.h"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
@@ -50,6 +51,11 @@ static lv_obj_t *s_x;                            /* 0.5.9-d: the example screens
 static int s_term_off, s_page, s_sent, s_opened;   /* terminal scroll, reader page, chat sent, lock opened (examples) */
 static bool s_home_on[2] = {true, false}, s_muted;
 static lv_point_t s_p0; static bool s_drag, s_bezel, s_bezel_moved; static float s_ang_acc, s_ang_last, s_ang_total;
+/* 0.6.4-a: live Trackpad touch & Air Pointer sight state */
+static lv_point_t s_trk_pos = {250, 220}, s_trk_last = {0, 0};
+static int s_trk_acc_x, s_trk_acc_y, s_air_dot_x, s_air_dot_y;
+static uint32_t s_trk_sent_ms;
+static lv_timer_t *s_air_tmr;
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 static void show(lv_obj_t *o, bool on) { if (on) { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } }
@@ -103,11 +109,13 @@ static void draw_cv(lv_event_t *e)
             l.p1.x = cx - 12; l.p1.y = 244; l.p2.x = cx - 3; l.p2.y = 253; lv_draw_line(layer, &l);
             l.p1.x = cx - 3; l.p1.y = 253; l.p2.x = cx + 13; l.p2.y = 235; lv_draw_line(layer, &l);
         }
-    } else if (s_scr == S_TRACK) {   /* dot grid with a soft glow where the finger is (example position) */
+    } else if (s_scr == S_TRACK) {   /* dot grid with a soft glow where the finger is */
+        const int fx = (s_hub_ops && s_hub_ops->ptr_send) ? s_trk_pos.x : 250;
+        const int fy = (s_hub_ops && s_hub_ops->ptr_send) ? s_trk_pos.y : 220;
         lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = LV_RADIUS_CIRCLE;
         for (int y = -7; y <= 7; y++) {
             for (int x = -7; x <= 7; x++) {
-                const int px = kC + x * 24, py = 236 + y * 24, dx = px - 250, dy = py - 220;
+                const int px = kC + x * 24, py = 236 + y * 24, dx = px - fx, dy = py - fy;
                 if ((px - kC) * (px - kC) + (py - kC) * (py - kC) > 196 * 196) { continue; }
                 const int d2 = dx * dx + dy * dy, g = d2 < 2500 ? 255 - d2 * 255 / 2500 : 0;
                 const int sz = g > 0 ? 3 + g / 64 : 2;
@@ -117,7 +125,7 @@ static void draw_cv(lv_event_t *e)
             }
         }
         lv_draw_rect_dsc_t gl; lv_draw_rect_dsc_init(&gl); gl.radius = LV_RADIUS_CIRCLE; gl.bg_opa = LV_OPA_30; gl.bg_color = lv_color_white();
-        lv_area_t ga = {250 - 34, 220 - 34, 250 + 34, 220 + 34}; lv_draw_rect(layer, &gl, &ga);
+        lv_area_t ga = {fx - 34, fy - 34, fx + 34, fy + 34}; lv_draw_rect(layer, &gl, &ga);
     } else if (s_scr == S_POINT) {   /* sight: ring, four ticks, green dot */
         lv_draw_arc_dsc_t c; lv_draw_arc_dsc_init(&c);
         c.center.x = kC; c.center.y = 226; c.radius = 92; c.width = 2; c.start_angle = 0; c.end_angle = 360; c.color = lv_color_hex(0x4B5563);
@@ -126,9 +134,11 @@ static void draw_cv(lv_event_t *e)
         lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l); l.width = 3; l.round_start = 1; l.round_end = 1; l.color = lv_color_white();
         const int t[4][4] = {{kC, 226 - 112, kC, 226 - 78}, {kC, 226 + 78, kC, 226 + 112}, {kC - 112, 226, kC - 78, 226}, {kC + 78, 226, kC + 112, 226}};
         for (int i = 0; i < 4; i++) { l.p1.x = t[i][0]; l.p1.y = t[i][1]; l.p2.x = t[i][2]; l.p2.y = t[i][3]; lv_draw_line(layer, &l); }
+        const int ax = kC + ((s_hub_ops && s_hub_ops->ptr_send) ? s_air_dot_x : 0);
+        const int ay = 226 + ((s_hub_ops && s_hub_ops->ptr_send) ? s_air_dot_y : 0);
         lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = LV_RADIUS_CIRCLE; r.bg_color = lv_color_hex(kTeal);
         r.shadow_width = 24; r.shadow_color = lv_color_hex(kTeal); r.shadow_opa = LV_OPA_60;
-        lv_area_t a = {kC - 15, 226 - 15, kC + 15, 226 + 15}; lv_draw_rect(layer, &r, &a);
+        lv_area_t a = {ax - 15, ay - 15, ax + 15, ay + 15}; lv_draw_rect(layer, &r, &a);
     } else if (s_scr == S_READ) {   /* the example image: a framed card with a hill and a sun */
         lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = 10; r.bg_color = lv_color_hex(0x1B2433);
         r.border_width = 2; r.border_color = lv_color_hex(0x3B4656);
@@ -172,6 +182,29 @@ static void draw_cv(lv_event_t *e)
                 lv_draw_rect(layer, &r, &m);
             }
         }
+    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    }
+}
+static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
+{
+    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
+    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    const float dead = 2.8f;
+    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
+    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
+    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
+    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
+    if (dx || dy) {
+        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
+        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
+        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
+        lv_obj_invalidate(s_cv);
+    } else if (s_air_dot_x || s_air_dot_y) {
+        s_air_dot_x = 0; s_air_dot_y = 0;
+        lv_obj_invalidate(s_cv);
     }
 }
 
@@ -260,13 +293,35 @@ static void paint_example()
     char b[64];
     switch (s_scr) {
     case S_TRACK:
-        xt(&ab_font_hanken_14, kDim, "TRACKPAD", 0, 74); 
-        xt(&ab_font_hanken_14, kDim, L("plano \xC2\xB7 toca: puntero \xC2\xB7 Ejemplo", "flat \xC2\xB7 tap: pointer \xC2\xB7 Example"), 0, 394);
+        xt(&ab_font_hanken_14, kDim, "TRACKPAD", 0, 62);
+        if (s_hub_ops && s_hub_ops->ptr_send) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            xt(&ab_font_hanken_14, up ? kGreen : kAmber,
+               up ? L("Mac conectado \xC2\xB7 desliza / toca", "Mac connected \xC2\xB7 slide / tap")
+                  : L("Esperando al Mac...", "Waiting for Mac..."),
+               0, 84);
+            lv_label_set_text(s_chip_l, L("Puntero aire", "Air pointer"));
+            lv_obj_set_size(s_chip, 150, 34); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 368);
+            show(s_chip, true);
+        } else {
+            xt(&ab_font_hanken_14, kDim, L("plano \xC2\xB7 toca: puntero \xC2\xB7 Ejemplo", "flat \xC2\xB7 tap: pointer \xC2\xB7 Example"), 0, 394);
+        }
         break;
     case S_POINT:
-        xt(&ab_font_hanken_14, kDim, L("PUNTERO", "POINTER"), 0, 86);
-        xt(&ab_font_hanken_14, kDim, L("toca: clic \xC2\xB7 mant\xC3\xA9n: men\xC3\xBA", "tap to click \xC2\xB7 hold for menu"), 0, 344);
-        xt(&ab_font_hanken_14, 0x6B7280, L("levantado \xC2\xB7 Ejemplo, sin IMU todav\xC3\xAD" "a", "raised \xC2\xB7 Example, no IMU yet"), 0, 368);
+        xt(&ab_font_hanken_14, kDim, L("PUNTERO AIRE", "AIR POINTER"), 0, 62);
+        if (s_hub_ops && s_hub_ops->ptr_send) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            xt(&ab_font_hanken_14, up ? kGreen : kAmber,
+               up ? L("IMU activo \xC2\xB7 toca: clic \xC2\xB7 mant\xC3\xA9n: der.", "IMU live \xC2\xB7 tap: click \xC2\xB7 hold: right")
+                  : L("Esperando al Mac...", "Waiting for Mac..."),
+               0, 84);
+            lv_label_set_text(s_chip_l, L("Trackpad", "Trackpad"));
+            lv_obj_set_size(s_chip, 150, 34); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 368);
+            show(s_chip, true);
+        } else {
+            xt(&ab_font_hanken_14, kDim, L("toca: clic \xC2\xB7 mant\xC3\xA9n: men\xC3\xBA", "tap to click \xC2\xB7 hold for menu"), 0, 344);
+            xt(&ab_font_hanken_14, 0x6B7280, L("levantado \xC2\xB7 Ejemplo, sin IMU todav\xC3\xAD" "a", "raised \xC2\xB7 Example, no IMU yet"), 0, 368);
+        }
         break;
     case S_TERM: {
         hdr2("TERMINAL \xC2\xB7 32x16", tr(T_R_SOON), kTeal);
@@ -369,6 +424,29 @@ static void paint_example()
         break;
     }
     default: break;
+    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    }
+}
+static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
+{
+    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
+    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    const float dead = 2.8f;
+    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
+    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
+    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
+    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
+    if (dx || dy) {
+        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
+        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
+        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
+        lv_obj_invalidate(s_cv);
+    } else if (s_air_dot_x || s_air_dot_y) {
+        s_air_dot_x = 0; s_air_dot_y = 0;
+        lv_obj_invalidate(s_cv);
     }
 }
 static void dial_val(char *b, size_t n) { snprintf(b, n, "%d", s_dmode ? s_vol : s_bright); }
@@ -389,6 +467,29 @@ static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKi
             }
         }
         if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    }
+}
+static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
+{
+    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
+    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    const float dead = 2.8f;
+    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
+    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
+    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
+    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
+    if (dx || dy) {
+        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
+        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
+        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
+        lv_obj_invalidate(s_cv);
+    } else if (s_air_dot_x || s_air_dot_y) {
+        s_air_dot_x = 0; s_air_dot_y = 0;
+        lv_obj_invalidate(s_cv);
     }
 }
 static void paint()
@@ -513,6 +614,10 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
         if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send(s_dmode ? "vol" : "bright", v); }
         ab_sfx_play(AB_SFX_TICK); paint();
     }
+    else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (s_hub_ops && s_hub_ops->ptr_send) { s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 0, -d * 2); }
+        ab_sfx_play(AB_SFX_TICK);
+    }
     else if (s_scr == S_TERM) { s_term_off = (s_term_off + (d > 0 ? 1 : 2)) % 3; ab_sfx_play(AB_SFX_TICK); paint(); }
     else if (s_scr == S_READ) { s_page = (s_page + d + 4) % 4; ab_sfx_play(AB_SFX_TICK); paint(); }
     else if (s_scr == S_CHATOK) { s_scr = S_CHAT; ab_sfx_play(AB_SFX_BACK); paint(); }      /* turn = cancel */
@@ -546,7 +651,14 @@ static void tap()
     } else if (s_scr == S_TS && s_p0.y >= 186 && s_p0.y < 256) { s_scr = S_TSDOWN; ab_sfx_play(AB_SFX_TICK); paint(); }   /* the box row */
     else if (s_scr == S_TSDOWN) { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
     else if (s_scr == S_TS || s_scr == S_SOON) { ab_sfx_play(AB_SFX_BACK); hide(); }
-    else if (s_scr == S_TRACK || s_scr == S_POINT) { s_scr = s_scr == S_TRACK ? S_POINT : S_TRACK; ab_sfx_play(AB_SFX_TICK); paint(); }
+    else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (s_hub_ops && s_hub_ops->ptr_send) {
+            s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 1, 0);
+            ab_sfx_play(AB_SFX_TICK);
+        } else {
+            s_scr = s_scr == S_TRACK ? S_POINT : S_TRACK; ab_sfx_play(AB_SFX_TICK); paint();
+        }
+    }
     else if (s_scr == S_CHAT) { s_scr = S_CHATOK; s_sent = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
     else if (s_scr == S_CHATOK) { s_scr = S_CHAT; s_sent = 1; ab_sfx_play(AB_SFX_CONFIRM); paint(); }   /* example: nothing leaves the device */
     else if (s_scr == S_HOME) {
@@ -557,6 +669,29 @@ static void tap()
         s_muted = !s_muted;
         if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send("mute", s_muted ? 1 : 0); }
         ab_sfx_play(AB_SFX_TICK); paint();
+    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    }
+}
+static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
+{
+    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
+    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    const float dead = 2.8f;
+    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
+    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
+    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
+    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
+    if (dx || dy) {
+        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
+        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
+        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
+        lv_obj_invalidate(s_cv);
+    } else if (s_air_dot_x || s_air_dot_y) {
+        s_air_dot_x = 0; s_air_dot_y = 0;
+        lv_obj_invalidate(s_cv);
     }
 }
 void on_gesture(int dx, int dy, int dt_ms)
@@ -568,6 +703,14 @@ void on_gesture(int dx, int dy, int dt_ms)
         if (down && s_scr == S_PAIR) { s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up && s_scr == S_QR) { s_scr = S_PAIR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up || (down && s_scr == S_QR)) { ab_sfx_play(AB_SFX_BACK); hide(); }
+    } else if ((s_scr == S_TRACK || s_scr == S_POINT) && s_hub_ops && s_hub_ops->ptr_send) {
+        /* Only swipe down starting from the top edge closes Trackpad/Pointer so normal drags move the cursor. */
+        if (down && s_p0.y < 110) { ab_sfx_play(AB_SFX_BACK); hide(); return; }
+        if (ax < kTapMax && ay < kTapMax && dt_ms >= 450) {
+            s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 2, 0); /* long press = right click */
+            ab_sfx_play(AB_SFX_CONFIRM);
+            return;
+        }
     } else if (down) { ab_sfx_play(AB_SFX_BACK); hide(); }
     if (s_scr == S_HOMEACT && ax < kTapMax && ay < kTapMax && dt_ms >= 1000) {   /* hold 1 s: example open, back to the list */
         s_opened = 1; s_scr = S_HOME; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
@@ -583,19 +726,60 @@ static void on_input(lv_event_t *e)
     static uint32_t t0;
     if (code == LV_EVENT_PRESSED) {
         s_p0 = p; t0 = lv_tick_get(); s_drag = true;
+        s_trk_last = p; s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = t0;
         const int rx = p.x - kC, ry = p.y - kC;
-        s_bezel = (s_scr == S_PAIR || s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHATOK || s_scr == S_HOMEACT) && (rx * rx + ry * ry) >= kBezelMin * kBezelMin;
+        const bool is_ptr_outer = (s_scr == S_TRACK || s_scr == S_POINT) && s_hub_ops && s_hub_ops->ptr_send && (rx * rx + ry * ry) >= 188 * 188;
+        s_bezel = ((s_scr == S_PAIR || s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHATOK || s_scr == S_HOMEACT) && (rx * rx + ry * ry) >= kBezelMin * kBezelMin) || is_ptr_outer;
         s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
     } else if (code == LV_EVENT_PRESSING && s_bezel) {
         bezel_track(p);
+    } else if (code == LV_EVENT_PRESSING && s_drag && s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send) {
+        if (s_p0.y >= 110) {
+            const int dx = p.x - s_trk_last.x, dy = p.y - s_trk_last.y;
+            s_trk_last = p; s_trk_pos = p;
+            s_trk_acc_x += dx; s_trk_acc_y += dy;
+            lv_obj_invalidate(s_cv);
+            const uint32_t now = lv_tick_get();
+            if ((now - s_trk_sent_ms) >= 40 && (s_trk_acc_x || s_trk_acc_y)) {
+                s_hub_ops->ptr_send(0, s_trk_acc_x * 2, s_trk_acc_y * 2, 0, 0);
+                s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = now;
+            }
+        }
     } else if (code == LV_EVENT_RELEASED && s_drag) {
         s_drag = false;
+        if (s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send && (s_trk_acc_x || s_trk_acc_y)) {
+            s_hub_ops->ptr_send(0, s_trk_acc_x * 2, s_trk_acc_y * 2, 0, 0);
+            s_trk_acc_x = 0; s_trk_acc_y = 0;
+        }
         if (s_bezel) {
             bezel_track(p);
             const int dx = p.x - s_p0.x, dy = p.y - s_p0.y;
             if (s_bezel_moved || std::abs(s_ang_total) >= kStepDeg * 0.5f || (dx * dx + dy * dy) >= kTapMax * kTapMax) { return; }
         }
         on_gesture(p.x - s_p0.x, p.y - s_p0.y, (int)lv_tick_elaps(t0));
+    } else if (s_scr == S_TRACK || s_scr == S_POINT) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    }
+}
+static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
+{
+    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
+    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
+    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
+    const float dead = 2.8f;
+    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
+    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
+    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
+    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
+    if (dx || dy) {
+        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
+        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
+        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
+        lv_obj_invalidate(s_cv);
+    } else if (s_air_dot_x || s_air_dot_y) {
+        s_air_dot_x = 0; s_air_dot_y = 0;
+        lv_obj_invalidate(s_cv);
     }
 }
 
@@ -637,7 +821,12 @@ static void build()
 
     s_btn = pill(s_root, 210, 46, kTeal, LV_OPA_COVER, &s_btn_l, [](lv_event_t *) { s_scr = S_PAIR; s_cur = 0; ab_sfx_play(AB_SFX_CONFIRM); paint(); });
     lv_obj_set_style_text_font(s_btn_l, &ab_font_hanken_16, 0); lv_obj_set_style_text_color(s_btn_l, lv_color_hex(0x001018), 0);
-    s_chip = pill(s_root, 170, 38, 0xFFFFFF, LV_OPA_20, &s_chip_l, [](lv_event_t *) { s_dmode ^= 1; ab_sfx_play(AB_SFX_TICK); paint(); });
+    s_chip = pill(s_root, 170, 38, 0xFFFFFF, LV_OPA_20, &s_chip_l, [](lv_event_t *) {
+        if (s_scr == S_TRACK) { s_scr = S_POINT; s_air_dot_x = s_air_dot_y = 0; }
+        else if (s_scr == S_POINT) { s_scr = S_TRACK; }
+        else { s_dmode ^= 1; }
+        ab_sfx_play(AB_SFX_TICK); paint();
+    });
     lv_obj_set_style_text_font(s_chip_l, &ab_font_hanken_16, 0); lv_obj_set_style_text_color(s_chip_l, lv_color_hex(kText), 0);
 
     for (int i = 0; i < 3; i++) {   /* Tailscale rows */
@@ -662,7 +851,10 @@ static void build()
         lv_obj_align(s_cs[i], LV_ALIGN_TOP_LEFT, 42, 34);
     }
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
-    if (s_hub_ops) { lv_timer_create(hub_tick, 400, nullptr); }
+    if (s_hub_ops) {
+        lv_timer_create(hub_tick, 400, nullptr);
+        s_air_tmr = lv_timer_create(air_ptr_tick, 50, nullptr);
+    }
 }
 
 void open(int stop)
@@ -706,7 +898,7 @@ static int fk_paired(void) { return 0; }
 /* Host sim only: pretend the hub backend is in link state `st` (ab_hub_state_t) with Bluetooth PIN `pin`, to render those frames. */
 void sim_hub(int st, unsigned pin)
 {
-    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr };
+    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr, nullptr };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }
     s_scr = S_PAIR; paint();

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -18,6 +19,7 @@
 #include "ab_escuchar_ble.h"
 #include "ab_remote_hook.h"
 #include "ab_sys_c.h"
+#include "ab_imu.h"
 
 static const char *TAG = "AbHub";
 static ab_link_t s_l;
@@ -238,6 +240,30 @@ static int op_ctl_poll(ab_hub_ctl_t *out)
     portEXIT_CRITICAL(&s_ask_mux);
     return d;
 }
+/* 0.6.4-a: Trackpad (@ms) & Air Pointer (@tilt) packets -> Mac PointerDriver (#27). */
+static int op_ptr_send(int air, int dx, int dy, int click, int scroll)
+{
+    if (!dx && !dy && !click && !scroll) { return 0; }
+    char sdx[8], sdy[8], sc[4], ssc[8];
+    snprintf(sdx, sizeof sdx, "%d", dx);
+    snprintf(sdy, sizeof sdy, "%d", dy);
+    snprintf(sc, sizeof sc, "%d", click);
+    snprintf(ssc, sizeof ssc, "%d", scroll);
+    const char *ty = air ? "tilt" : "ms";
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int r = -1;
+    if (ab_link_session_up(&s_l)) {
+        if (click) {
+            r = ab_link_send(&s_l, ty, "c", sc, NULL);
+        } else if (scroll) {
+            r = ab_link_send(&s_l, ty, "sc", ssc, NULL);
+        } else {
+            r = ab_link_send(&s_l, ty, "dx", sdx, "dy", sdy, NULL);
+        }
+    }
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -247,15 +273,51 @@ static void send_state(void)
     if (ab_link_session_up(&s_l)) { ab_link_send(&s_l, "bat", "p", ps, "chg", chg ? "1" : "0", NULL); }
     xSemaphoreGive(s_mx);
 }
-/* 0.6.2-a: while a Mac is paired, keep the hub reachable so the Mac app reconnects by itself (after a reboot or a drop),
- * and report the battery every 60 s while the session is up. Mando (BLE HID) and an Escuchar recording keep priority. */
+/* 0.6.2-a / 0.6.4-a: keeps paired hub reachable, reports battery every 60 s, and watches IMU flip-to-mute (@flip). */
 static void hub_task(void *arg)
 {
     (void)arg;
-    int sec = 0;
+    int ticks = 0; /* 200 ms ticks */
+    float up_sign = 0.0f;
+    int flip_down = 0, down_cnt = 0, up_cnt = 0;
     vTaskDelay(pdMS_TO_TICKS(6000));   /* let the UI and Wi-Fi settle after boot */
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(1000)); sec++;
+        vTaskDelay(pdMS_TO_TICKS(200)); ticks++;
+        /* Flip-to-mute detector: auto-calibrates face-up az polarity on first flat rest. */
+        if (ab_imu_ok() && ab_link_session_up(&s_l)) {
+            float ax = 0, ay = 0, az = 0;
+            if (ab_imu_read(&ax, &ay, &az, NULL, NULL, NULL)) {
+                const float xy = sqrtf(ax * ax + ay * ay);
+                if (up_sign == 0.0f && fabsf(az) > 0.80f && xy < 0.35f) {
+                    up_sign = (az >= 0.0f) ? 1.0f : -1.0f;
+                } else if (up_sign != 0.0f) {
+                    const float z = az * up_sign;
+                    if (!flip_down && z < -0.78f && xy < 0.45f) {
+                        if (++down_cnt >= 3) {
+                            flip_down = 1; down_cnt = 0; up_cnt = 0;
+                            xSemaphoreTake(s_mx, portMAX_DELAY);
+                            if (ab_link_session_up(&s_l)) { ab_link_send(&s_l, "flip", "down", "1", NULL); }
+                            xSemaphoreGive(s_mx);
+                            ESP_LOGI(TAG, "flip: face-down -> mute sent");
+                        }
+                    } else if (flip_down && z > 0.50f) {
+                        if (++up_cnt >= 2) {
+                            flip_down = 0; up_cnt = 0; down_cnt = 0;
+                            xSemaphoreTake(s_mx, portMAX_DELAY);
+                            if (ab_link_session_up(&s_l)) { ab_link_send(&s_l, "flip", "down", "0", NULL); }
+                            xSemaphoreGive(s_mx);
+                            ESP_LOGI(TAG, "flip: face-up -> unmute sent");
+                        }
+                    } else {
+                        down_cnt = 0; up_cnt = 0;
+                    }
+                }
+            }
+        } else {
+            flip_down = 0; down_cnt = 0; up_cnt = 0;
+        }
+        if ((ticks % 5) != 0) { continue; } /* 1 Hz housekeeping below */
+        const int sec = ticks / 5;
         if (s_need_state || (sec % 60) == 0) { s_need_state = 0; send_state(); }
         if ((sec % 5) != 0 || !s_l.paired || s_mode) { continue; }
         ab_esc_ble_status_t st; ab_escuchar_ble_status(&st);
@@ -270,12 +332,12 @@ static void hub_task(void *arg)
 
 void ab_hub_register(void)
 {
-    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer, op_ctl_send, op_ctl_poll };
+    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer, op_ctl_send, op_ctl_poll, op_ptr_send };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.3-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.4-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {
