@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,12 +42,23 @@ pub struct PointerSnapshot {
     pub accessibility_trusted: bool,
     pub mic_muted: bool,
     pub supported_os: bool,
+    pub rx_count: u64,
+    pub last_mode: String,
+    pub blocked_by_ax: bool,
+}
+
+struct RxStats {
+    rx_count: u64,
+    last_mode: String,
+    blocked_by_ax: bool,
+    last_emit: Instant,
 }
 
 pub struct PointerHub {
     settings: Mutex<PointerSettings>,
     mic_muted: Mutex<bool>,
     prev_input_vol: Mutex<u8>,
+    stats: Mutex<RxStats>,
 }
 
 pub type PointerState = Arc<PointerHub>;
@@ -101,18 +113,33 @@ mod macos_ptr {
     }
 
     type FnAxTrusted = unsafe extern "C" fn() -> bool;
+    type FnAxTrustedOpts = unsafe extern "C" fn(*const c_void) -> bool;
     type FnEventCreate = unsafe extern "C" fn(*const c_void) -> *mut c_void;
     type FnEventLoc = unsafe extern "C" fn(*const c_void) -> CGPoint;
     type FnMouseEvent = unsafe extern "C" fn(*const c_void, u32, CGPoint, u32) -> *mut c_void;
+    type FnSetIntField = unsafe extern "C" fn(*mut c_void, u32, i64);
     type FnScrollEvent = unsafe extern "C" fn(*const c_void, u32, u32, i32) -> *mut c_void;
     type FnEventPost = unsafe extern "C" fn(u32, *mut c_void);
     type FnCFRelease = unsafe extern "C" fn(*const c_void);
+    type FnCFDictCreate = unsafe extern "C" fn(
+        *const c_void,
+        *const *const c_void,
+        *const *const c_void,
+        isize,
+        *const c_void,
+        *const c_void,
+    ) -> *const c_void;
 
     struct CgApi {
         ax_trusted: Option<FnAxTrusted>,
+        ax_trusted_opts: Option<FnAxTrustedOpts>,
+        ax_prompt_key: *const c_void,
+        cf_bool_true: *const c_void,
+        cf_dict_create: Option<FnCFDictCreate>,
         create: FnEventCreate,
         get_loc: FnEventLoc,
         mouse: FnMouseEvent,
+        set_int_field: Option<FnSetIntField>,
         scroll: Option<FnScrollEvent>,
         post: FnEventPost,
         release: FnCFRelease,
@@ -139,24 +166,51 @@ mod macos_ptr {
                 let f_create = sym(h_cg, "CGEventCreate");
                 let f_loc = sym(h_cg, "CGEventGetLocation");
                 let f_mouse = sym(h_cg, "CGEventCreateMouseEvent");
+                let f_set_int = sym(h_cg, "CGEventSetIntegerValueField");
                 let f_scroll = sym(h_cg, "CGEventCreateScrollWheelEvent");
                 let f_post = sym(h_cg, "CGEventPost");
                 let f_rel = sym(h_cg, "CFRelease");
                 if f_create.is_null() || f_loc.is_null() || f_mouse.is_null() || f_post.is_null() || f_rel.is_null() {
                     return None;
                 }
-                let ax_trusted = CString::new("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+                let h_as = CString::new("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
                     .ok()
                     .map(|p| dlopen(p.as_ptr(), RTLD_LAZY))
-                    .filter(|h| !h.is_null())
-                    .map(|h| sym(h, "AXIsProcessTrusted"))
-                    .filter(|f| !f.is_null())
-                    .map(|f| std::mem::transmute::<*mut c_void, FnAxTrusted>(f));
+                    .unwrap_or(std::ptr::null_mut());
+                let ax_trusted = if !h_as.is_null() {
+                    let f = sym(h_as, "AXIsProcessTrusted");
+                    if f.is_null() { None } else { Some(std::mem::transmute::<*mut c_void, FnAxTrusted>(f)) }
+                } else { None };
+                let ax_trusted_opts = if !h_as.is_null() {
+                    let f = sym(h_as, "AXIsProcessTrustedWithOptions");
+                    if f.is_null() { None } else { Some(std::mem::transmute::<*mut c_void, FnAxTrustedOpts>(f)) }
+                } else { None };
+                let ax_prompt_key = if !h_as.is_null() {
+                    let p = sym(h_as, "kAXTrustedCheckOptionPrompt") as *const *const c_void;
+                    if p.is_null() { std::ptr::null() } else { *p }
+                } else { std::ptr::null() };
+                let h_cf = CString::new("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                    .ok()
+                    .map(|p| dlopen(p.as_ptr(), RTLD_LAZY))
+                    .unwrap_or(std::ptr::null_mut());
+                let cf_bool_true = if !h_cf.is_null() {
+                    let p = sym(h_cf, "kCFBooleanTrue") as *const *const c_void;
+                    if p.is_null() { std::ptr::null() } else { *p }
+                } else { std::ptr::null() };
+                let cf_dict_create = if !h_cf.is_null() {
+                    let f = sym(h_cf, "CFDictionaryCreate");
+                    if f.is_null() { None } else { Some(std::mem::transmute::<*mut c_void, FnCFDictCreate>(f)) }
+                } else { None };
                 Some(CgApi {
                     ax_trusted,
+                    ax_trusted_opts,
+                    ax_prompt_key,
+                    cf_bool_true,
+                    cf_dict_create,
                     create: std::mem::transmute(f_create),
                     get_loc: std::mem::transmute(f_loc),
                     mouse: std::mem::transmute(f_mouse),
+                    set_int_field: if f_set_int.is_null() { None } else { Some(std::mem::transmute(f_set_int)) },
                     scroll: if f_scroll.is_null() { None } else { Some(std::mem::transmute(f_scroll)) },
                     post: std::mem::transmute(f_post),
                     release: std::mem::transmute(f_rel),
@@ -173,6 +227,28 @@ mod macos_ptr {
     }
 
     pub fn open_accessibility_prefs() {
+        if let Some(api) = load_api() {
+            if let (Some(check_opts), Some(dict_create)) = (api.ax_trusted_opts, api.cf_dict_create) {
+                if !api.ax_prompt_key.is_null() && !api.cf_bool_true.is_null() {
+                    unsafe {
+                        let keys = [api.ax_prompt_key];
+                        let vals = [api.cf_bool_true];
+                        let dict = dict_create(
+                            std::ptr::null(),
+                            keys.as_ptr(),
+                            vals.as_ptr(),
+                            1,
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        );
+                        if !dict.is_null() {
+                            let _ = check_opts(dict);
+                            (api.release)(dict);
+                        }
+                    }
+                }
+            }
+        }
         let _ = Command::new("/usr/bin/open")
             .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             .stdout(Stdio::null())
@@ -181,22 +257,27 @@ mod macos_ptr {
     }
 
     /// Moves cursor by `(dx, dy)` and optionally posts click (`1`=left, `2`=right) or vertical scroll (`scroll`).
-    pub fn apply_mouse(dx: f64, dy: f64, click: u8, scroll: i32) {
-        let Some(api) = load_api() else { return };
+    /// Returns `true` if Accessibility allowed posting the event, `false` if blocked.
+    pub fn apply_mouse(dx: f64, dy: f64, click: u8, scroll: i32) -> bool {
+        let Some(api) = load_api() else { return false };
         if !api.ax_trusted.map(|f| unsafe { f() }).unwrap_or(false) {
-            return;
+            return false;
         }
         unsafe {
             let cur_ev = (api.create)(std::ptr::null());
-            if cur_ev.is_null() { return; }
+            if cur_ev.is_null() { return false; }
             let mut pt = (api.get_loc)(cur_ev);
             (api.release)(cur_ev);
 
             if dx.abs() > 0.01 || dy.abs() > 0.01 {
-                pt.x = (pt.x + dx).max(0.0);
-                pt.y = (pt.y + dy).max(0.0);
+                pt.x += dx;
+                pt.y += dy;
                 let mv = (api.mouse)(std::ptr::null(), 5 /* kCGEventMouseMoved */, pt, 0);
                 if !mv.is_null() {
+                    if let Some(set_i) = api.set_int_field {
+                        set_i(mv, 4 /* kCGMouseEventDeltaX */, dx.round() as i64);
+                        set_i(mv, 5 /* kCGMouseEventDeltaY */, dy.round() as i64);
+                    }
                     (api.post)(0 /* kCGHIDEventTap */, mv);
                     (api.release)(mv);
                 }
@@ -222,6 +303,7 @@ mod macos_ptr {
                 }
             }
         }
+        true
     }
 
     pub fn set_input_volume(vol: u8) {
@@ -252,7 +334,7 @@ mod macos_ptr {
 mod macos_ptr {
     pub fn is_accessibility_trusted() -> bool { false }
     pub fn open_accessibility_prefs() {}
-    pub fn apply_mouse(_dx: f64, _dy: f64, _click: u8, _scroll: i32) {}
+    pub fn apply_mouse(_dx: f64, _dy: f64, _click: u8, _scroll: i32) -> bool { false }
     pub fn set_input_volume(_vol: u8) {}
     pub fn get_input_volume() -> u8 { 60 }
 }
@@ -262,20 +344,31 @@ pub fn new_state() -> PointerState {
         settings: Mutex::new(load_settings()),
         mic_muted: Mutex::new(false),
         prev_input_vol: Mutex::new(60),
+        stats: Mutex::new(RxStats {
+            rx_count: 0,
+            last_mode: String::new(),
+            blocked_by_ax: false,
+            last_emit: Instant::now() - Duration::from_secs(10),
+        }),
     })
 }
 
 pub fn snapshot(hub: &PointerHub) -> PointerSnapshot {
+    let trusted = macos_ptr::is_accessibility_trusted();
+    let st = hub.stats.lock().unwrap();
     PointerSnapshot {
         settings: hub.settings.lock().unwrap().clone(),
-        accessibility_trusted: macos_ptr::is_accessibility_trusted(),
+        accessibility_trusted: trusted,
         mic_muted: *hub.mic_muted.lock().unwrap(),
         supported_os: cfg!(target_os = "macos"),
+        rx_count: st.rx_count,
+        last_mode: st.last_mode.clone(),
+        blocked_by_ax: !trusted && st.rx_count > 0,
     }
 }
 
 /// Applies `@ms` / `@tilt` pointer packet from device with nonlinear acceleration curve.
-pub fn handle_pointer_msg(hub: &PointerHub, ty: &str, kv: &[(String, String)]) {
+pub fn handle_pointer_msg(app: &AppHandle, hub: &PointerHub, ty: &str, kv: &[(String, String)]) {
     let settings = hub.settings.lock().unwrap().clone();
     if !settings.enabled {
         return;
@@ -296,22 +389,44 @@ pub fn handle_pointer_msg(hub: &PointerHub, ty: &str, kv: &[(String, String)]) {
     let dy = raw_dy * gain;
     let click = kv.iter().find(|(a, _)| a == "c").and_then(|(_, v)| v.parse::<u8>().ok()).unwrap_or(0);
     let scroll = (get_f("sc") * (settings.scroll_speed as f64)).round() as i32;
-    macos_ptr::apply_mouse(dx, dy, click, scroll);
+    let applied = macos_ptr::apply_mouse(dx, dy, click, scroll);
+    let should_emit = {
+        let mut st = hub.stats.lock().unwrap();
+        let prev_blocked = st.blocked_by_ax;
+        st.rx_count = st.rx_count.saturating_add(1);
+        st.last_mode = ty.to_string();
+        st.blocked_by_ax = !applied;
+        let now = Instant::now();
+        if st.rx_count == 1 || prev_blocked != st.blocked_by_ax || now.duration_since(st.last_emit) >= Duration::from_millis(500) {
+            st.last_emit = now;
+            true
+        } else {
+            false
+        }
+    };
+    if should_emit {
+        let _ = app.emit("pointer", snapshot(hub));
+    }
 }
 
 /// Applies `@flip down=1|0` from device IMU on a background thread so BLE notifications never stall.
-pub fn handle_flip(app: &AppHandle, hub: &PointerHub, face_down: bool) {
+pub fn handle_flip(app: &AppHandle, hub: &PointerState, face_down: bool) {
     let enabled = hub.settings.lock().unwrap().flip_to_mute;
     if !enabled {
         return;
     }
     *hub.mic_muted.lock().unwrap() = face_down;
-    let prev = *hub.prev_input_vol.lock().unwrap();
     let _ = app.emit("pointer", snapshot(hub));
+    let hub_bg = Arc::clone(hub);
     std::thread::spawn(move || {
         if face_down {
+            let cur = macos_ptr::get_input_volume();
+            if cur > 0 {
+                *hub_bg.prev_input_vol.lock().unwrap() = cur;
+            }
             macos_ptr::set_input_volume(0);
         } else {
+            let prev = *hub_bg.prev_input_vol.lock().unwrap();
             macos_ptr::set_input_volume(prev.max(50));
         }
     });

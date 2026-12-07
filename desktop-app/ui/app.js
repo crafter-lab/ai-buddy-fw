@@ -761,6 +761,20 @@
     const axTag = $("ptrAxTag");
     axTag.textContent = P.accessibility_trusted ? "Accesibilidad OK" : "Sin permiso";
     axTag.className = "tag " + (P.accessibility_trusted ? "ok" : "warn");
+    const rxCount = Number(P.rx_count || 0);
+    const modeLabel = P.last_mode === "tilt" ? "puntero aire" : "trackpad";
+    if (!P.accessibility_trusted && rxCount > 0) {
+      $("ptrAxSub").textContent =
+        "Llegan paquetes de " + modeLabel + " (" + rxCount + "), pero macOS bloquea el cursor por Accesibilidad. Si AI Buddy ya sale activo en Ajustes, quítalo con (-) y vuelve a añadirlo.";
+    } else if (!P.accessibility_trusted && ps.enabled) {
+      $("ptrAxSub").textContent =
+        "Sin permiso vigente de Accesibilidad (tras recompilar, quita AI Buddy con (-) y vuelve a añadirlo en Privacidad > Accesibilidad).";
+    } else if (rxCount > 0) {
+      $("ptrAxSub").textContent =
+        "Recibiendo " + modeLabel + " en vivo (" + rxCount + " paquetes) · cursor activo.";
+    } else {
+      $("ptrAxSub").textContent = "Permiso de Accesibilidad solo se solicita al activar esta función.";
+    }
     $("ptrFlipSub").textContent = P.mic_muted
       ? "Micrófono silenciado por volteo del aparato."
       : "Silencia la entrada de audio del Mac al voltear el aparato en llamadas.";
@@ -1558,6 +1572,14 @@
       } catch (_) {}
     });
     $("btnPtrAx").addEventListener("click", () => invoke && invoke("pointer_open_accessibility"));
+    window.addEventListener("focus", async () => {
+      if (!invoke) return;
+      try {
+        const ptr = await invoke("pointer_get");
+        Object.assign(appState.pointer, ptr);
+        renderMacControlsView();
+      } catch (_) {}
+    });
     $("ctxEnabledToggle").addEventListener("change", async (e) => {
       if (!invoke) return;
       try {

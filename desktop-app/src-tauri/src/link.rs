@@ -596,7 +596,7 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     }
                 } else if ty == "ms" || ty == "tilt" {
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {
-                        crate::pointer::handle_pointer_msg(&ptr, &ty, &kv);
+                        crate::pointer::handle_pointer_msg(app, &ptr, &ty, &kv);
                     }
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);
