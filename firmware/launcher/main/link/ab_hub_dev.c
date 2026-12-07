@@ -48,6 +48,9 @@ static ab_hub_chat_t s_chat_box;
 static volatile int s_chat_dirty;
 static ab_hub_home_t s_home_box;
 static volatile int s_home_dirty;
+/* 0.6.8-a: Usage & live agents mailbox */
+static ab_hub_uso_t s_uso_box;
+static volatile int s_uso_dirty;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -308,6 +311,39 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
             s_home_box.sens[idx] = ss ? (atoi(ss) ? 1 : 0) : 0;
             if (idx + 1 > s_home_box.n) { s_home_box.n = idx + 1; }
             s_home_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "usage_tot")) {   /* 0.6.8-a: Live usage total p=0..100 tok=.. cost=.. act=.. */
+        const char *sp = ab_kv_get(kv, n, "p"), *sa = ab_kv_get(kv, n, "act");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_uso_box.valid = 1;
+        s_uso_box.tot_pct = sp ? atoi(sp) : 0;
+        if (s_uso_box.tot_pct < 0) s_uso_box.tot_pct = 0;
+        if (s_uso_box.tot_pct > 100) s_uso_box.tot_pct = 100;
+        s_uso_box.active_n = sa ? atoi(sa) : 0;
+        copy_kv(s_uso_box.tot_tok, sizeof s_uso_box.tot_tok, kv, n, "tok");
+        copy_kv(s_uso_box.tot_cost, sizeof s_uso_box.tot_cost, kv, n, "cost");
+        s_uso_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        return;
+    }
+    if (!strcmp(type, "usage_a")) {   /* 0.6.8-a: Per-agent live usage i=0..7 p=.. tok=.. cost=.. sh=.. st=0|1|2 */
+        const char *si = ab_kv_get(kv, n, "i"), *sp = ab_kv_get(kv, n, "p"), *sh = ab_kv_get(kv, n, "sh"), *st = ab_kv_get(kv, n, "st");
+        const int idx = si ? atoi(si) : -1;
+        if (idx >= 0 && idx < 8) {
+            portENTER_CRITICAL(&s_ask_mux);
+            s_uso_box.valid = 1;
+            int pv = sp ? atoi(sp) : 0;
+            if (pv < 0) pv = 0;
+            if (pv > 100) pv = 100;
+            s_uso_box.a_pct[idx] = pv;
+            s_uso_box.a_share[idx] = sh ? atoi(sh) : 0;
+            s_uso_box.a_st[idx] = st ? atoi(st) : 0;
+            copy_kv(s_uso_box.a_tok[idx], sizeof s_uso_box.a_tok[idx], kv, n, "tok");
+            copy_kv(s_uso_box.a_cost[idx], sizeof s_uso_box.a_cost[idx], kv, n, "cost");
+            s_uso_dirty = 1;
             portEXIT_CRITICAL(&s_ask_mux);
         }
         return;
@@ -670,6 +706,22 @@ static int op_home_act(int req, int idx, int ok)
     xSemaphoreGive(s_mx);
     return r == 0 ? 1 : 0;
 }
+static int op_uso_poll(ab_hub_uso_t *out)
+{
+    int dirty = 0;
+    portENTER_CRITICAL(&s_ask_mux);
+    if (out) { *out = s_uso_box; }
+    dirty = s_uso_dirty; s_uso_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return dirty;
+}
+static int op_uso_req(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "uso_req", "q", "1", NULL) : -1;
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -745,13 +797,14 @@ void ab_hub_register(void)
         op_net_poll, op_net_req, op_env_poll, op_env_sel_send,
         op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
         op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav,
-        op_chat_poll, op_chat_act, op_home_poll, op_home_act
+        op_chat_poll, op_chat_act, op_home_poll, op_home_act,
+        op_uso_poll, op_uso_req
     };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.7-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.8-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

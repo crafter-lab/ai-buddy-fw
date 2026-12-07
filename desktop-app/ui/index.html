@@ -701,8 +701,22 @@
           </div>
         </section>
 
-        <!-- SECTION 2C: AGENTES, PATIO, POKEPET Y USO (0.6.0) -->
+        <!-- SECTION 2C: AGENTES, PATIO, POKEPET Y USO (0.6.0 / 0.6.8-a) -->
         <section class="view hidden" id="view-agents" aria-label="Agentes y Patio">
+          <h2 class="section-heading">Uso real y procesos activos (#86)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title" id="usageLiveTitle">Escaneando agentes y uso local...</div>
+                <div class="row-sub" id="usageLiveSub">Lee solo contadores numéricos locales (~/.claude) y procesos activos; 0 llaves al aparato.</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag accent mono" id="usageLivePctTag">0 %</span>
+                <button class="btn" id="btnAgentsScan" type="button">Detectar ahora</button>
+              </div>
+            </div>
+          </div>
+
           <h2 class="section-heading">Patio en vivo (16 agentes)</h2>
           <div class="group patio-card">
             <div class="patio-grid" id="patioGrid"></div>

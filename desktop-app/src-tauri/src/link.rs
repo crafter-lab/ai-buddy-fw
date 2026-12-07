@@ -541,6 +541,9 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                             if let Some(envs) = app_bg.try_state::<crate::ai_envs::AiEnvsState>() {
                                 let _ = crate::ai_envs::check_and_push(&app_bg, &envs, &lnk);
                             }
+                            if let Some(ag) = app_bg.try_state::<crate::agents::AgentsState>() {
+                                let _ = crate::agents::refresh_live_and_push(&app_bg, &ag, &lnk);
+                            }
                         }
                     });
                 }
@@ -675,6 +678,16 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     ) {
                         crate::tunnel_apps::handle_device_home_msg(app, &ta, &lnk, &ty, &kv);
                     }
+                } else if ty == "uso_req" {
+                    let app_bg = app.clone();
+                    std::thread::spawn(move || {
+                        if let (Some(ag), Some(lnk)) = (
+                            app_bg.try_state::<crate::agents::AgentsState>(),
+                            app_bg.try_state::<crate::link::LinkState>(),
+                        ) {
+                            let _ = crate::agents::refresh_live_and_push(&app_bg, &ag, &lnk);
+                        }
+                    });
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {

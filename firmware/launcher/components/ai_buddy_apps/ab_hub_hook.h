@@ -46,6 +46,13 @@ typedef struct { int valid; int page; int total; int nlinks; char title[36]; cha
 /* 0.6.7-a: Chat/Beeper (#32, #54) and Casa/Home Assistant (#85) live mailboxes. */
 typedef struct { int valid; int sent; char from[28]; char msg[68]; char draft[68]; } ab_hub_chat_t;
 typedef struct { int valid; int n; char name[3][26]; int on[3]; int sens[3]; } ab_hub_home_t;
+/* 0.6.8-a: Real Usage (#86) & live active agents mailbox (0 keys/tokens on device). */
+typedef struct {
+    int valid; int tot_pct; int active_n;
+    char tot_tok[16]; char tot_cost[16];
+    int a_pct[8]; int a_share[8]; int a_st[8];
+    char a_tok[8][12]; char a_cost[8][12];
+} ab_hub_uso_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
@@ -76,6 +83,8 @@ typedef struct {
     int (*chat_act)(int send, const char *draft); /* 0.6.7-a: send=0 -> @creq, send=1 -> @csend (physical tap only) */
     int (*home_poll)(ab_hub_home_t *out); /* 0.6.7-a: Casa/HA snapshot; returns 1 if changed */
     int (*home_act)(int req, int idx, int ok); /* 0.6.7-a: req=1 -> @hreq, else @hact i=idx ok=ok */
+    int (*uso_poll)(ab_hub_uso_t *out);   /* 0.6.8-a: Usage & live agents snapshot; returns 1 if changed */
+    int (*uso_req)(void);                 /* 0.6.8-a: request live usage refresh (@uso_req) */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

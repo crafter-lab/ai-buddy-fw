@@ -9,6 +9,7 @@
 #define ESP_UTILS_LOG_TAG "AbUso"
 #include "esp_lib_utils.h"
 #include "ab_uso_ui.hpp"
+#include "ab_hub_hook.h"
 #include "ab_sfx.h"
 #include "ab_i18n.hpp"
 #include "ab_system.hpp"
@@ -43,6 +44,9 @@ enum View : int { V_TOTAL, V_AGENT, V_PROV, V_PICK, V_DETAIL, V_WARN, V_LIMIT, V
 static lv_obj_t *s_root, *s_x, *s_cv;
 static int s_view = V_TOTAL, s_sel = 0;
 static lv_point_t s_p0; static bool s_drag, s_bezel, s_bezel_moved; static float s_ang_acc, s_ang_last, s_ang_total;
+static ab_hub_uso_t s_uso_cur;
+static bool s_uso_live_mode;
+static lv_timer_t *s_uso_tmr;
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 static const char *L(const char *es, const char *en) { return language() == LANG_EN ? en : es; }
@@ -153,28 +157,51 @@ static void paint()
     const Agent &a = agent(s_sel);
     switch (s_view) {
     case V_TOTAL: {
-        s_ring_kind = 1; s_ring_pct = 68; s_ring_col = sys::accent();
-        lv_obj_t *ch = xbox(nullptr, 130, 22, 0x2A2110, 11); lv_obj_align(ch, LV_ALIGN_TOP_MID, 0, 72);
-        xt(&ab_font_hanken_14, kAmber, L("Pr\xC3\xB3ximamente", "Coming soon"), 0, ch, LV_ALIGN_CENTER, 0);
+        const ab_hub_ops_t *ho = ab_hub_ops();
+        const bool live = s_uso_live_mode && ho && ho->uso_poll && s_uso_cur.valid;
+        const int pct = live ? s_uso_cur.tot_pct : 68;
+        s_ring_kind = 1; s_ring_pct = pct; s_ring_col = live && pct >= 90 ? kAmber : sys::accent();
+        lv_obj_t *ch = xbox(nullptr, 130, 22, live ? 0x0F2A22 : 0x2A2110, 11); lv_obj_align(ch, LV_ALIGN_TOP_MID, 0, 72);
+        xt(&ab_font_hanken_14, live ? 0x22C55E : kAmber, live ? L("En vivo \xC2\xB7 Mac", "Live \xC2\xB7 Mac") : L("Pr\xC3\xB3ximamente", "Coming soon"), 0, ch, LV_ALIGN_CENTER, 0);
         hdr(L("USO ACUMULADO \xC2\xB7 MES", "USAGE \xC2\xB7 MONTH"), nullptr, 0, 104);
-        big_pct(68, kText, 128);
+        big_pct(pct, kText, 128);
         xt(&ab_font_hanken_14, sys::accent(), L("de cuota mensual", "of the monthly quota"), 206);
         lv_obj_t *c1 = xbox(nullptr, 120, 52, kCard, 10); lv_obj_align(c1, LV_ALIGN_TOP_MID, -66, 236);
-        xt(&ab_font_hanken_16, kText, "18,4 M", 6, c1); xt(&ab_font_hanken_14, kDim, L("tokens \xC2\xB7 Ejemplo", "tokens \xC2\xB7 Example"), 28, c1);
+        xt(&ab_font_hanken_16, kText, (live && s_uso_cur.tot_tok[0]) ? s_uso_cur.tot_tok : "18,4 M", 6, c1);
+        xt(&ab_font_hanken_14, kDim, live ? L("tokens 30 d", "tokens 30 d") : L("tokens \xC2\xB7 Ejemplo", "tokens \xC2\xB7 Example"), 28, c1);
         lv_obj_t *c2 = xbox(nullptr, 120, 52, kCard, 10); lv_obj_align(c2, LV_ALIGN_TOP_MID, 66, 236);
-        xt(&ab_font_hanken_16, kText, "$42,80", 6, c2); xt(&ab_font_hanken_14, kDim, L("costo est. \xC2\xB7 Ej.", "est. cost \xC2\xB7 Ex."), 28, c2);
-        xt(&ab_font_hanken_14, sys::accent(), L("dic \xC2\xB7 5 agentes \xC2\xB7 Ejemplo", "Dec \xC2\xB7 5 agents \xC2\xB7 Example"), 304);
-        xt(&ab_font_hanken_14, 0x6B7280, L("desliza: vistas \xC2\xB7 sin hub todav\xC3\xAD" "a", "swipe: views \xC2\xB7 no hub yet"), 328);
+        xt(&ab_font_hanken_16, kText, (live && s_uso_cur.tot_cost[0]) ? s_uso_cur.tot_cost : "$42,80", 6, c2);
+        xt(&ab_font_hanken_14, kDim, live ? L("costo est.", "est. cost") : L("costo est. \xC2\xB7 Ej.", "est. cost \xC2\xB7 Ex."), 28, c2);
+        if (live) {
+            snprintf(b, sizeof b, L("%d agentes activos \xC2\xB7 0 llaves aqu\xC3\xAD", "%d active agents \xC2\xB7 0 keys here"), s_uso_cur.active_n);
+            xt(&ab_font_hanken_14, sys::accent(), b, 304);
+            xt(&ab_font_hanken_14, 0x6B7280, L("desliza: vistas \xC2\xB7 Hub Mac en vivo", "swipe: views \xC2\xB7 Mac Hub live"), 328);
+        } else {
+            xt(&ab_font_hanken_14, sys::accent(), L("dic \xC2\xB7 5 agentes \xC2\xB7 Ejemplo", "Dec \xC2\xB7 5 agents \xC2\xB7 Example"), 304);
+            xt(&ab_font_hanken_14, 0x6B7280, L("desliza: vistas \xC2\xB7 sin hub todav\xC3\xAD" "a", "swipe: views \xC2\xB7 no hub yet"), 328);
+        }
         dots(3, 0, 380);
         break;
     }
     case V_AGENT: {
-        hdr(L("POR AGENTE \xC2\xB7 MES", "BY AGENT \xC2\xB7 MONTH"), L("toca: abrir anillo \xC2\xB7 Ejemplo", "tap: open the ring \xC2\xB7 Example"), sys::accent(), 82);
+        const ab_hub_ops_t *ho = ab_hub_ops();
+        const bool live = s_uso_live_mode && ho && ho->uso_poll && s_uso_cur.valid;
+        hdr(L("POR AGENTE \xC2\xB7 MES", "BY AGENT \xC2\xB7 MONTH"),
+            live ? L("toca: anillo \xC2\xB7 en vivo", "tap: ring \xC2\xB7 live") : L("toca: abrir anillo \xC2\xB7 Ejemplo", "tap: open the ring \xC2\xB7 Example"),
+            sys::accent(), 82);
         static const int kIdx[4] = {0, 1, 2, 3};
         for (int i = 0; i < 5; i++) {
             char sh[16];
-            if (i < 4) { const Agent &g = kA[kIdx[i]]; snprintf(sh, sizeof sh, "%d %%", g.share); row(nullptr, 130 + i * 50, g.col, g.name, nullptr, g.cost, sh, g.share * 2, g.col); }
-            else { row(nullptr, 130 + i * 50, 0x8B7FD6, L("Resto (4)", "Others (4)"), nullptr, "$3,00", "8 %", 16, 0x8B7FD6); }
+            if (i < 4) {
+                const int idx = kIdx[i];
+                const Agent &g = kA[idx];
+                const int share = live ? s_uso_cur.a_share[idx] : g.share;
+                const char *cost = (live && s_uso_cur.a_cost[idx][0]) ? s_uso_cur.a_cost[idx] : g.cost;
+                snprintf(sh, sizeof sh, "%d %%", share);
+                row(nullptr, 130 + i * 50, g.col, g.name, nullptr, cost, sh, (share * 2) > 100 ? 100 : (share * 2), g.col);
+            } else {
+                row(nullptr, 130 + i * 50, 0x8B7FD6, L("Resto (4)", "Others (4)"), nullptr, live ? "local" : "$3,00", live ? "-" : "8 %", 16, 0x8B7FD6);
+            }
         }
         dots(3, 1, 392);
         break;
@@ -198,18 +225,33 @@ static void paint()
         break;
     }
     case V_DETAIL: {
-        s_ring_kind = 1; s_ring_pct = a.pct; s_ring_col = a.col;
+        const ab_hub_ops_t *ho = ab_hub_ops();
+        const bool live = s_uso_live_mode && ho && ho->uso_poll && s_uso_cur.valid && s_sel >= 0 && s_sel < 8;
+        const int pct = live ? s_uso_cur.a_pct[s_sel] : a.pct;
+        s_ring_kind = 1; s_ring_pct = pct; s_ring_col = a.col;
         snprintf(b, sizeof b, L("USO \xC2\xB7 %s", "USAGE \xC2\xB7 %s"), a.name);
         for (char *q = b; *q; q++) { if (*q >= 'a' && *q <= 'z') { *q = (char)(*q - 32); } }
         hdr(b, nullptr, 0, 82);
         lv_obj_t *mk = xbox(nullptr, 26, 26, a.col, 13); lv_obj_align(mk, LV_ALIGN_TOP_MID, 0, 110);
-        big_pct(a.pct, kText, 146);
+        big_pct(pct, kText, 146);
         xt(&ab_font_hanken_14, kText, L(a.quota_es, a.quota_en), 222);
         lv_obj_t *c = xbox(nullptr, 230, 50, kCard, 10); lv_obj_align(c, LV_ALIGN_TOP_MID, 0, 250);
-        snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s", a.tok, a.cost, L("Ejemplo", "Example"));
-        xt(&ab_font_hanken_14, kText, b, 6, c);
-        snprintf(b, sizeof b, L("semana: %d %% \xC2\xB7 v\xC3\xAD" "a %s", "week: %d %% \xC2\xB7 via %s"), a.week, a.via);
-        xt(&ab_font_hanken_14, kDim, b, 27, c);
+        if (live) {
+            const char *tok = s_uso_cur.a_tok[s_sel][0] ? s_uso_cur.a_tok[s_sel] : "-";
+            const char *cost = s_uso_cur.a_cost[s_sel][0] ? s_uso_cur.a_cost[s_sel] : "-";
+            snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s", tok, cost, L("En vivo", "Live"));
+            xt(&ab_font_hanken_14, kText, b, 6, c);
+            const char *stl = s_uso_cur.a_st[s_sel] == 1 ? L("activo en Mac", "active on Mac")
+                            : s_uso_cur.a_st[s_sel] == 2 ? L("esperando toque", "waiting tap")
+                                                         : L("en reposo", "idle");
+            snprintf(b, sizeof b, "%s \xC2\xB7 v\xC3\xAD" "a %s", stl, a.via);
+            xt(&ab_font_hanken_14, kDim, b, 27, c);
+        } else {
+            snprintf(b, sizeof b, "%s \xC2\xB7 %s \xC2\xB7 %s", a.tok, a.cost, L("Ejemplo", "Example"));
+            xt(&ab_font_hanken_14, kText, b, 6, c);
+            snprintf(b, sizeof b, L("semana: %d %% \xC2\xB7 v\xC3\xAD" "a %s", "week: %d %% \xC2\xB7 via %s"), a.week, a.via);
+            xt(&ab_font_hanken_14, kDim, b, 27, c);
+        }
         xt(&ab_font_hanken_14, sys::accent(), L("gira 24\xC2\xB0: otro agente", "turn 24\xC2\xB0: other agent"), 318);
         break;
     }
@@ -336,18 +378,38 @@ static void build()
     lv_obj_remove_flag(s_x, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
 }
+static void uso_tick(lv_timer_t *)
+{
+    if (!visible() || !s_uso_live_mode) { return; }
+    const ab_hub_ops_t *ho = ab_hub_ops();
+    if (!ho || !ho->uso_poll) { return; }
+    ab_hub_uso_t u = {};
+    if (ho->uso_poll(&u)) {
+        s_uso_cur = u;
+        paint();
+    }
+}
 void open()
 {
     if (!s_root) { build(); }
-    s_view = V_TOTAL; s_sel = 0;
+    s_view = V_TOTAL; s_sel = 0; s_uso_live_mode = true;
+    const ab_hub_ops_t *ho = ab_hub_ops();
+    if (ho && ho->uso_poll) {
+        ab_hub_uso_t u = {};
+        ho->uso_poll(&u);
+        if (u.valid) { s_uso_cur = u; }
+        if (ho->uso_req && ho->state() == AB_HUB_SESSION) { ho->uso_req(); }
+        if (!s_uso_tmr) { s_uso_tmr = lv_timer_create(uso_tick, 500, nullptr); }
+    }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     paint();
-    ESP_UTILS_LOGI("uso: open (example data)");
+    ESP_UTILS_LOGI("uso: open (%s)", s_uso_cur.valid ? "live" : "example");
 }
 void sim_view(int view, int ag)
 {
     if (!s_root) { build(); }
+    s_uso_live_mode = false;
     s_view = view; s_sel = ag < 0 ? 0 : ag >= kN ? kN - 1 : ag;
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);

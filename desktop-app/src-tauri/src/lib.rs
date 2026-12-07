@@ -567,6 +567,7 @@ pub fn run() {
     let pointer_state = pointer::new_state();
     let context_state = context::new_state();
     let context_for_setup = Arc::clone(&context_state);
+    let agents_for_setup = Arc::clone(&agents_state);
     let island_state = island::new_state();
     let island_for_setup = Arc::clone(&island_state);
     let laser_state = laser::new_state();
@@ -642,6 +643,7 @@ pub fn run() {
             mac_controls::mac_controls_set_prefs,
             mac_controls::mac_controls_activate_app,
             agents::agents_get,
+            agents::agents_refresh_live,
             agents::agents_select,
             agents::agents_set_status,
             agents::agents_set_usage,
@@ -719,6 +721,12 @@ pub fn run() {
             );
             games_bridge::start_listener(
                 Arc::clone(&games_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
+            agents::start_watcher(
+                app.handle().clone(),
+                Arc::clone(&agents_for_setup),
+                Arc::clone(&link_for_setup),
                 Arc::clone(&stopping_for_setup),
             );
             if island_for_setup.enabled.load(Ordering::SeqCst) {

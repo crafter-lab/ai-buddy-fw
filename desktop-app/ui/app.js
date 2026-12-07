@@ -502,6 +502,21 @@
   /* ---- Render: 16 Agents, Patio, PokePET & Usage (0.6.0) ---- */
   function renderAgentsView() {
     const AG = appState.agents;
+    const U = AG.usage || {};
+    const uTitle = $("usageLiveTitle");
+    if (uTitle) {
+      uTitle.textContent = U.live
+        ? `${U.total_tokens_label || "0"} · ${U.est_cost_label || "$0.00"} (30 d) · ${U.active_agents_count || 0} agentes activos`
+        : "Escaneando agentes y uso local...";
+    }
+    const uSub = $("usageLiveSub");
+    if (uSub && U.source_note) uSub.textContent = U.source_note;
+    const uTag = $("usageLivePctTag");
+    if (uTag) {
+      const pct = Number(U.quota_pct || 0);
+      uTag.textContent = pct + " %";
+      uTag.className = "tag mono " + (pct >= 90 ? "warn" : U.live ? "ok" : "accent");
+    }
     const list = AG.agents || [];
     const grid = $("patioGrid");
     const spriteFn = window.AIBuddySprites?.renderPixelSpriteSvg;
@@ -1748,6 +1763,17 @@
     $("btnPetPet").addEventListener("click", () => runPetAction("pet"));
     $("btnPetBall").addEventListener("click", () => runPetAction("ball"));
     $("btnPetNap").addEventListener("click", () => runPetAction("nap"));
+    const btnScan = $("btnAgentsScan");
+    if (btnScan) {
+      btnScan.addEventListener("click", async () => {
+        if (!invoke) return;
+        try {
+          const snap = await invoke("agents_refresh_live");
+          Object.assign(appState.agents, snap);
+          renderAgentsView();
+        } catch (_) {}
+      });
+    }
 
     /* QR Pairing validation & optional camera scan (0.5.0, #26) */
     let qrStream = null;
