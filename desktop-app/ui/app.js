@@ -1043,6 +1043,35 @@
       }
     }
 
+    const mcpSyncSub = $("mcpSyncSub");
+    if (mcpSyncSub && M.last_sync_note) mcpSyncSub.textContent = M.last_sync_note;
+    const mcpFeed = $("mcpLiveItemsList");
+    if (mcpFeed) {
+      mcpFeed.innerHTML = "";
+      for (const item of M.live_items || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `
+          <div class="row-stack">
+            <div class="row-title">${escapeHtml(item.title)}</div>
+            <div class="row-sub mono">${escapeHtml(item.subtitle)}</div>
+          </div>
+          <button class="btn" type="button">Leer en aparato</button>
+        `;
+        row.querySelector("button").addEventListener("click", async () => {
+          if (!invoke) return;
+          try {
+            Object.assign(appState.tunnelApps, await invoke("tunnel_reader_load", {
+              title: item.title,
+              body: item.title + ". " + item.subtitle + " " + (item.url || ""),
+            }));
+            renderAppsMcpView();
+          } catch (_) {}
+        });
+        mcpFeed.appendChild(row);
+      }
+    }
+
     const mcpList = $("mcpConnectorsList");
     if (mcpList) {
       mcpList.innerHTML = "";
@@ -1051,7 +1080,7 @@
         row.className = "row";
         row.innerHTML = `
           <div class="row-stack">
-            <div class="row-title">${escapeHtml(c.name)} <span class="tag">${escapeHtml(c.gateway)}</span></div>
+            <div class="row-title">${escapeHtml(c.name)} <span class="tag">${escapeHtml(c.gateway)}</span> <span class="tag ${c.oauth_local_ready ? "ok" : ""}">${c.oauth_local_ready ? "OAuth listo" : "Pendiente"}</span></div>
             <div class="row-sub">${escapeHtml(c.note)}</div>
           </div>
           <label class="switch">
@@ -1696,6 +1725,36 @@
         $("haStatusSub").textContent = String(err);
       }
     });
+    const btnMcpSync = $("btnMcpSync");
+    if (btnMcpSync) {
+      btnMcpSync.addEventListener("click", async () => {
+        if (!invoke) return;
+        $("mcpSyncSub").textContent = "Consultando GitHub y Google Workspace en Mac...";
+        try {
+          Object.assign(appState.mcpApps, await invoke("mcp_sync_live"));
+          renderAppsMcpView();
+        } catch (err) {
+          $("mcpSyncSub").textContent = String(err);
+        }
+      });
+    }
+    const btnMcpToReader = $("btnMcpToReader");
+    if (btnMcpToReader) {
+      btnMcpToReader.addEventListener("click", async () => {
+        if (!invoke) return;
+        const items = appState.mcpApps.live_items || [];
+        const summary = items.length
+          ? items.map((x, i) => `${i + 1}. ${x.title} (${x.subtitle})`).join(" · ")
+          : "Sin elementos MCP sincronizados aún. Pulsa Sincronizar MCP primero.";
+        try {
+          Object.assign(appState.tunnelApps, await invoke("tunnel_reader_load", {
+            title: "Resumen MCP (GitHub)",
+            body: summary,
+          }));
+          renderAppsMcpView();
+        } catch (_) {}
+      });
+    }
     $("btnDictAdd").addEventListener("click", async () => {
       if (!invoke) return;
       const term = $("dictTermInput").value.trim();

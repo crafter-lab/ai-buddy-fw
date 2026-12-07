@@ -673,6 +673,7 @@ pub fn run() {
             tunnel_apps::tunnel_ha_configure,
             tunnel_apps::tunnel_home_toggle,
             mcp_apps::mcp_apps_get,
+            mcp_apps::mcp_sync_live,
             mcp_apps::mcp_connector_toggle,
             mcp_apps::escuchar_dict_add,
             mcp_apps::escuchar_dict_remove,

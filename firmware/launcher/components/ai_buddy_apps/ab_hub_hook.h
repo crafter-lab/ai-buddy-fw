@@ -85,6 +85,7 @@ typedef struct {
     int (*home_act)(int req, int idx, int ok); /* 0.6.7-a: req=1 -> @hreq, else @hact i=idx ok=ok */
     int (*uso_poll)(ab_hub_uso_t *out);   /* 0.6.8-a: Usage & live agents snapshot; returns 1 if changed */
     int (*uso_req)(void);                 /* 0.6.8-a: request live usage refresh (@uso_req) */
+    int (*qr_payload)(char *out, int cap); /* 0.6.9-a (#26): dynamic AB1:<id>:<pk64>:<nonce32> QR string */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

@@ -722,6 +722,23 @@ static int op_uso_req(void)
     xSemaphoreGive(s_mx);
     return r == 0 ? 1 : 0;
 }
+static int op_qr_payload(char *out, int cap)
+{
+    if (!out || cap < 120) { return 0; }
+    static const char kHex[] = "0123456789abcdef";
+    uint8_t pk[32], nonce[16];
+    esp_fill_random(pk, sizeof pk);
+    esp_fill_random(nonce, sizeof nonce);
+    char pk_hex[65], n_hex[33];
+    for (int i = 0; i < 32; i++) { pk_hex[2 * i] = kHex[pk[i] >> 4]; pk_hex[2 * i + 1] = kHex[pk[i] & 15]; }
+    pk_hex[64] = 0;
+    for (int i = 0; i < 16; i++) { n_hex[2 * i] = kHex[nonce[i] >> 4]; n_hex[2 * i + 1] = kHex[nonce[i] & 15]; }
+    n_hex[32] = 0;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int n = snprintf(out, (size_t)cap, "AB1:%s:%s:%s", s_l.my_id[0] ? s_l.my_id : "ab000000000000", pk_hex, n_hex);
+    xSemaphoreGive(s_mx);
+    return (n > 0 && n < cap) ? n : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -798,13 +815,13 @@ void ab_hub_register(void)
         op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
         op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav,
         op_chat_poll, op_chat_act, op_home_poll, op_home_act,
-        op_uso_poll, op_uso_req
+        op_uso_poll, op_uso_req, op_qr_payload
     };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.8-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.9-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

@@ -13,6 +13,7 @@
 #include "ab_sfx.h"
 #include "ab_i18n.hpp"
 #include "ab_hub_hook.h"
+#include "ab_qr.h"
 #include "ab_imu.h"
 #include "ab_system.hpp"
 
@@ -70,6 +71,8 @@ static ab_hub_chat_t s_chat_cur;
 static ab_hub_home_t s_home_cur;
 static int s_chat_qidx;
 static int s_home_act_idx = 2;
+/* 0.6.9-a: dynamic QR Code Version 6-L (#26) */
+static ab_qr_t s_dyn_qr;
 static const char *chat_reply_text()
 {
     static const char *kQuickEs[3] = {"S\xC3\xAD, voy en camino", "Ok, lo reviso ahora", "Te llamo en 10 min"};
@@ -210,18 +213,35 @@ static void draw_cv(lv_event_t *e)
             lv_area_t a = {x - 7, y - 7, x + 7, y + 7}; lv_draw_rect(layer, &r, &a);
         }
     } else if (s_scr == S_QR) {
-        const int mod = 5, quiet = 12, side = kQrN * mod + 2 * quiet;
-        const int x0 = kC - side / 2, y0 = 76;
-        lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r);
-        r.bg_color = lv_color_white(); r.radius = 10;
-        lv_area_t a = {x0, y0, x0 + side - 1, y0 + side - 1};
-        lv_draw_rect(layer, &r, &a);
-        r.bg_color = lv_color_black(); r.radius = 0;
-        for (int y = 0; y < kQrN; y++) {
-            for (int x = 0; x < kQrN; x++) {
-                if (!((kQr[y] >> (kQrN - 1 - x)) & 1u)) { continue; }
-                lv_area_t m = {x0 + quiet + x * mod, y0 + quiet + y * mod, x0 + quiet + x * mod + mod - 1, y0 + quiet + y * mod + mod - 1};
-                lv_draw_rect(layer, &r, &m);
+        if (s_hub_ops && s_hub_ops->qr_payload && s_dyn_qr.valid) {
+            const int mod = 4, quiet = 16, side = AB_QR_SIZE * mod + 2 * quiet;
+            const int x0 = kC - side / 2, y0 = 74;
+            lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r);
+            r.bg_color = lv_color_white(); r.radius = 12;
+            lv_area_t a = {x0, y0, x0 + side - 1, y0 + side - 1};
+            lv_draw_rect(layer, &r, &a);
+            r.bg_color = lv_color_black(); r.radius = 0;
+            for (int y = 0; y < AB_QR_SIZE; y++) {
+                for (int x = 0; x < AB_QR_SIZE; x++) {
+                    if (!s_dyn_qr.mod[y][x]) { continue; }
+                    lv_area_t m = {x0 + quiet + x * mod, y0 + quiet + y * mod, x0 + quiet + x * mod + mod - 1, y0 + quiet + y * mod + mod - 1};
+                    lv_draw_rect(layer, &r, &m);
+                }
+            }
+        } else {
+            const int mod = 5, quiet = 12, side = kQrN * mod + 2 * quiet;
+            const int x0 = kC - side / 2, y0 = 76;
+            lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r);
+            r.bg_color = lv_color_white(); r.radius = 10;
+            lv_area_t a = {x0, y0, x0 + side - 1, y0 + side - 1};
+            lv_draw_rect(layer, &r, &a);
+            r.bg_color = lv_color_black(); r.radius = 0;
+            for (int y = 0; y < kQrN; y++) {
+                for (int x = 0; x < kQrN; x++) {
+                    if (!((kQr[y] >> (kQrN - 1 - x)) & 1u)) { continue; }
+                    lv_area_t m = {x0 + quiet + x * mod, y0 + quiet + y * mod, x0 + quiet + x * mod + mod - 1, y0 + quiet + y * mod + mod - 1};
+                    lv_draw_rect(layer, &r, &m);
+                }
             }
         }
     }
@@ -716,8 +736,13 @@ static void paint()
         put(s_hint, tr(T_D_PAIR_HINT), 346); show(s_hint, true);
         break; }
     case S_QR:
+        if (s_hub_ops && s_hub_ops->qr_payload && !s_dyn_qr.valid) {
+            char qbuf[160];
+            const int n = s_hub_ops->qr_payload(qbuf, sizeof qbuf);
+            if (n > 0) { ab_qr_encode_v6l((const uint8_t *)qbuf, (size_t)n, &s_dyn_qr); }
+        }
         put(s_title, tr(T_D_QR_TITLE), 292); lv_obj_set_style_text_color(s_title, lv_color_hex(kText), 0); show(s_title, true);
-        put(s_sub, tr(T_D_QR_SUB), 330); show(s_sub, true);
+        put(s_sub, (s_hub_ops && s_dyn_qr.valid) ? L("QR AB1 din\xC3\xA1mico \xC2\xB7 un solo uso", "Dynamic AB1 QR \xC2\xB7 one-time") : tr(T_D_QR_SUB), 330); show(s_sub, true);
         put(s_hint, tr(T_D_QR_HINT), 360); show(s_hint, true);
         break;
     case S_DIAL:
@@ -989,7 +1014,7 @@ void on_gesture(int dx, int dy, int dt_ms)
     const int ax = std::abs(dx), ay = std::abs(dy);
     const bool down = dy >= kSwipeMin && ay > ax, up = -dy >= kSwipeMin && ay > ax;
     if (s_scr == S_PAIR || s_scr == S_QR) {   /* sheet 09: swipe down = QR, swipe up = back to the code; up from the code leaves */
-        if (down && s_scr == S_PAIR) { s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
+        if (down && s_scr == S_PAIR) { s_dyn_qr.valid = 0; s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up && s_scr == S_QR) { s_scr = S_PAIR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up || (down && s_scr == S_QR)) { ab_sfx_play(AB_SFX_BACK); hide(); }
     } else if (s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send) {
@@ -1294,7 +1319,7 @@ void sim_hub(int st, unsigned pin)
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr
+        nullptr, nullptr, nullptr
     };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }
