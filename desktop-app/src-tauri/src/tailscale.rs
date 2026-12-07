@@ -107,18 +107,30 @@ pub fn tailscale_status() -> TailscaleStatus {
     query_local()
 }
 
+pub fn push_to_device(app: &AppHandle, link: &crate::link::LinkState) -> TailscaleStatus {
+    let st = query_local();
+    if crate::link::session_is_up(link) {
+        let ts = if st.running { "on" } else { "off" };
+        let peers = st.peers_online.to_string();
+        let tot = st.peers_total.to_string();
+        let host: String = st.host_name.chars().take(24).collect();
+        let ip: String = st.tailscale_ip.chars().take(20).collect();
+        let _ = crate::link::send_msg(
+            app,
+            link,
+            "net",
+            &[("ts", ts), ("peers", &peers), ("tot", &tot), ("host", &host), ("ip", &ip)],
+        );
+    }
+    st
+}
+
 #[tauri::command]
 pub fn tailscale_push_device(
     app: AppHandle,
     link: State<'_, crate::link::LinkState>,
 ) -> Result<TailscaleStatus, String> {
-    let st = query_local();
-    if crate::link::session_is_up(&link) {
-        let ts = if st.running { "on" } else { "off" };
-        let peers = st.peers_online.to_string();
-        let _ = crate::link::send_msg(&app, &link, "net", &[("ts", ts), ("peers", &peers)]);
-    }
-    Ok(st)
+    Ok(push_to_device(&app, &link))
 }
 
 #[cfg(test)]

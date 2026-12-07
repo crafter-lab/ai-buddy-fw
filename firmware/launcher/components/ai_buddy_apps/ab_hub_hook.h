@@ -23,6 +23,23 @@ typedef struct { char id[17]; char agent[25]; char title[100]; char body[100]; }
 enum { AB_HUB_ASK_NONE = 0, AB_HUB_ASK_NEW = 1, AB_HUB_ASK_CANCEL = 2 };
 /* 0.6.3-a: Mac brightness/volume/mute state pushed via `@ctlstate` (hub/PROTOCOL.md). */
 typedef struct { int bright; int vol; int muted; int valid; } ab_hub_ctl_t;
+/* 0.6.5-a: Tailscale (@net), AI Environments (@env), and remote Config/Alarm/Focus/Context sync. */
+typedef struct { int valid; int ts_on; int peers; int tot; char host[28]; char ip[24]; } ab_hub_net_t;
+typedef struct { int valid; int mac_st; int box_st; int mar_st; int cua_st; } ab_hub_env_t; /* 0=off 1=standby 2=online */
+enum {
+    AB_SYNC_CFG   = 1u << 0,
+    AB_SYNC_ALARM = 1u << 1,
+    AB_SYNC_FOCUS = 1u << 2,
+    AB_SYNC_FACE  = 1u << 3,
+    AB_SYNC_PUSH  = 1u << 4,
+};
+typedef struct {
+    uint32_t mask;
+    int bright, vol, sfx, lang_en, gyro, gnav, aod;
+    int al_hh, al_mm, al_on, al_days;
+    int fc_min, fc_on;
+    char face_mode[16];
+} ab_hub_sync_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
@@ -36,6 +53,14 @@ typedef struct {
     int (*ptr_send)(int air, int dx, int dy, int click, int scroll); /* 0.6.4-a/b: Trackpad (@ms) -> Mac */
     int (*pres_send)(const char *action); /* 0.6.4-b: Presentation (@pres a=next|prev|black|esc) -> Mac */
     int (*laser_send)(int on, int dx, int dy); /* 0.6.4-b: Tactile red laser dot (@laser on=1|0 dx=.. dy=..) -> Mac */
+    int (*net_poll)(ab_hub_net_t *out);   /* 0.6.5-a: Tailscale (@net) snapshot; returns 1 if changed */
+    int (*net_req)(void);                 /* 0.6.5-a: ask Mac to refresh Tailscale status (@net_req) */
+    int (*env_poll)(ab_hub_env_t *out);   /* 0.6.5-a: AI Environments (@env) snapshot; returns 1 if changed */
+    int (*env_sel_send)(const char *id);  /* 0.6.5-a: notify Mac of selected AI env (@env_sel) */
+    int (*sync_poll)(ab_hub_sync_t *out); /* 0.6.5-a, UI thread: polls pending @cfg_set/@alarm_set/@focus/@face/push */
+    void (*cfg_report)(int b, int v, int sfx, int lang_en, int gyro, int gnav, int aod, int su_kb, int st_kb);
+    void (*alarm_report)(int hh, int mm, int on, int days_mask);
+    void (*focus_report)(int mins, int active);
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

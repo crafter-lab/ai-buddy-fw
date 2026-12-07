@@ -520,6 +520,19 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     let ms = if view.muted { "1" } else { "0" };
                     let _ = hub.link.lock().unwrap().send("ctlstate", &[("bright", &bs), ("vol", &vs), ("mute", ms)]);
                 }
+                // 0.6.5-a: push real Tailscale (@net) and AI Environments (@env) on a background thread.
+                {
+                    let app_bg = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(450));
+                        if let Some(lnk) = app_bg.try_state::<crate::link::LinkState>() {
+                            let _ = crate::tailscale::push_to_device(&app_bg, &lnk);
+                            if let Some(envs) = app_bg.try_state::<crate::ai_envs::AiEnvsState>() {
+                                let _ = crate::ai_envs::check_and_push(&app_bg, &envs, &lnk);
+                            }
+                        }
+                    });
+                }
                 status_dirty = true;
                 json!({"kind": "session", "up": true})
             }
@@ -606,6 +619,13 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     if let Some(lz) = app.try_state::<crate::laser::LaserState>() {
                         crate::laser::handle_laser_msg(app, &lz, &kv);
                     }
+                } else if ty == "net_req" {
+                    let app_bg = app.clone();
+                    std::thread::spawn(move || {
+                        if let Some(lnk) = app_bg.try_state::<crate::link::LinkState>() {
+                            let _ = crate::tailscale::push_to_device(&app_bg, &lnk);
+                        }
+                    });
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {

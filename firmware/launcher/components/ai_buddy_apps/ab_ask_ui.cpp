@@ -15,6 +15,10 @@
 #include "ab_i18n.hpp"
 #include "ab_system.hpp"
 #include "ab_energy.hpp"
+#include "ab_lockface.h"
+#include "ab_alarm_ui.hpp"
+#include "ab_focus_ui.hpp"
+#include "ab_escuchar_store.h"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
@@ -156,6 +160,60 @@ static void tick(lv_timer_t *)
         const int f = ops->ask_poll(&a);
         if (f == AB_HUB_ASK_NEW) { show(a); }
         else if (f == AB_HUB_ASK_CANCEL && s_live && !strcmp(a.id, s_cur.id)) { s_live = false; finish(CANCELLED); ESP_UTILS_LOGI("ask: withdrawn by the Mac"); }
+    }
+    /* 0.6.5-a: apply remote Mac config / alarm / focus / context face updates on the LVGL UI thread */
+    if (ops && ops->sync_poll) {
+        ab_hub_sync_t sy;
+        if (ops->sync_poll(&sy)) {
+            if (sy.mask & AB_SYNC_FACE) {
+                ab_mood_t m = AB_MOOD_SOFT;
+                if (!strcmp(sy.face_mode, "agents")) m = AB_MOOD_FOCUSED;
+                else if (!strcmp(sy.face_mode, "media")) m = AB_MOOD_HAPPY;
+                else if (!strcmp(sy.face_mode, "call")) m = AB_MOOD_LISTENING;
+                else if (!strcmp(sy.face_mode, "focus")) m = AB_MOOD_ANGRY;
+                ab_lockface_set_mood(m);
+            }
+            if (sy.mask & AB_SYNC_CFG) {
+                if (sy.bright >= 10 && sy.bright <= 100) sys::set_brightness(sy.bright);
+                if (sy.vol >= 0 && sy.vol <= 100) sys::set_volume(sy.vol);
+                if (sy.sfx >= 0) sys::set_sfx_on(sy.sfx != 0);
+                if (sy.lang_en >= 0) set_language(sy.lang_en ? LANG_EN : LANG_ES);
+                if (sy.gyro >= 0) sys::set_gyro_enabled(sy.gyro != 0);
+#if AB_V6_FLOW
+                if (sy.gnav >= 0) sys::set_gyro_nav(sy.gnav != 0);
+#endif
+                if (sy.aod >= 0) sys::set_lock_aod(sy.aod != 0);
+            }
+            if (sy.mask & AB_SYNC_ALARM) {
+                alarm::apply_remote(sy.al_hh, sy.al_mm, sy.al_on != 0, sy.al_days);
+            }
+            if (sy.mask & AB_SYNC_FOCUS) {
+                focus::apply_remote(sy.fc_min, sy.fc_on != 0);
+            }
+            if ((sy.mask & (AB_SYNC_CFG | AB_SYNC_PUSH)) && ops->cfg_report) {
+                ab_esc_store_stats_t es = {};
+                ab_escuchar_store_stats(&es);
+                const int su = (int)(es.fs_used / 1024u);
+                const int st = (int)(es.fs_total > 0 ? es.fs_total / 1024u : 16384u);
+                int gnav = 0;
+#if AB_V6_FLOW
+                gnav = sys::gyro_nav() ? 1 : 0;
+#endif
+                ops->cfg_report(sys::brightness(), sys::volume(), sys::sfx_on() ? 1 : 0,
+                                language() == LANG_EN ? 1 : 0, sys::gyro_enabled() ? 1 : 0,
+                                gnav, sys::lock_aod() ? 1 : 0, su, st);
+            }
+            if ((sy.mask & (AB_SYNC_ALARM | AB_SYNC_PUSH)) && ops->alarm_report) {
+                int hh = 7, mm = 0, dm = 0x3E; bool on = false;
+                alarm::get_state(&hh, &mm, &on, &dm);
+                ops->alarm_report(hh, mm, on ? 1 : 0, dm);
+            }
+            if ((sy.mask & (AB_SYNC_FOCUS | AB_SYNC_PUSH)) && ops->focus_report) {
+                int fm = 25; bool act = false;
+                focus::get_state(&fm, &act);
+                ops->focus_report(fm, act ? 1 : 0);
+            }
+        }
     }
     if (!visible()) { return; }
     lv_obj_move_foreground(s_root);

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
@@ -52,8 +52,14 @@ struct RxStats {
     last_mode: String,
     blocked_by_ax: bool,
     last_emit: Instant,
+}
+
+struct SmoothBuf {
+    pending_x: f64,
+    pending_y: f64,
     rem_x: f64,
     rem_y: f64,
+    glide: f64,
 }
 
 pub struct PointerHub {
@@ -61,6 +67,7 @@ pub struct PointerHub {
     mic_muted: Mutex<bool>,
     prev_input_vol: Mutex<u8>,
     stats: Mutex<RxStats>,
+    smooth: Arc<(Mutex<SmoothBuf>, Condvar)>,
 }
 
 pub type PointerState = Arc<PointerHub>;
@@ -397,8 +404,54 @@ pub fn current_cursor_location() -> Option<(f64, f64)> {
 }
 
 pub fn new_state() -> PointerState {
+    let settings = load_settings();
+    let smooth = Arc::new((
+        Mutex::new(SmoothBuf {
+            pending_x: 0.0,
+            pending_y: 0.0,
+            rem_x: 0.0,
+            rem_y: 0.0,
+            glide: settings.glide as f64,
+        }),
+        Condvar::new(),
+    ));
+    let smooth_bg = Arc::clone(&smooth);
+    // 120 Hz micro-interpolator worker: spreads 35-55 Hz BLE @ms deltas across smooth 8 ms steps
+    // and sleeps on Condvar with 0 % CPU when the cursor is idle.
+    std::thread::spawn(move || {
+        let (mx, cv) = &*smooth_bg;
+        loop {
+            let (ix, iy) = {
+                let mut g = mx.lock().unwrap();
+                while g.pending_x.abs() < 0.15 && g.pending_y.abs() < 0.15 {
+                    g.pending_x = 0.0;
+                    g.pending_y = 0.0;
+                    g = cv.wait(g).unwrap();
+                }
+                // Higher glide -> gentler exponential decay (more silky inertia); 0 -> snappy 3-frame settle.
+                let alpha = (0.48 - g.glide.clamp(0.0, 1.0) * 0.24).clamp(0.20, 0.55);
+                let step_x = g.pending_x * alpha;
+                let step_y = g.pending_y * alpha;
+                g.pending_x -= step_x;
+                g.pending_y -= step_y;
+                if g.pending_x.abs() < 0.12 { g.pending_x = 0.0; }
+                if g.pending_y.abs() < 0.12 { g.pending_y = 0.0; }
+                let fx = step_x + g.rem_x;
+                let fy = step_y + g.rem_y;
+                let ix = fx.trunc();
+                let iy = fy.trunc();
+                g.rem_x = fx - ix;
+                g.rem_y = fy - iy;
+                (ix, iy)
+            };
+            if ix != 0.0 || iy != 0.0 {
+                let _ = macos_ptr::apply_mouse(ix, iy, 0, 0);
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    });
     Arc::new(PointerHub {
-        settings: Mutex::new(load_settings()),
+        settings: Mutex::new(settings),
         mic_muted: Mutex::new(false),
         prev_input_vol: Mutex::new(60),
         stats: Mutex::new(RxStats {
@@ -406,9 +459,8 @@ pub fn new_state() -> PointerState {
             last_mode: String::new(),
             blocked_by_ax: false,
             last_emit: Instant::now() - Duration::from_secs(10),
-            rem_x: 0.0,
-            rem_y: 0.0,
         }),
+        smooth,
     })
 }
 
@@ -446,19 +498,28 @@ pub fn handle_pointer_msg(app: &AppHandle, hub: &PointerHub, ty: &str, kv: &[(St
     // Ergonomic precision-to-flick curve: slow finger drags stay 1:1 crisp, fast swipes span the screen.
     let norm = (mag / 10.0).min(3.5);
     let gain = speed * (0.85 + accel * 1.45 * norm.powf(1.25));
-    let (dx, dy) = {
-        let mut st = hub.stats.lock().unwrap();
-        let fx = raw_dx * gain + st.rem_x;
-        let fy = raw_dy * gain + st.rem_y;
-        let ix = fx.trunc();
-        let iy = fy.trunc();
-        st.rem_x = fx - ix;
-        st.rem_y = fy - iy;
-        (ix, iy)
-    };
+    let dx = raw_dx * gain;
+    let dy = raw_dy * gain;
     let click = kv.iter().find(|(a, _)| a == "c").and_then(|(_, v)| v.parse::<u8>().ok()).unwrap_or(0);
     let scroll = (get_f("sc") * (settings.scroll_speed as f64)).round() as i32;
-    let applied = macos_ptr::apply_mouse(dx, dy, click, scroll);
+    let trusted = macos_ptr::is_accessibility_trusted();
+    let applied = if !trusted {
+        false
+    } else {
+        if dx.abs() > 0.01 || dy.abs() > 0.01 {
+            let (mx, cv) = &*hub.smooth;
+            let mut g = mx.lock().unwrap();
+            g.glide = settings.glide as f64;
+            g.pending_x = (g.pending_x + dx).clamp(-420.0, 420.0);
+            g.pending_y = (g.pending_y + dy).clamp(-420.0, 420.0);
+            cv.notify_one();
+        }
+        if click != 0 || scroll != 0 {
+            macos_ptr::apply_mouse(0.0, 0.0, click, scroll)
+        } else {
+            true
+        }
+    };
     let should_emit = {
         let mut st = hub.stats.lock().unwrap();
         let prev_blocked = st.blocked_by_ax;

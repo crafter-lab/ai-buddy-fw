@@ -32,6 +32,12 @@ static ab_hub_ask_t s_ask_box; static volatile int s_ask_flag;
 /* 0.6.3-a: Mac brightness/volume/mute state received via @ctlstate (protected by s_ask_mux) */
 static ab_hub_ctl_t s_ctl_box = {72, 44, 0, 0};
 static volatile int s_ctl_dirty;
+/* 0.6.5-a: Tailscale (@net), AI Envs (@env), and remote Config/Alarm/Focus/Context sync */
+static ab_hub_net_t s_net_box;
+static volatile int s_net_dirty;
+static ab_hub_env_t s_env_box = {0, 2, 0, 1, 0};
+static volatile int s_env_dirty;
+static ab_hub_sync_t s_sync_box;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -74,7 +80,14 @@ static void cb_event(void *u, ab_link_ev_t ev)
     case AB_EV_PAIR_SAS: s_ev = AB_HUB_SAS; ESP_LOGI(TAG, "pairing: step 3 numbers ready (pair3 received, pair4 sent), waiting for the dial"); break;
     case AB_EV_PAIRED: s_ev = AB_HUB_PAIRED; ESP_LOGI(TAG, "pairing: step 5 paired (numbers matched, key derived, pair5 sent)"); break;
     case AB_EV_PAIR_FAILED: s_ev = AB_HUB_FAILED; ESP_LOGW(TAG, "pairing: failed (wrong numbers or bad message)"); break;
-    case AB_EV_SESSION_UP: s_ev = AB_HUB_SESSION; s_need_state = 1; ESP_LOGI(TAG, "session up"); break;
+    case AB_EV_SESSION_UP:
+        s_ev = AB_HUB_SESSION;
+        s_need_state = 1;
+        portENTER_CRITICAL(&s_ask_mux);
+        s_sync_box.mask |= AB_SYNC_PUSH;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "session up");
+        break;
     case AB_EV_AUTH_FAILED: s_ev = AB_HUB_LINKED; ESP_LOGW(TAG, "session: auth failed"); break;
     default: break;
     }
@@ -115,6 +128,95 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         s_ctl_dirty = 1;
         portEXIT_CRITICAL(&s_ask_mux);
         ESP_LOGI(TAG, "ctlstate rx bright=%d vol=%d mute=%d", s_ctl_box.bright, s_ctl_box.vol, s_ctl_box.muted);
+        return;
+    }
+    if (!strcmp(type, "net")) {   /* 0.6.5-a: Tailscale status summary from Mac (#83) */
+        const char *ts = ab_kv_get(kv, n, "ts");
+        const char *pr = ab_kv_get(kv, n, "peers");
+        const char *tt = ab_kv_get(kv, n, "tot");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_net_box.valid = 1;
+        s_net_box.ts_on = (ts && !strcmp(ts, "on")) ? 1 : 0;
+        s_net_box.peers = pr ? atoi(pr) : 0;
+        s_net_box.tot = tt ? atoi(tt) : s_net_box.peers;
+        copy_kv(s_net_box.host, sizeof s_net_box.host, kv, n, "host");
+        copy_kv(s_net_box.ip, sizeof s_net_box.ip, kv, n, "ip");
+        s_net_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "net rx ts=%d peers=%d/%d", s_net_box.ts_on, s_net_box.peers, s_net_box.tot);
+        return;
+    }
+    if (!strcmp(type, "env")) {   /* 0.6.5-a: AI Environments status summary from Mac (#24) */
+        const char *sm = ab_kv_get(kv, n, "mac");
+        const char *sb = ab_kv_get(kv, n, "box");
+        const char *sr = ab_kv_get(kv, n, "mar");
+        const char *sc = ab_kv_get(kv, n, "cua");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_env_box.valid = 1;
+        s_env_box.mac_st = (sm && !strcmp(sm, "on")) ? 2 : (sm && !strcmp(sm, "st")) ? 1 : 0;
+        s_env_box.box_st = (sb && !strcmp(sb, "on")) ? 2 : (sb && !strcmp(sb, "st")) ? 1 : 0;
+        s_env_box.mar_st = (sr && !strcmp(sr, "on")) ? 2 : (sr && !strcmp(sr, "st")) ? 1 : 0;
+        s_env_box.cua_st = (sc && !strcmp(sc, "on")) ? 2 : (sc && !strcmp(sc, "st")) ? 1 : 0;
+        s_env_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "env rx mac=%d box=%d mar=%d cua=%d", s_env_box.mac_st, s_env_box.box_st, s_env_box.mar_st, s_env_box.cua_st);
+        return;
+    }
+    if (!strcmp(type, "face")) {   /* 0.6.5-a: Context Layer face mood from Mac (#73) */
+        portENTER_CRITICAL(&s_ask_mux);
+        copy_kv(s_sync_box.face_mode, sizeof s_sync_box.face_mode, kv, n, "m");
+        s_sync_box.mask |= AB_SYNC_FACE;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "face rx m=%s", s_sync_box.face_mode);
+        return;
+    }
+    if (!strcmp(type, "cfg_set")) {   /* 0.6.5-a: Remote device settings from Mac */
+        const char *sb = ab_kv_get(kv, n, "b"), *sv = ab_kv_get(kv, n, "v");
+        const char *ss = ab_kv_get(kv, n, "sfx"), *sl = ab_kv_get(kv, n, "lang");
+        const char *sg = ab_kv_get(kv, n, "gyro"), *sn = ab_kv_get(kv, n, "gnav"), *sa = ab_kv_get(kv, n, "aod");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_sync_box.bright = sb ? atoi(sb) : -1;
+        s_sync_box.vol = sv ? atoi(sv) : -1;
+        s_sync_box.sfx = ss ? (atoi(ss) ? 1 : 0) : -1;
+        s_sync_box.lang_en = sl ? (!strcmp(sl, "EN") ? 1 : 0) : -1;
+        s_sync_box.gyro = sg ? (atoi(sg) ? 1 : 0) : -1;
+        s_sync_box.gnav = sn ? (atoi(sn) ? 1 : 0) : -1;
+        s_sync_box.aod = sa ? (atoi(sa) ? 1 : 0) : -1;
+        s_sync_box.mask |= AB_SYNC_CFG;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "cfg_set rx b=%d v=%d", s_sync_box.bright, s_sync_box.vol);
+        return;
+    }
+    if (!strcmp(type, "alarm_set")) {   /* 0.6.5-a: Remote local alarm (#71) */
+        const char *hm = ab_kv_get(kv, n, "hm"), *on = ab_kv_get(kv, n, "on"), *days = ab_kv_get(kv, n, "days");
+        int hh = -1, mm = -1, dm = 0;
+        if (hm && strlen(hm) == 5 && hm[2] == ':') { hh = atoi(hm); mm = atoi(hm + 3); }
+        if (days && days[0]) {
+            if (strchr(days, 'D') || strchr(days, 'd')) dm |= (1 << 0);
+            if (strchr(days, 'L') || strchr(days, 'l')) dm |= (1 << 1);
+            if (strchr(days, 'M')) dm |= (1 << 2);
+            if (strchr(days, 'X') || strchr(days, 'x')) dm |= (1 << 3);
+            if (strchr(days, 'J') || strchr(days, 'j')) dm |= (1 << 4);
+            if (strchr(days, 'V') || strchr(days, 'v')) dm |= (1 << 5);
+            if (strchr(days, 'S') || strchr(days, 's')) dm |= (1 << 6);
+        }
+        portENTER_CRITICAL(&s_ask_mux);
+        s_sync_box.al_hh = hh; s_sync_box.al_mm = mm;
+        s_sync_box.al_on = on ? (atoi(on) ? 1 : 0) : 0;
+        s_sync_box.al_days = dm;
+        s_sync_box.mask |= AB_SYNC_ALARM;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "alarm_set rx %02d:%02d on=%d", hh, mm, s_sync_box.al_on);
+        return;
+    }
+    if (!strcmp(type, "focus")) {   /* 0.6.5-a: Remote Focus timer (#66) */
+        const char *sm = ab_kv_get(kv, n, "m"), *on = ab_kv_get(kv, n, "on");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_sync_box.fc_min = sm ? atoi(sm) : 25;
+        s_sync_box.fc_on = on ? (atoi(on) ? 1 : 0) : 0;
+        s_sync_box.mask |= AB_SYNC_FOCUS;
+        portEXIT_CRITICAL(&s_ask_mux);
+        ESP_LOGI(TAG, "focus rx m=%d on=%d", s_sync_box.fc_min, s_sync_box.fc_on);
         return;
     }
     if (!strcmp(type, "rc")) {   /* Control from the Mac: k = up..play_pause, optional t = target id */
@@ -289,6 +391,95 @@ static int op_laser_send(int on, int dx, int dy)
     xSemaphoreGive(s_mx);
     return r == 0 ? 1 : 0;
 }
+/* 0.6.5-a: Tailscale (@net), AI Envs (@env), and Config/Alarm/Focus sync ops. */
+static int op_net_poll(ab_hub_net_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int d = s_net_dirty;
+    if (out) { *out = s_net_box; }
+    s_net_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return d;
+}
+static int op_net_req(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "net_req", "q", "1", NULL) : -1;
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
+static int op_env_poll(ab_hub_env_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const int d = s_env_dirty;
+    if (out) { *out = s_env_box; }
+    s_env_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return d;
+}
+static int op_env_sel_send(const char *id)
+{
+    if (!id || !id[0]) { return 0; }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "env_sel", "id", id, NULL) : -1;
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
+static int op_sync_poll(ab_hub_sync_t *out)
+{
+    portENTER_CRITICAL(&s_ask_mux);
+    const uint32_t m = s_sync_box.mask;
+    if (m && out) { *out = s_sync_box; }
+    s_sync_box.mask = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return m != 0 ? 1 : 0;
+}
+static void op_cfg_report(int b, int v, int sfx, int lang_en, int gyro, int gnav, int aod, int su_kb, int st_kb)
+{
+    char sb[8], sv[8], ssu[12], sst[12];
+    snprintf(sb, sizeof sb, "%d", b);
+    snprintf(sv, sizeof sv, "%d", v);
+    snprintf(ssu, sizeof ssu, "%d", su_kb);
+    snprintf(sst, sizeof sst, "%d", st_kb);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (ab_link_session_up(&s_l)) {
+        ab_link_send(&s_l, "cfg_state", "b", sb, "v", sv, "sfx", sfx ? "1" : "0",
+                     "lang", lang_en ? "EN" : "ES", "gyro", gyro ? "1" : "0",
+                     "gnav", gnav ? "1" : "0", "aod", aod ? "1" : "0",
+                     "su", ssu, "st", sst, NULL);
+    }
+    xSemaphoreGive(s_mx);
+}
+static void op_alarm_report(int hh, int mm, int on, int days_mask)
+{
+    char hm[8], ds[16];
+    snprintf(hm, sizeof hm, "%02d:%02d", hh % 24, mm % 60);
+    size_t n = 0;
+    static const char kD[7] = {'D', 'L', 'M', 'X', 'J', 'V', 'S'};
+    for (int i = 1; i <= 7; i++) {
+        const int bit = i % 7;
+        if (days_mask & (1 << bit)) {
+            if (n && n < sizeof ds - 2) { ds[n++] = ','; }
+            if (n < sizeof ds - 1) { ds[n++] = kD[bit]; }
+        }
+    }
+    ds[n] = 0;
+    if (!ds[0]) { snprintf(ds, sizeof ds, "L,M,X,J,V"); }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (ab_link_session_up(&s_l)) {
+        ab_link_send(&s_l, "alarm_state", "hm", hm, "on", on ? "1" : "0", "days", ds, NULL);
+    }
+    xSemaphoreGive(s_mx);
+}
+static void op_focus_report(int mins, int active)
+{
+    char sm[8]; snprintf(sm, sizeof sm, "%d", mins);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (ab_link_session_up(&s_l)) {
+        ab_link_send(&s_l, "focus", "m", sm, "on", active ? "1" : "0", NULL);
+    }
+    xSemaphoreGive(s_mx);
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -360,13 +551,15 @@ void ab_hub_register(void)
     static const ab_hub_ops_t kOps = {
         op_pair_mode, op_dial, op_state, op_pin, op_paired,
         op_ask_poll, op_answer, op_ctl_send, op_ctl_poll, op_ptr_send,
-        op_pres_send, op_laser_send
+        op_pres_send, op_laser_send,
+        op_net_poll, op_net_req, op_env_poll, op_env_sel_send,
+        op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report
     };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.4-b", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.5-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

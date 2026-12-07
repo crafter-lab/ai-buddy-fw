@@ -419,6 +419,24 @@ void sim_view(int view)
     if (view == V_SNOOZE && s_snooze_left_ms < 0) { s_snooze_left_ms = kSnoozeS * 1000LL; s_snooze_hm = (s_hm + 5) % (24 * 60); }
     show(view);
 }
+void apply_remote(int hh, int mm, bool on, int days_mask)
+{
+    load();
+    if (hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { s_hm = hh * 60 + mm; }
+    s_on = on;
+    if (days_mask > 0 && days_mask < 0x80) { s_days = days_mask; }
+    s_last_fire = -1;
+    save();
+    if (visible()) { paint(); }
+}
+void get_state(int *hh, int *mm, bool *on, int *days_mask)
+{
+    load();
+    if (hh) { *hh = (s_hm / 60) % 24; }
+    if (mm) { *mm = s_hm % 60; }
+    if (on) { *on = s_on; }
+    if (days_mask) { *days_mask = s_days; }
+}
 void sim_set(int hh, int mm, bool on) { load(); s_hm = hh * 60 + mm; s_on = on; s_last_fire = -1; save(); if (visible()) { paint(); } }
 void sim_check(int hh, int mm, int wday) { load(); check_at(hh, mm, wday, 0); }
 void sim_snooze_elapse(int s) { if (s_snooze_left_ms >= 0) { check_at(-1, -1, 0, s * 1000); } }

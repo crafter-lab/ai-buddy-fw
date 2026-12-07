@@ -17,6 +17,9 @@ bool quick_info(int *st, uint32_t *left_ms, uint32_t *total_ms);
 void quick_toggle();          /* idle: start the set time, running / paused: pause / resume, done: back to idle */
 void on_boot();               /* BOOT short while visible */
 void on_gesture(int dx, int dy, int dt_ms);
+/* 0.6.5-a: bidirectional Hub sync (@focus) */
+void apply_remote(int mins, bool active);
+void get_state(int *mins, bool *active);
 /* QEMU scenario helpers */
 void sim_minutes(int m);      /* Focus: set the duration on the set-up page */
 void sim_start();             /* Empezar */

@@ -89,11 +89,10 @@ pub fn ai_envs_get(st: State<'_, AiEnvsState>) -> Vec<AiEnvEntry> {
     st.lock().unwrap().clone()
 }
 
-#[tauri::command]
-pub fn ai_envs_check(
-    app: AppHandle,
-    st: State<'_, AiEnvsState>,
-    link: State<'_, crate::link::LinkState>,
+pub fn check_and_push(
+    app: &AppHandle,
+    st: &AiEnvsState,
+    link: &crate::link::LinkState,
 ) -> Vec<AiEnvEntry> {
     let ts = crate::tailscale::query_local();
     let list = {
@@ -101,11 +100,40 @@ pub fn ai_envs_check(
         probe_all(&mut g, ts.running);
         g.clone()
     };
-    if crate::link::session_is_up(&link) {
+    if crate::link::session_is_up(link) {
+        let code = |id: &str| -> &str {
+            match list.iter().find(|e| e.id == id).map(|e| e.status.as_str()) {
+                Some("online") => "on",
+                Some("standby") => "st",
+                _ => "off",
+            }
+        };
         let up_count = list.iter().filter(|e| e.status == "online").count().to_string();
-        let _ = crate::link::send_msg(&app, &link, "env", &[("up", &up_count), ("n", &list.len().to_string())]);
+        let n_str = list.len().to_string();
+        let _ = crate::link::send_msg(
+            app,
+            link,
+            "env",
+            &[
+                ("up", &up_count),
+                ("n", &n_str),
+                ("mac", code("mac_local")),
+                ("box", code("box_linux")),
+                ("mar", code("maritime")),
+                ("cua", "off"),
+            ],
+        );
     }
     list
+}
+
+#[tauri::command]
+pub fn ai_envs_check(
+    app: AppHandle,
+    st: State<'_, AiEnvsState>,
+    link: State<'_, crate::link::LinkState>,
+) -> Vec<AiEnvEntry> {
+    check_and_push(&app, &st, &link)
 }
 
 #[cfg(test)]

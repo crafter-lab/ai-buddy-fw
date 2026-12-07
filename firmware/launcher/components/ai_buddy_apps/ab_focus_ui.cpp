@@ -457,6 +457,25 @@ void quick_toggle()
 
 void on_boot() { if (s_st == RUN || s_st == PAUSE) { toggle_pause(); } else if (s_st == SET) { start(); } }
 
+void apply_remote(int mins, bool active)
+{
+    if (mins >= 1 && mins <= 60) { s_min_focus = mins; }
+    s_mode = FOCUS;
+    if (active) {
+        if (s_st != RUN) { start(); }
+    } else if (s_st == RUN || s_st == PAUSE || s_st == DONE) {
+        s_st = SET; s_acc_ms = 0;
+        if (visible()) { paint(); }
+    } else if (visible()) {
+        paint();
+    }
+}
+void get_state(int *mins, bool *active)
+{
+    if (mins) { *mins = s_min_focus; }
+    if (active) { *active = (s_mode == FOCUS && s_st == RUN); }
+}
+
 void sim_minutes(int m) { if (s_mode == FOCUS) { s_min_focus = m; } else { s_min_breath = m; } paint(); }
 void sim_start() { if (s_st == SET) { start(); } }
 void sim_skip(uint32_t ms)

@@ -67,14 +67,14 @@ static const Stop kFocus[] = {
 static const Stop kClocks[] = {   /* 0.5.9-e (#71): Reloj opens a sub-menu, the clock view and the local alarm */
     {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK_VIEW}, {T_R_ALARM, AB_GLYPH_CLOCK, A_ALARM},
 };
-static const Stop kDesktop[] = {   /* 0.6.4-b: separated Brillo, Volumen, Trackpad, Presentación (1 app = 1 stop) */
+static const Stop kDesktop[] = {   /* 0.6.5-a: Control remoto right after Presentación (Ignacio 20:35) */
     {T_R_SIN_HUB, AB_GLYPH_HUB, A_DESK}, {T_R_PAIR_MAC, AB_GLYPH_PAIR, A_DESK},
     {T_R_BRIGHT_MAC, AB_GLYPH_GAUGE, A_DESK}, {T_R_VOL_MAC, AB_GLYPH_MUSIC, A_DESK},
     {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_DESK}, {T_R_PRESENT, AB_GLYPH_FOCUS, A_DESK},
+    {T_R_MANDO, AB_GLYPH_TRACKPAD, A_MANDO},   /* Control remoto (BLE HID) */
     {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_DESK}, {T_R_TERMINAL, AB_GLYPH_TERMINAL, A_DESK},
     {T_R_READER, AB_GLYPH_BOOK, A_DESK}, {T_R_BEEPER, AB_GLYPH_CHAT, A_DESK},
     {T_R_HOME, AB_GLYPH_HOME, A_DESK}, {T_R_ENVIRON, AB_GLYPH_CHIP, A_DESK},
-    {T_R_MANDO, AB_GLYPH_TRACKPAD, A_MANDO},   /* Control remoto (BLE HID) */
 };
 static const Stop kMcp[] = {
     {T_R_MARITIME, AB_GLYPH_MCP, A_SOON}, {T_R_COMPOSIO, AB_GLYPH_COMPOSIO, A_SOON}, {T_R_GWS, AB_GLYPH_MCP, A_SOON},
@@ -763,9 +763,10 @@ void open()
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
         const int i = index();
-        const bool live = i <= 6;   /* Sin hub, Emparejar, Brillo, Volumen, Trackpad, Presentación, Tailscale */
+        const int di = i > 6 ? i - 1 : i;   /* index 6 in kDesktop is Control remoto (A_MANDO) */
+        const bool live = (di <= 6 || di == 11);   /* Sin hub, Emparejar, Brillo, Vol, Trackpad, Presentación, Tailscale, Entornos IA */
         ab_sfx_play(live ? AB_SFX_CONFIRM : AB_SFX_ERROR);
-        desk::open(i);
+        desk::open(di);
         break;
     }
     case A_FOCUS_TIMER: ab_sfx_play(AB_SFX_APP_FOCUS); focus::open(focus::FOCUS); break;

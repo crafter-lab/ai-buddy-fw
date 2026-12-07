@@ -14,6 +14,7 @@
 #include "ab_i18n.hpp"
 #include "ab_hub_hook.h"
 #include "ab_imu.h"
+#include "ab_system.hpp"
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
@@ -57,6 +58,17 @@ static lv_point_t s_trk_last = {0, 0};
 static int s_trk_acc_x, s_trk_acc_y;
 static uint32_t s_trk_sent_ms, s_pres_sec, s_pres_tick_ms;
 static bool s_pres_laser, s_pres_run, s_laser_down;
+/* 0.6.5-a: real Tailscale (@net) & AI Environments (@env + persisted selection) */
+static ab_hub_net_t s_net_cur;
+static ab_hub_env_t s_env_cur = {0, 2, 0, 1, 0};
+static int s_env_sel = -1;
+static void load_env_sel()
+{
+    if (s_env_sel < 0) {
+        const int v = (int)sys::ext_int("ai_env", 0);
+        s_env_sel = (v >= 0 && v < 4) ? v : 0;
+    }
+}
 
 static void move_glow(int x, int y, bool red)
 {
@@ -405,28 +417,41 @@ static void paint_example()
         break;
     }
     case S_ENV: {
-        hdr2(L("ENTORNOS IA", "AI ENVIRONMENTS"), tr(T_R_SOON), kTeal);
+        load_env_sel();
+        const bool live = s_hub_ops && s_env_cur.valid;
+        hdr2(L("ENTORNOS IA", "AI ENVIRONMENTS"),
+             live ? L("Mac conectado \xC2\xB7 toca para elegir", "Mac connected \xC2\xB7 tap to pick") : tr(T_R_SOON),
+             live ? kGreen : kTeal);
         const char *kN[4] = {"Mac local", "box-linux", "Maritime", "Cua (VM)"};
-        const char *kS[4] = {L("activo", "active"), L("en l\xC3\xAD" "nea", "online"), L("listo", "ready"), L("apagada", "off")};
-        const uint32_t kD[4] = {kGreen, 0x60A5FA, kGreen, 0x4B5563}, kSc[4] = {kGreen, 0x60A5FA, kGreen, 0x6B7280};
+        const int st[4] = {
+            live ? s_env_cur.mac_st : 2,
+            live ? s_env_cur.box_st : 2,
+            live ? s_env_cur.mar_st : 1,
+            live ? s_env_cur.cua_st : 0
+        };
         for (int i = 0; i < 4; i++) {
-            lv_obj_t *r = xbox(0, 128 + i * 48, 290, 40, 0x141A24, 0, 10);
+            const bool sel = (i == s_env_sel);
+            const uint32_t dc = st[i] == 2 ? kGreen : st[i] == 1 ? 0x60A5FA : 0x4B5563;
+            const char *sl = st[i] == 2 ? L("en l\xC3\xAD" "nea", "online")
+                           : st[i] == 1 ? L("listo", "standby")
+                                        : L("apagada", "off");
+            lv_obj_t *r = xbox(0, 128 + i * 48, 290, 40, sel ? 0x0F2A22 : 0x141A24, sel ? kTeal : 0, 10);
             lv_obj_t *dt = lv_obj_create(r); lv_obj_remove_style_all(dt); lv_obj_set_size(dt, 10, 10); lv_obj_align(dt, LV_ALIGN_LEFT_MID, 14, 0);
-            lv_obj_set_style_radius(dt, 5, 0); lv_obj_set_style_bg_color(dt, lv_color_hex(kD[i]), 0); lv_obj_set_style_bg_opa(dt, LV_OPA_COVER, 0);
-            in_t(r, &ab_font_hanken_14, i == 3 ? kDim : kText, kN[i], LV_ALIGN_LEFT_MID, 34, 0);
-            in_t(r, &ab_font_hanken_14, kSc[i], kS[i], LV_ALIGN_RIGHT_MID, -14, 0);
+            lv_obj_set_style_radius(dt, 5, 0); lv_obj_set_style_bg_color(dt, lv_color_hex(dc), 0); lv_obj_set_style_bg_opa(dt, LV_OPA_COVER, 0);
+            in_t(r, &ab_font_hanken_14, i == 3 && !sel ? kDim : kText, kN[i], LV_ALIGN_LEFT_MID, 34, 0);
+            in_t(r, &ab_font_hanken_14, sel ? kTeal : dc, sel ? L("activo", "active") : sl, LV_ALIGN_RIGHT_MID, -14, 0);
         }
-        xt(&ab_font_hanken_14, kAmber, L("Cua apagada por defecto \xC2\xB7 Ejemplo", "Cua off by default \xC2\xB7 Example"), 0, 330);
+        xt(&ab_font_hanken_14, kAmber, live ? L("Cua apagada por defecto \xC2\xB7 guardado", "Cua off by default \xC2\xB7 saved") : L("Cua apagada por defecto \xC2\xB7 Ejemplo", "Cua off by default \xC2\xB7 Example"), 0, 330);
         break;
     }
     case S_TSDOWN: {
         lv_obj_t *h = xt(&ab_font_hanken_14, kDim, L("SIN TAILNET", "NO TAILNET"), 0, 112); lv_obj_set_style_text_letter_space(h, 2, 0);
-        xt(&ab_font_hanken_22, kText, L("La caja no responde", "The box does not answer"), 0, 222);
+        xt(&ab_font_hanken_22, kText, s_net_cur.valid ? L("Tailscale desconectado", "Tailscale disconnected") : L("La caja no responde", "The box does not answer"), 0, 222);
         lv_obj_t *sb = xt(&ab_font_hanken_14, kDim, L("agentes en caja esperan\nxiaozhi y Mac siguen", "agents on the box wait\nxiaozhi and the Mac go on"), 0, 258);
         lv_obj_set_style_text_align(sb, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_t *btn = xbox(0, 306, 170, 34, 0x1B2433, 0, 17);
         in_t(btn, &ab_font_hanken_14, kTeal, L("Reintentar ping", "Retry ping"), LV_ALIGN_CENTER, 0, 0);
-        xt(&ab_font_hanken_14, 0x6B7280, L("Ejemplo \xC2\xB7 toca: reintentar", "Example \xC2\xB7 tap: retry"), 0, 356);
+        xt(&ab_font_hanken_14, 0x6B7280, s_hub_ops ? L("toca: actualizar desde el Mac", "tap: refresh from Mac") : L("Ejemplo \xC2\xB7 toca: reintentar", "Example \xC2\xB7 tap: retry"), 0, 356);
         break;
     }
     default: break;
@@ -448,6 +473,26 @@ static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKi
                 s_bright = c.bright; s_vol = c.vol; s_muted = (c.muted != 0);
                 dirty = true;
             }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_HUB) {
+        if (st != s_hub_seen) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_TS || s_scr == S_TSDOWN) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->net_poll) {
+            ab_hub_net_t n = {};
+            if (s_hub_ops->net_poll(&n)) {
+                s_net_cur = n;
+                if (n.valid) { s_scr = n.ts_on ? S_TS : S_TSDOWN; }
+                dirty = true;
+            }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_ENV) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->env_poll) {
+            ab_hub_env_t ev = {};
+            if (s_hub_ops->env_poll(&ev)) { s_env_cur = ev; dirty = true; }
         }
         if (dirty) { s_hub_seen = st; paint(); }
     } else if (s_scr == S_TRACK || s_scr == S_POINT) {
@@ -474,16 +519,21 @@ static void paint()
     lv_obj_set_style_image_recolor_opa(s_glyph, s_scr == S_HUB ? LV_OPA_COVER : LV_OPA_TRANSP, 0);   /* the missing-host monitor is drawn dim, as on the sheet */
     lv_obj_set_style_image_recolor(s_glyph, lv_color_hex(0x6B7280), 0);
     switch (s_scr) {
-    case S_HUB:
+    case S_HUB: {
+        const bool up = s_hub_ops && s_hub_ops->state() == AB_HUB_SESSION;
+        s_hub_seen = s_hub_ops ? s_hub_ops->state() : AB_HUB_OFF;
         ab_glyph_ensure(AB_GLYPH_HUB);
         lv_image_set_src(s_glyph, &ab_glyph[AB_GLYPH_HUB]); lv_image_set_scale(s_glyph, 200);
+        lv_obj_set_style_image_recolor(s_glyph, lv_color_hex(up ? kGreen : 0x6B7280), 0);
         show(s_glyph, true); lv_obj_align(s_glyph, LV_ALIGN_TOP_MID, 0, 104 - 24);
-        put(s_title, tr(T_R_SIN_HUB), 214); lv_obj_set_style_text_color(s_title, lv_color_hex(kText), 0); show(s_title, true);
-        put(s_sub, tr(T_R_HUB_HINT), 262); show(s_sub, true);
-        lv_label_set_text(s_btn_l, tr(T_R_PAIR_MAC)); lv_obj_set_size(s_btn, 210, 46); lv_obj_align(s_btn, LV_ALIGN_TOP_MID, 0, 300);
+        put(s_title, up ? L("Mac conectado", "Mac connected") : tr(T_R_SIN_HUB), 214);
+        lv_obj_set_style_text_color(s_title, lv_color_hex(up ? kGreen : kText), 0); show(s_title, true);
+        put(s_sub, up ? L("BLE cifrado \xC2\xB7 sesi\xC3\xB3n activa", "Encrypted BLE \xC2\xB7 session up") : tr(T_R_HUB_HINT), 262); show(s_sub, true);
+        lv_label_set_text(s_btn_l, up ? L("Cambiar Mac", "Switch Mac") : tr(T_R_PAIR_MAC)); lv_obj_set_size(s_btn, 210, 46); lv_obj_align(s_btn, LV_ALIGN_TOP_MID, 0, 300);
         show(s_btn, true);
-        put(s_foot, tr(T_D_NOHUB_FOOT), 366); show(s_foot, true);
+        put(s_foot, up ? L("desliza abajo para volver", "swipe down to go back") : tr(T_D_NOHUB_FOOT), 366); show(s_foot, true);
         break;
+    }
     case S_PAIR: {
         const int hub_st = s_hub_ops ? s_hub_ops->state() : AB_HUB_OFF;
         const bool show_pin = hub_st == AB_HUB_PIN;   /* macOS asks for the 6-digit PIN: show it big, in the same three boxes */
@@ -543,16 +593,37 @@ static void paint()
         break;
     case S_TS: {
         put(s_hdr, tr(T_D_TS_HDR), 62); show(s_hdr, true);
-        put(s_warn, tr(T_D_EXAMPLE), 90); show(s_warn, true);
-        static const char *kName[3] = {"mi-mac (Ejemplo)", "caja-bot (Ejemplo)", "router-box (Ejemplo)"};
-        const int kSub[3] = {T_D_TS_DIRECT, T_D_TS_DOWN, T_D_TS_DERP};
-        for (int i = 0; i < 3; i++) {
-            lv_obj_align(s_card[i], LV_ALIGN_TOP_MID, 0, 124 + i * 70); show(s_card[i], true);
-            lv_obj_set_style_bg_color(s_dot[i], lv_color_hex(i == 1 ? kRed : kGreen), 0);
-            lv_label_set_text(s_cn[i], kName[i]); lv_label_set_text(s_cs[i], tr(kSub[i]));
+        if (s_hub_ops && s_net_cur.valid) {
+            put(s_warn, s_net_cur.ts_on ? L("Tailnet activa \xC2\xB7 en vivo", "Tailnet active \xC2\xB7 live") : L("Tailscale detenido", "Tailscale stopped"), 90);
+            show(s_warn, true);
+            lv_obj_set_style_text_color(s_warn, lv_color_hex(s_net_cur.ts_on ? kGreen : kAmber), 0);
+            char c0n[32], c0s[32], c1n[32], c1s[32];
+            snprintf(c0n, sizeof c0n, "%s", s_net_cur.host[0] ? s_net_cur.host : "Mac Hub");
+            snprintf(c0s, sizeof c0s, "%s", s_net_cur.ip[0] ? s_net_cur.ip : L("en l\xC3\xAD" "nea", "online"));
+            snprintf(c1n, sizeof c1n, L("Pares en l\xC3\xAD" "nea", "Peers online"));
+            snprintf(c1s, sizeof c1s, "%d / %d", s_net_cur.peers, s_net_cur.tot);
+            const char *kRn[3] = {c0n, c1n, L("Actualizar estado", "Refresh status")};
+            const char *kRs[3] = {c0s, c1s, L("toca para consultar al Mac", "tap to query Mac")};
+            const uint32_t kDc[3] = {s_net_cur.ts_on ? kGreen : kRed, s_net_cur.peers > 0 ? kGreen : kAmber, kTeal};
+            for (int i = 0; i < 3; i++) {
+                lv_obj_align(s_card[i], LV_ALIGN_TOP_MID, 0, 124 + i * 70); show(s_card[i], true);
+                lv_obj_set_style_bg_color(s_dot[i], lv_color_hex(kDc[i]), 0);
+                lv_label_set_text(s_cn[i], kRn[i]); lv_label_set_text(s_cs[i], kRs[i]);
+            }
+            put(s_foot, L("0 llaves en el aparato", "0 keys on device"), 346); show(s_foot, true);
+            put(s_hint, L("desliza abajo para salir", "swipe down to exit"), 376); show(s_hint, true);
+        } else {
+            put(s_warn, tr(T_D_EXAMPLE), 90); show(s_warn, true);
+            static const char *kName[3] = {"mi-mac (Ejemplo)", "caja-bot (Ejemplo)", "router-box (Ejemplo)"};
+            const int kSub[3] = {T_D_TS_DIRECT, T_D_TS_DOWN, T_D_TS_DERP};
+            for (int i = 0; i < 3; i++) {
+                lv_obj_align(s_card[i], LV_ALIGN_TOP_MID, 0, 124 + i * 70); show(s_card[i], true);
+                lv_obj_set_style_bg_color(s_dot[i], lv_color_hex(i == 1 ? kRed : kGreen), 0);
+                lv_label_set_text(s_cn[i], kName[i]); lv_label_set_text(s_cs[i], tr(kSub[i]));
+            }
+            put(s_foot, tr(T_D_TS_FOOT), 346); show(s_foot, true);
+            put(s_hint, tr(T_R_SOON_HINT), 376); show(s_hint, true);
         }
-        put(s_foot, tr(T_D_TS_FOOT), 346); show(s_foot, true);
-        put(s_hint, tr(T_R_SOON_HINT), 376); show(s_hint, true);
         break;
     }
     case S_TRACK: case S_POINT: case S_TERM: case S_READ: case S_CHAT: case S_CHATOK: case S_HOME: case S_HOMEACT: case S_ENV: case S_TSDOWN:
@@ -575,7 +646,7 @@ static void paint()
     }
     }
     if (s_scr != S_SOON) { lv_obj_set_style_text_color(s_sub, lv_color_hex(s_scr == S_PAIR ? kText : kDim), 0); lv_obj_set_style_text_font(s_sub, s_scr == S_PAIR ? &ab_font_hanken_22 : &ab_font_hanken_16, 0); }
-    lv_obj_set_style_text_color(s_warn, lv_color_hex(s_scr == S_TS ? kAmber : kDim), 0);
+    lv_obj_set_style_text_color(s_warn, lv_color_hex(s_scr == S_TS ? (s_hub_ops && s_net_cur.valid && s_net_cur.ts_on ? kGreen : kAmber) : kDim), 0);
     lv_obj_invalidate(s_cv);
 }
 
@@ -633,8 +704,24 @@ static void tap()
         else if (s_hub_ops && s_hub_ops->state() == AB_HUB_SAS && s_hub_ops->dial(s_code[0], s_code[1], s_code[2])) {
             s_cur = 0; ab_sfx_play(AB_SFX_CONFIRM); paint();   /* paired: the status line turns green */
         } else { s_cur = 0; s_code[0] = s_code[1] = s_code[2] = 0; ab_sfx_play(AB_SFX_ERROR); paint(); }   /* no match or no Mac: start over */
+    } else if (s_scr == S_TS && s_hub_ops && s_net_cur.valid) {
+        if (s_p0.y >= 260 && s_p0.y < 330 && s_hub_ops->net_req) { s_hub_ops->net_req(); ab_sfx_play(AB_SFX_CONFIRM); }
     } else if (s_scr == S_TS && s_p0.y >= 186 && s_p0.y < 256) { s_scr = S_TSDOWN; ab_sfx_play(AB_SFX_TICK); paint(); }   /* the box row */
-    else if (s_scr == S_TSDOWN) { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
+    else if (s_scr == S_TSDOWN) {
+        if (s_hub_ops && s_hub_ops->net_req) { s_hub_ops->net_req(); ab_sfx_play(AB_SFX_CONFIRM); }
+        else { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
+    }
+    else if (s_scr == S_ENV && s_p0.y >= 124 && s_p0.y < 320) {
+        const int row = (s_p0.y - 128) / 48;
+        if (row >= 0 && row < 4) {
+            static const char *kIds[4] = {"mac_local", "box_linux", "maritime", "cua"};
+            s_env_sel = row;
+            sys::ext_set_int("ai_env", row);
+            if (s_hub_ops && s_hub_ops->env_sel_send) { s_hub_ops->env_sel_send(kIds[row]); }
+            ab_sfx_play(AB_SFX_CONFIRM);
+            paint();
+        }
+    }
     else if (s_scr == S_TS || s_scr == S_SOON) { ab_sfx_play(AB_SFX_BACK); hide(); }
     else if (s_scr == S_TRACK) {
         if (s_hub_ops && s_hub_ops->ptr_send) {
@@ -749,7 +836,7 @@ static void on_input(lv_event_t *e)
                 move_glow(p.x, p.y, false);
             }
             const uint32_t now = lv_tick_get();
-            if ((now - s_trk_sent_ms) >= 25 && (s_trk_acc_x || s_trk_acc_y)) {
+            if ((now - s_trk_sent_ms) >= 18 && (s_trk_acc_x || s_trk_acc_y)) {
                 s_hub_ops->ptr_send(0, s_trk_acc_x * 2, s_trk_acc_y * 2, 0, 0);
                 s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = now;
             }
@@ -906,12 +993,28 @@ void open(int stop)
         break;
     case 4: s_scr = S_TRACK; break;
     case 5: s_scr = S_POINT; s_pres_laser = false; s_laser_down = false; break;
-    case 6: s_scr = S_TS; break;
+    case 6:
+        s_scr = S_TS;
+        if (s_hub_ops && s_hub_ops->net_poll) {
+            ab_hub_net_t n = {};
+            s_hub_ops->net_poll(&n);
+            if (n.valid) { s_net_cur = n; s_scr = n.ts_on ? S_TS : S_TSDOWN; }
+            else if (s_hub_ops->net_req) { s_hub_ops->net_req(); }
+        }
+        break;
     case 7: s_scr = S_TERM; s_term_off = 0; break;
     case 8: s_scr = S_READ; s_page = 0; break;
     case 9: s_scr = S_CHAT; s_sent = 0; break;
     case 10: s_scr = S_HOME; s_opened = 0; break;
-    case 11: s_scr = S_ENV; break;
+    case 11:
+        s_scr = S_ENV;
+        load_env_sel();
+        if (s_hub_ops && s_hub_ops->env_poll) {
+            ab_hub_env_t ev = {};
+            s_hub_ops->env_poll(&ev);
+            if (ev.valid) { s_env_cur = ev; }
+        }
+        break;
     default: s_scr = S_SOON; break;
     }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
@@ -930,7 +1033,11 @@ static int fk_paired(void) { return 0; }
 /* Host sim only: pretend the hub backend is in link state `st` (ab_hub_state_t) with Bluetooth PIN `pin`, to render those frames. */
 void sim_hub(int st, unsigned pin)
 {
-    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+    static const ab_hub_ops_t kFake = {
+        fk_pm, fk_dial, fk_state, fk_pin, fk_paired,
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
+    };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }
     s_scr = S_PAIR; paint();
