@@ -901,16 +901,32 @@ html[data-vibrancy="true"] .sidebar {
 
 .text-input {
   height: 28px;
-  width: 104px;
-  padding: 0 8px;
+  min-width: 112px;
+  padding: 0 9px;
   border-radius: var(--r-btn);
   border: 1px solid var(--border-control);
   background: var(--bg-inset);
   color: var(--text-1);
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: 12px;
-  letter-spacing: 2px;
   user-select: text;
+  transition: border-color var(--t-fast) var(--ease-std), box-shadow var(--t-fast) var(--ease-std);
+}
+
+.alarm-input,
+#advPinInput {
+  width: 92px;
+  font-family: var(--font-mono);
+  letter-spacing: 2px;
+  text-align: center;
+}
+
+.text-input:focus,
+.qr-input:focus,
+.select-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .modules-wrap {
@@ -1529,6 +1545,58 @@ html[data-vibrancy="true"] .sidebar {
   .puck-bezel {
     align-self: center;
   }
+}
+
+/* ---- 1.1.0 Polish: Crisp native surfaces, terminal card & smooth transitions ---- */
+@keyframes viewFadeIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.view:not(.hidden) {
+  animation: viewFadeIn 140ms var(--ease-std);
+}
+
+.row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+#tunnelTermOut {
+  margin: 0 14px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #0b111a;
+  color: #e5edf7;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 11.5px;
+  line-height: 1.48;
+  min-height: 76px;
+}
+
+.agent-tile {
+  transition: transform var(--t-fast) var(--ease-std), border-color var(--t-fast) var(--ease-std), background var(--t-fast) var(--ease-std);
+}
+
+.agent-tile:hover {
+  transform: translateY(-1px);
+}
+
+.remote-key.key-power:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(239, 68, 68, 0.65);
+}
+
+.content-scroll::-webkit-scrollbar,
+.nav-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.content-scroll::-webkit-scrollbar-thumb,
+.nav-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-3) 34%, transparent);
+  border-radius: 999px;
 }
 
 /* ---- Responsive collapse for mobile / narrow windows (< 680 px) ---- */
