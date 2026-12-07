@@ -8,6 +8,9 @@
 #endif
 #define ESP_UTILS_LOG_TAG "AbUso"
 #include "esp_lib_utils.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 #include "ab_uso_ui.hpp"
 #include "ab_hub_hook.h"
 #include "ab_sfx.h"
@@ -44,7 +47,19 @@ enum View : int { V_TOTAL, V_AGENT, V_PROV, V_PICK, V_DETAIL, V_WARN, V_LIMIT, V
 static lv_obj_t *s_root, *s_x, *s_cv;
 static int s_view = V_TOTAL, s_sel = 0;
 static lv_point_t s_p0; static bool s_drag, s_bezel, s_bezel_moved; static float s_ang_acc, s_ang_last, s_ang_total;
-static ab_hub_uso_t s_uso_cur;
+static ab_hub_uso_t *s_uso_ptr;
+static ab_hub_uso_t *uso_mem()
+{
+    if (!s_uso_ptr) {
+#ifdef ESP_PLATFORM
+        s_uso_ptr = (ab_hub_uso_t *)heap_caps_calloc(1, sizeof(ab_hub_uso_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        s_uso_ptr = (ab_hub_uso_t *)calloc(1, sizeof(ab_hub_uso_t));
+#endif
+    }
+    return s_uso_ptr;
+}
+#define s_uso_cur (*uso_mem())
 static bool s_uso_live_mode;
 static lv_timer_t *s_uso_tmr;
 

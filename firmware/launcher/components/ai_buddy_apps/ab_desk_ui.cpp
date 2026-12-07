@@ -8,6 +8,9 @@
 #endif
 #define ESP_UTILS_LOG_TAG "AbDesk"
 #include "esp_lib_utils.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 #include "ab_desk_ui.hpp"
 #include "ab_icons.h"
 #include "ab_sfx.h"
@@ -63,16 +66,33 @@ static bool s_pres_laser, s_pres_run, s_laser_down;
 static ab_hub_net_t s_net_cur;
 static ab_hub_env_t s_env_cur = {0, 2, 0, 1, 0};
 static int s_env_sel = -1;
-/* 0.6.6-a: live Terminal 32x16 & Reader/Browser state */
-static ab_hub_term_t s_term_cur;
-static ab_hub_read_t s_read_cur;
-/* 0.6.7-a: live Chat/Beeper & Casa/HA state */
-static ab_hub_chat_t s_chat_cur;
-static ab_hub_home_t s_home_cur;
+/* 0.6.6-a .. 0.6.9-a: live Tunnel/QR state kept in PSRAM so internal SRAM stays >= 45 KB */
+typedef struct {
+    ab_hub_term_t term;
+    ab_hub_read_t read;
+    ab_hub_chat_t chat;
+    ab_hub_home_t home;
+    ab_qr_t dyn_qr;
+} desk_live_t;
+static desk_live_t *s_lv;
+static desk_live_t *live_mem()
+{
+    if (!s_lv) {
+#ifdef ESP_PLATFORM
+        s_lv = (desk_live_t *)heap_caps_calloc(1, sizeof(desk_live_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        s_lv = (desk_live_t *)calloc(1, sizeof(desk_live_t));
+#endif
+    }
+    return s_lv;
+}
+#define s_term_cur (live_mem()->term)
+#define s_read_cur (live_mem()->read)
+#define s_chat_cur (live_mem()->chat)
+#define s_home_cur (live_mem()->home)
+#define s_dyn_qr   (live_mem()->dyn_qr)
 static int s_chat_qidx;
 static int s_home_act_idx = 2;
-/* 0.6.9-a: dynamic QR Code Version 6-L (#26) */
-static ab_qr_t s_dyn_qr;
 static const char *chat_reply_text()
 {
     static const char *kQuickEs[3] = {"S\xC3\xAD, voy en camino", "Ok, lo reviso ahora", "Te llamo en 10 min"};

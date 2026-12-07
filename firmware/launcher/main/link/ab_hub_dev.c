@@ -38,18 +38,24 @@ static volatile int s_net_dirty;
 static ab_hub_env_t s_env_box = {0, 2, 0, 1, 0};
 static volatile int s_env_dirty;
 static ab_hub_sync_t s_sync_box;
-/* 0.6.6-a: Terminal 32x16 & Reader/Browser live mailboxes */
-static ab_hub_term_t s_term_box;
+/* 0.6.6-a .. 0.6.8-a: live Tunnel/Usage mailboxes in PSRAM (keeps internal SRAM floor > 45 KB) */
+typedef struct {
+    ab_hub_term_t term;
+    ab_hub_read_t read;
+    ab_hub_chat_t chat;
+    ab_hub_home_t home;
+    ab_hub_uso_t  uso;
+} hub_ps_boxes_t;
+static hub_ps_boxes_t *s_pb;
+#define s_term_box (s_pb->term)
+#define s_read_box (s_pb->read)
+#define s_chat_box (s_pb->chat)
+#define s_home_box (s_pb->home)
+#define s_uso_box  (s_pb->uso)
 static volatile int s_term_dirty;
-static ab_hub_read_t s_read_box;
 static volatile int s_read_dirty;
-/* 0.6.7-a: Chat/Beeper & Casa/HA live mailboxes */
-static ab_hub_chat_t s_chat_box;
 static volatile int s_chat_dirty;
-static ab_hub_home_t s_home_box;
 static volatile int s_home_dirty;
-/* 0.6.8-a: Usage & live agents mailbox */
-static ab_hub_uso_t s_uso_box;
 static volatile int s_uso_dirty;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
@@ -818,6 +824,7 @@ void ab_hub_register(void)
         op_uso_poll, op_uso_req, op_qr_payload
     };
     s_mx = xSemaphoreCreateMutex();
+    s_pb = (hub_ps_boxes_t *)heap_caps_calloc(1, sizeof(hub_ps_boxes_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
