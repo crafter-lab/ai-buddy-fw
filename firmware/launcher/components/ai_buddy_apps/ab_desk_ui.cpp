@@ -1375,7 +1375,7 @@ void sim_hub(int st, unsigned pin)
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr
+        nullptr, nullptr, nullptr, nullptr
     };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }

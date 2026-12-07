@@ -57,6 +57,7 @@ static volatile int s_read_dirty;
 static volatile int s_chat_dirty;
 static volatile int s_home_dirty;
 static volatile int s_uso_dirty;
+static volatile uint16_t s_agent_mask; /* 0.7.2: live active agents bitmask from Mac (@ag_mask) */
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -354,6 +355,13 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
             copy_kv(s_uso_box.a_cost[idx], sizeof s_uso_box.a_cost[idx], kv, n, "cost");
             s_uso_dirty = 1;
             portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "ag_mask")) {   /* 0.7.2: Active agents bitmask m=<4hex> */
+        const char *m = ab_kv_get(kv, n, "m");
+        if (m && m[0]) {
+            s_agent_mask = (uint16_t)strtoul(m, NULL, 16);
         }
         return;
     }
@@ -749,6 +757,7 @@ static int op_qr_payload(char *out, int cap)
     xSemaphoreGive(s_mx);
     return (n > 0 && n < cap) ? n : 0;
 }
+static uint16_t op_agent_mask(void) { return s_agent_mask; }
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -825,14 +834,14 @@ void ab_hub_register(void)
         op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
         op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav,
         op_chat_poll, op_chat_act, op_home_poll, op_home_act,
-        op_uso_poll, op_uso_req, op_qr_payload
+        op_uso_poll, op_uso_req, op_qr_payload, op_agent_mask
     };
     s_mx = xSemaphoreCreateMutex();
     s_pb = (hub_ps_boxes_t *)heap_caps_calloc(1, sizeof(hub_ps_boxes_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.1", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.7.2", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

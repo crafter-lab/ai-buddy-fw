@@ -529,11 +529,12 @@
       btn.className = "agent-tile" + (selected && a.id === selected.id ? " selected" : "");
       const customRows = AG.custom_sprites ? AG.custom_sprites[a.id] : null;
       const svg = spriteFn ? spriteFn(a.id, a.accent, customRows) : "";
+      const metaTxt = a.running ? "Activo" : a.configured ? (a.mcp_servers && a.mcp_servers.length ? `${a.mcp_servers.length} MCP` : "Listo") : `${a.usage_pct}%`;
       btn.innerHTML = `
         <span class="agent-state-dot ${escapeHtml(a.status)}"></span>
         ${svg}
         <span class="agent-tile-name">${escapeHtml(a.name)}</span>
-        <span class="agent-tile-meta mono">${a.usage_pct}%</span>
+        <span class="agent-tile-meta mono">${escapeHtml(metaTxt)}</span>
       `;
       btn.addEventListener("click", () => {
         appState.agents.selected_agent_id = a.id;
@@ -548,6 +549,32 @@
       $("inspSprite").innerHTML = spriteFn ? spriteFn(selected.id, selected.accent, customRows) : "";
       $("inspName").textContent = selected.name;
       $("inspRole").textContent = selected.role;
+      const inspConn = $("inspConn");
+      if (inspConn) inspConn.textContent = selected.connection_label || (selected.running ? "Activo ahora en Mac" : selected.configured ? "Configurado en Mac" : "No detectado");
+      const mcpsWrap = $("inspMcpsWrap");
+      if (mcpsWrap) {
+        mcpsWrap.innerHTML = "";
+        const mcps = selected.mcp_servers || [];
+        if (mcps.length === 0) {
+          const sp = document.createElement("span");
+          sp.className = "tag";
+          sp.textContent = selected.configured ? "Sin MCPs propios detectados" : "Agente no configurado en este Mac";
+          mcpsWrap.appendChild(sp);
+        } else {
+          for (const m of mcps.slice(0, 18)) {
+            const sp = document.createElement("span");
+            sp.className = "tag ok";
+            sp.textContent = m;
+            mcpsWrap.appendChild(sp);
+          }
+          if (mcps.length > 18) {
+            const more = document.createElement("span");
+            more.className = "tag accent";
+            more.textContent = `+${mcps.length - 18} más`;
+            mcpsWrap.appendChild(more);
+          }
+        }
+      }
       $("btnAgIdle").classList.toggle("active", selected.status === "idle");
       $("btnAgBusy").classList.toggle("active", selected.status === "busy");
       $("btnAgWait").classList.toggle("active", selected.status === "wait");
@@ -1082,6 +1109,30 @@
           <span class="tag ${cls}">${escapeHtml(a.status)}</span>
         `;
         actList.appendChild(row);
+      }
+    }
+
+    const agentMatrix = $("agentMcpsMatrix");
+    if (agentMatrix) {
+      agentMatrix.innerHTML = "";
+      const withMcps = (appState.agents.agents || []).filter((a) => a.configured || a.running || (a.mcp_servers && a.mcp_servers.length));
+      if (withMcps.length === 0) {
+        agentMatrix.innerHTML = `<div class="empty-row">Pulsa Detectar ahora en Agentes y Patio para escanear tus MCPs locales por agente.</div>`;
+      } else {
+        for (const ag of withMcps) {
+          const row = document.createElement("div");
+          row.className = "row";
+          const mcps = ag.mcp_servers || [];
+          const preview = mcps.length ? mcps.slice(0, 8).join(", ") + (mcps.length > 8 ? ` (+${mcps.length - 8} más)` : "") : "Sin MCPs configurados en su archivo local";
+          row.innerHTML = `
+            <div class="row-stack">
+              <div class="row-title">${escapeHtml(ag.name)} <span class="tag ${ag.running ? "ok" : "accent"}">${ag.running ? "Activo ahora" : "Configurado"}</span></div>
+              <div class="row-sub mono">${escapeHtml(preview)}</div>
+            </div>
+            <span class="tag mono">${mcps.length} MCPs</span>
+          `;
+          agentMatrix.appendChild(row);
+        }
       }
     }
 

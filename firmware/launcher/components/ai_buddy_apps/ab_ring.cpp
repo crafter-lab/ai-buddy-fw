@@ -10,6 +10,7 @@
 #include "esp_lib_utils.h"
 #include "esp_heap_caps.h"
 #include "ab_ring.hpp"
+#include "ab_hub_hook.h"
 #include <cstring>
 #include "ab_voice.hpp"
 #include "ab_music_ui.hpp"
@@ -422,7 +423,12 @@ static void paint_world()
                            c ? ab_pp_pct(c->energy) : stat_of(pet, 2), c ? ab_pp_pct(c->order) : stat_of(pet, 3)};
         char ini[2] = {0, 0};
         if (p && p->name && p->name[0] >= 'A' && p->name[0] <= 'z') { ini[0] = p->name[0] >= 'a' ? (char)(p->name[0] - 32) : p->name[0]; }
-        ab_wui_show_office(pet, pill, tr(T_W_ERRANDS), st, s_approval_pending, ini);
+        const ab_hub_ops_t *ho = ab_hub_ops();
+        const bool live_ag = (ho && ho->agent_mask && pet >= 0 && pet < 16 && ((ho->agent_mask() >> pet) & 1u));
+        const char *sub_txt = live_ag
+            ? (language() == LANG_EN ? "Live \xC2\xB7 Mac" : "En vivo \xC2\xB7 Mac")
+            : tr(T_W_ERRANDS);
+        ab_wui_show_office(pet, pill, sub_txt, st, s_approval_pending, ini);
         care_refresh();
     }
 }

@@ -22,6 +22,14 @@ pub struct AgentEntry {
     pub usage_label: String,
     pub sprite_key: String,
     pub accent: String,
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub connection_label: String,
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,7 +84,7 @@ pub struct AgentsSnapshot {
     pub pet: PokePetState,
     pub selected_agent_id: String,
     pub custom_sprites_loaded: bool,
-    pub custom_sprites: HashMap<String, Vec<String>>,
+    pub custom_sprites: HashMap<String, Value>,
     pub usage: UsageSummary,
 }
 
@@ -104,7 +112,7 @@ pub struct AgentsHub {
     agents: Mutex<Vec<AgentEntry>>,
     pet: Mutex<PokePetState>,
     selected_id: Mutex<String>,
-    custom_sprites: Mutex<HashMap<String, Vec<String>>>,
+    custom_sprites: Mutex<HashMap<String, Value>>,
     usage: Mutex<UsageSummary>,
 }
 
@@ -164,33 +172,113 @@ fn save_usage_overrides(agents: &[AgentEntry]) {
     }
 }
 
-/// Loads optional local user sprite overlay (`~/.aibuddy/sprites.json`, map of agent_id -> 12 rows of 12-char pixel strings).
-fn load_custom_sprites() -> HashMap<String, Vec<String>> {
+/// Loads optional local user sprite overlay (`~/.aibuddy/sprites.json`: supports 12x12 arrays or 24x24 `{size, palette, rows}` objects).
+fn load_custom_sprites() -> HashMap<String, Value> {
     fs::read_to_string(custom_sprites_path())
         .ok()
-        .and_then(|s| serde_json::from_str::<HashMap<String, Vec<String>>>(&s).ok())
+        .and_then(|s| serde_json::from_str::<HashMap<String, Value>>(&s).ok())
         .unwrap_or_default()
+}
+
+/// Reads ONLY MCP server names (never env vars, headers, or tokens) from a JSON config file with `mcpServers`.
+pub fn parse_mcp_names_from_json(raw: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(obj) = v.get("mcpServers").and_then(|x| x.as_object()) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = obj.keys().cloned().collect();
+    names.sort();
+    names
+}
+
+/// Reads ONLY `[mcp_servers.<name>]` section names from Codex TOML (never tokens/env).
+pub fn parse_mcp_names_from_codex_toml(raw: &str) -> Vec<String> {
+    let mut set = HashSet::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("[mcp_servers.") {
+            if let Some(name) = rest.strip_suffix(']') {
+                let first = name.split('.').next().unwrap_or("").trim().trim_matches('"');
+                if !first.is_empty() {
+                    set.insert(first.to_string());
+                }
+            }
+        }
+    }
+    let mut names: Vec<String> = set.into_iter().collect();
+    names.sort();
+    names
+}
+
+fn discover_agent_mcps_and_configs() -> (HashSet<String>, HashMap<String, Vec<String>>) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let hb = PathBuf::from(&home);
+    let mut configured = HashSet::new();
+    let mut mcps: HashMap<String, Vec<String>> = HashMap::new();
+
+    if let Ok(raw) = fs::read_to_string(hb.join(".claude.json")) {
+        configured.insert("claude_code".into());
+        mcps.insert("claude_code".into(), parse_mcp_names_from_json(&raw));
+    } else if hb.join(".claude").exists() {
+        configured.insert("claude_code".into());
+    }
+    if let Ok(raw) = fs::read_to_string(hb.join(".gemini/antigravity/mcp_config.json")) {
+        configured.insert("antigravity".into());
+        mcps.insert("antigravity".into(), parse_mcp_names_from_json(&raw));
+    }
+    if let Ok(raw) = fs::read_to_string(hb.join(".codex/config.toml")) {
+        configured.insert("codex".into());
+        mcps.insert("codex".into(), parse_mcp_names_from_codex_toml(&raw));
+    } else if hb.join(".codex").exists() {
+        configured.insert("codex".into());
+    }
+    if hb.join(".hermes").exists() {
+        configured.insert("hermes_pana".into());
+    }
+    if hb.join(".orca-bots").exists() || PathBuf::from("/Applications/Orca.app").exists() {
+        configured.insert("orca".into());
+        if let Ok(raw) = fs::read_to_string(hb.join(".gemini/antigravity/mcp_config.json")) {
+            mcps.insert("orca".into(), parse_mcp_names_from_json(&raw));
+        }
+    }
+    if hb.join("OpenBot").exists() {
+        configured.insert("openbot".into());
+    }
+    // Always note on-device xiaozhi as configured on AI Buddy.
+    configured.insert("xiaozhi".into());
+    (configured, mcps)
 }
 
 pub fn new_state() -> AgentsState {
     let usage_map = load_usage_overrides();
+    let (configured_set, mcp_map) = discover_agent_mcps_and_configs();
     let agents: Vec<AgentEntry> = DEFAULT_ROSTER
         .iter()
         .map(|(id, name, role, accent, def_pct)| {
             let pct = usage_map.get(*id).copied().unwrap_or(*def_pct).min(100);
+            let cfg = configured_set.contains(*id);
+            let mcps = mcp_map.get(*id).cloned().unwrap_or_default();
             AgentEntry {
                 id: (*id).to_string(),
                 name: (*name).to_string(),
                 role: (*role).to_string(),
-                status: if *id == "claude_code" || *id == "antigravity" {
-                    "busy".into()
-                } else {
-                    "idle".into()
-                },
+                status: "idle".into(),
                 usage_pct: pct,
-                usage_label: format!("{pct} % cuota local"),
+                usage_label: if cfg { "Configurado en Mac".into() } else { "Sin detectar".into() },
                 sprite_key: (*id).to_string(),
                 accent: (*accent).to_string(),
+                running: false,
+                configured: cfg,
+                connection_label: if *id == "xiaozhi" {
+                    "En aparato".into()
+                } else if cfg {
+                    format!("Configurado · {} MCPs", mcps.len())
+                } else {
+                    "No detectado".into()
+                },
+                mcp_servers: mcps,
             }
         })
         .collect();
@@ -227,16 +315,16 @@ pub fn parse_running_agents_from_ps(ps_out: &str) -> HashSet<String> {
         if low.contains("ai-buddy-hub") {
             continue;
         }
-        if low.contains("/claude") || low.starts_with("claude") || low.contains("claude-code") {
+        if low.contains("/claude") || low.starts_with("claude") || low.contains("claude-code") || low.contains(".claude") {
             found.insert("claude_code".into());
         }
-        if low.contains("orca.app") || low.contains("/orca ") || low.starts_with("orca") {
+        if low.contains("orca.app") || low.contains("/orca") || low.starts_with("orca") || low.contains("agy-sessions") {
             found.insert("orca".into());
         }
-        if low.contains("antigravity") {
+        if low.contains("antigravity") || low.contains("agy-sessions") {
             found.insert("antigravity".into());
         }
-        if low.contains("/codex") || low.starts_with("codex") {
+        if low.contains("/codex") || low.starts_with("codex") || low.contains(".codex") {
             found.insert("codex".into());
         }
         if low.contains("openbot") {
@@ -251,7 +339,7 @@ pub fn parse_running_agents_from_ps(ps_out: &str) -> HashSet<String> {
         if low.contains("nullclaw") {
             found.insert("nullclaw".into());
         }
-        if low.contains("hermes") {
+        if low.contains("hermes") || low.contains("omniroute") {
             found.insert("hermes_pana".into());
         }
         if low.contains("ollama") || low.contains("xiaozhi") {
@@ -363,7 +451,16 @@ pub fn refresh_live_and_push(
     hub: &AgentsHub,
     link: &crate::link::LinkState,
 ) -> AgentsSnapshot {
-    let running = detect_live_agent_ids();
+    let mut running = detect_live_agent_ids();
+    let (configured_set, mcp_map) = discover_agent_mcps_and_configs();
+    if crate::link::session_is_up(link) {
+        running.insert("xiaozhi".into());
+    }
+    // Reload local custom sprites dynamically if user updated ~/.aibuddy/sprites.json.
+    let fresh_sprites = load_custom_sprites();
+    if !fresh_sprites.is_empty() {
+        *hub.custom_sprites.lock().unwrap() = fresh_sprites;
+    }
     let (tok, cost, sessions) = scan_local_claude_usage();
     let active_cnt = running.len();
     // Monthly quota reference: $50 est. or 25M tokens (clamped 0..100).
@@ -381,22 +478,55 @@ pub fn refresh_live_and_push(
         "hermes_pana",
         "xiaozhi",
     ];
+    // Firmware ab_pets_private.c pet index order for @ag_mask bitmask:
+    let fw_pet_order = [
+        "xiaozhi", "claude_code", "grok_bot", "hermes_pana", "cue", "instinct", "openbot", "orca",
+        "t3_code", "zeroclaw", "nullclaw", "openclaw", "codex", "antigravity", "meta_muse", "tu_mascota",
+    ];
+    let mut ag_mask: u16 = 0;
+    for (bit, fid) in fw_pet_order.iter().enumerate() {
+        if running.contains(*fid) {
+            ag_mask |= 1u16 << bit;
+        }
+    }
     let mut slot_rows: Vec<(usize, u8, String, String, u8, u8)> = Vec::new();
     {
         let mut list = hub.agents.lock().unwrap();
         for a in list.iter_mut() {
-            if a.status != "wait" {
-                a.status = if running.contains(&a.id) {
-                    "busy".into()
-                } else {
-                    "idle".into()
-                };
+            let is_run = running.contains(&a.id);
+            let is_cfg = configured_set.contains(&a.id);
+            a.running = is_run;
+            a.configured = is_cfg;
+            if let Some(m) = mcp_map.get(&a.id) {
+                a.mcp_servers = m.clone();
             }
+            if a.status != "wait" {
+                a.status = if is_run { "busy".into() } else { "idle".into() };
+            }
+            a.connection_label = if is_run {
+                if !a.mcp_servers.is_empty() {
+                    format!("Activo ahora · {} MCPs", a.mcp_servers.len())
+                } else {
+                    "Activo ahora en Mac".into()
+                }
+            } else if is_cfg {
+                if !a.mcp_servers.is_empty() {
+                    format!("Configurado · {} MCPs", a.mcp_servers.len())
+                } else {
+                    "Configurado en Mac".into()
+                }
+            } else {
+                "No detectado".into()
+            };
             if a.id == "claude_code" && sessions > 0 {
                 a.usage_pct = claude_pct;
                 a.usage_label = format!("{tok_label} · {cost_label}");
-            } else if running.contains(&a.id) {
-                a.usage_label = "activo en este Mac".into();
+            } else if is_run {
+                a.usage_label = "activo ahora".into();
+            } else if is_cfg {
+                a.usage_label = "listo en Mac".into();
+            } else {
+                a.usage_label = "sin detectar".into();
             }
         }
         let mut sum_pct: u32 = 0;
@@ -439,6 +569,8 @@ pub fn refresh_live_and_push(
     }
 
     if crate::link::session_is_up(link) {
+        let mask_hex = format!("{ag_mask:04x}");
+        let _ = crate::link::send_msg(app, link, "ag_mask", &[("m", &mask_hex)]);
         let pct_s = claude_pct.to_string();
         let act_s = active_cnt.to_string();
         let _ = crate::link::send_msg(

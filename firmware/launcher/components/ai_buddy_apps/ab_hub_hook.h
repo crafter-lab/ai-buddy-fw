@@ -86,6 +86,7 @@ typedef struct {
     int (*uso_poll)(ab_hub_uso_t *out);   /* 0.6.8-a: Usage & live agents snapshot; returns 1 if changed */
     int (*uso_req)(void);                 /* 0.6.8-a: request live usage refresh (@uso_req) */
     int (*qr_payload)(char *out, int cap); /* 0.6.9-a (#26): dynamic AB1:<id>:<pk64>:<nonce32> QR string */
+    uint16_t (*agent_mask)(void);         /* 0.7.2: live bitmask of active agents on Mac (@ag_mask) */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

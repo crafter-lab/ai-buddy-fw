@@ -243,9 +243,29 @@
     ],
   };
 
-  function renderPixelSpriteSvg(agentId, accent, customRows) {
-    const rows = Array.isArray(customRows) && customRows.length === 12
-      ? customRows
+  function renderPixelSpriteSvg(agentId, accent, customSprite) {
+    // 0.7.2: Support local multi-color 24x24 (or NxN) overlay sprites from ~/.aibuddy/sprites.json
+    // ({ size: 24, palette: { "P": "#635A93", ... }, rows: [24 strings] }) without bundling private art in the public repo.
+    if (customSprite && !Array.isArray(customSprite) && Array.isArray(customSprite.rows) && customSprite.palette) {
+      const rows = customSprite.rows;
+      const sz = Number(customSprite.size) || rows.length || 24;
+      const pal = customSprite.palette;
+      const rects = [];
+      for (let y = 0; y < rows.length && y < sz; y++) {
+        const line = String(rows[y] || "");
+        for (let x = 0; x < line.length && x < sz; x++) {
+          const ch = line[x];
+          if (ch === "." || ch === " ") continue;
+          const fill = pal[ch];
+          if (!fill || typeof fill !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(fill)) continue;
+          rects.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${fill}" />`);
+        }
+      }
+      return `<svg class="pixel-sprite" viewBox="0 0 ${sz} ${sz}" shape-rendering="crispEdges" aria-hidden="true">${rects.join("")}</svg>`;
+    }
+
+    const rows = Array.isArray(customSprite) && customSprite.length === 12
+      ? customSprite
       : (SPRITES[agentId] || SPRITES.tu_mascota);
     const rects = [];
     for (let y = 0; y < rows.length; y++) {
