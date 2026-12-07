@@ -668,6 +668,7 @@ pub fn run() {
             tunnel_apps::tunnel_terminal_run,
             tunnel_apps::tunnel_reader_load,
             tunnel_apps::tunnel_chat_queue_draft,
+            tunnel_apps::tunnel_ha_configure,
             tunnel_apps::tunnel_home_toggle,
             mcp_apps::mcp_apps_get,
             mcp_apps::mcp_connector_toggle,

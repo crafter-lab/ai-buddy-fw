@@ -5,11 +5,18 @@
 //! a Home Automation lock, or publishing to Notion) MUST wait for an authenticated `answer ok=1`
 //! physically tapped on the AI Buddy; Mac UI can only queue/cancel them.
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
+
+const HA_KC_SERVICE: &str = "com.aibuddy.hub.ha";
+const HA_KC_ACCOUNT: &str = "token";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingPhysicalAction {
@@ -34,6 +41,20 @@ pub struct ReaderLink {
     pub url: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatState {
+    pub from: String,
+    pub preview: String,
+    pub draft: String,
+    pub status: String, // "idle" | "waiting_device" | "sent"
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+struct HaConfigDisk {
+    url: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TunnelAppsSnapshot {
     pub terminal_cmd: String,
@@ -43,6 +64,11 @@ pub struct TunnelAppsSnapshot {
     pub reader_pages: Vec<String>,
     pub reader_page_idx: usize,
     pub reader_links: Vec<ReaderLink>,
+    pub chat: ChatState,
+    pub ha_url: String,
+    pub ha_token_saved: bool,
+    pub ha_live: bool,
+    pub ha_note: String,
     pub home_devices: Vec<HomeDevice>,
     pub actions: Vec<PendingPhysicalAction>,
 }
@@ -56,6 +82,10 @@ pub struct TunnelAppsHub {
     reader_pages: Mutex<Vec<String>>,
     reader_page_idx: Mutex<usize>,
     reader_links: Mutex<Vec<ReaderLink>>,
+    chat: Mutex<ChatState>,
+    ha_url: Mutex<String>,
+    ha_live: Mutex<bool>,
+    ha_note: Mutex<String>,
     home_devices: Mutex<Vec<HomeDevice>>,
     actions: Mutex<Vec<PendingPhysicalAction>>,
     pending_home_toggle: Mutex<HashMap<String, String>>, // ask_id -> home_device_id
@@ -63,7 +93,49 @@ pub struct TunnelAppsHub {
 
 pub type TunnelAppsState = Arc<TunnelAppsHub>;
 
+fn ha_config_path() -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join(".aibuddy").join("home-assistant.json")
+}
+
+fn load_ha_url() -> String {
+    fs::read_to_string(ha_config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<HaConfigDisk>(&s).ok())
+        .map(|c| c.url.trim().trim_end_matches('/').to_string())
+        .unwrap_or_default()
+}
+
+fn save_ha_url(url: &str) {
+    let p = ha_config_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let disk = HaConfigDisk {
+        url: url.trim().trim_end_matches('/').to_string(),
+    };
+    if let Ok(raw) = serde_json::to_string_pretty(&disk) {
+        let _ = fs::write(p, raw);
+    }
+}
+
+fn ha_token() -> Option<String> {
+    crate::platform::secret_get(HA_KC_SERVICE, HA_KC_ACCOUNT)
+        .and_then(|v| String::from_utf8(v).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn new_state() -> TunnelAppsState {
+    let saved_ha_url = load_ha_url();
+    let has_tok = ha_token().is_some();
+    let ha_note = if !saved_ha_url.is_empty() && has_tok {
+        "Configurado en Llavero · listo para sincronizar".into()
+    } else {
+        "Modo local (configura URL + token en Llavero para Home Assistant real)".into()
+    };
     Arc::new(TunnelAppsHub {
         seq: AtomicU64::new(1),
         terminal_cmd: Mutex::new("git status -sb".into()),
@@ -80,10 +152,20 @@ pub fn new_state() -> TunnelAppsState {
         )),
         reader_page_idx: Mutex::new(0),
         reader_links: Mutex::new(Vec::new()),
+        chat: Mutex::new(ChatState {
+            from: "Beeper Hub".into(),
+            preview: "Listo para borradores · elige respuesta con bisel".into(),
+            draft: "Sí, voy en camino".into(),
+            status: "idle".into(),
+            source: "Beeper / Hub".into(),
+        }),
+        ha_url: Mutex::new(saved_ha_url),
+        ha_live: Mutex::new(false),
+        ha_note: Mutex::new(ha_note),
         home_devices: Mutex::new(vec![
-            HomeDevice { id: "desk_lamp".into(), name: "Luz escritorio".into(), sensitive: false, on: true },
-            HomeDevice { id: "studio_ac".into(), name: "Clima estudio".into(), sensitive: false, on: false },
-            HomeDevice { id: "front_lock".into(), name: "Cerradura puerta".into(), sensitive: true, on: true },
+            HomeDevice { id: "light.estudio".into(), name: "Luz estudio".into(), sensitive: false, on: true },
+            HomeDevice { id: "climate.estudio".into(), name: "Clima estudio".into(), sensitive: false, on: false },
+            HomeDevice { id: "lock.puerta".into(), name: "Cerradura puerta".into(), sensitive: true, on: true },
         ]),
         actions: Mutex::new(Vec::new()),
         pending_home_toggle: Mutex::new(HashMap::new()),
@@ -567,8 +649,263 @@ pub fn snapshot(hub: &TunnelAppsHub) -> TunnelAppsSnapshot {
         reader_pages: hub.reader_pages.lock().unwrap().clone(),
         reader_page_idx: *hub.reader_page_idx.lock().unwrap(),
         reader_links: hub.reader_links.lock().unwrap().clone(),
+        chat: hub.chat.lock().unwrap().clone(),
+        ha_url: hub.ha_url.lock().unwrap().clone(),
+        ha_token_saved: ha_token().is_some(),
+        ha_live: *hub.ha_live.lock().unwrap(),
+        ha_note: hub.ha_note.lock().unwrap().clone(),
         home_devices: hub.home_devices.lock().unwrap().clone(),
         actions: hub.actions.lock().unwrap().clone(),
+    }
+}
+
+/// Parses Home Assistant `/api/states` JSON into controllable entities, automatically marking
+/// locks, alarms and covers as sensitive (physical tap required).
+pub fn parse_ha_states_json(raw: &str) -> Result<Vec<HomeDevice>, String> {
+    let val: Value = serde_json::from_str(raw).map_err(|e| format!("JSON inválido de Home Assistant: {e}"))?;
+    let arr = val.as_array().ok_or_else(|| "Home Assistant no devolvió una lista de estados.".to_string())?;
+    let mut out = Vec::new();
+    for item in arr {
+        let Some(eid) = item.get("entity_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let domain = eid.split('.').next().unwrap_or("");
+        if !matches!(domain, "light" | "switch" | "climate" | "scene" | "lock" | "cover" | "fan") {
+            continue;
+        }
+        let state = item.get("state").and_then(|v| v.as_str()).unwrap_or("off");
+        let friendly = item
+            .get("attributes")
+            .and_then(|a| a.get("friendly_name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(eid);
+        let lower_name = friendly.to_ascii_lowercase();
+        let sensitive = matches!(domain, "lock" | "cover")
+            || lower_name.contains("lock")
+            || lower_name.contains("cerradura")
+            || lower_name.contains("puerta")
+            || lower_name.contains("alarm");
+        let on = matches!(state, "on" | "open" | "unlocked" | "heat" | "cool" | "auto");
+        out.push(HomeDevice {
+            id: eid.to_string(),
+            name: friendly.chars().take(24).collect(),
+            sensitive,
+            on,
+        });
+        if out.len() >= 6 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn ha_curl_request(url: &str, token: &str, post_body: Option<&str>) -> Result<String, String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("URL de Home Assistant inválida (usa http:// o https://).".into());
+    }
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args(["-sS", "--max-time", "6", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if post_body.is_some() {
+        cmd.args(["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]);
+        // Pass token via separate header file or stdin; here we avoid argv token by using -K - only for GET and env/header for POST.
+    }
+    let mut cfg = format!(
+        "url = \"{}\"\nheader = \"Authorization: Bearer {}\"\n",
+        url.replace('"', ""),
+        token.replace(['"', '\r', '\n'], "")
+    );
+    if let Some(body) = post_body {
+        // Use curl config file via stdin so neither token nor body ever appears in argv.
+        cmd = Command::new("/usr/bin/curl");
+        cmd.args(["-sS", "--max-time", "6", "-X", "POST", "-K", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cfg.push_str("header = \"Content-Type: application/json\"\n");
+        cfg.push_str(&format!("data-raw = \"{}\"\n", body.replace('\\', "\\\\").replace('"', "\\\"")));
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("No se pudo lanzar curl: {e}"))?;
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(cfg.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("Error leyendo respuesta HA: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Home Assistant no respondió: {}", err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn call_ha_toggle_if_configured(hub: &TunnelAppsHub, entity_id: &str, currently_on: bool) -> Option<String> {
+    let base = hub.ha_url.lock().unwrap().clone();
+    if base.is_empty() {
+        return None;
+    }
+    let tok = ha_token()?;
+    let domain = entity_id.split('.').next().unwrap_or("");
+    if domain.is_empty() || !entity_id.contains('.') {
+        return None;
+    }
+    let service = match domain {
+        "lock" => if currently_on { "lock" } else { "unlock" },
+        "scene" => "turn_on",
+        "cover" => if currently_on { "close_cover" } else { "open_cover" },
+        _ => "toggle",
+    };
+    let endpoint = format!("{base}/api/services/{domain}/{service}");
+    let body = format!("{{\"entity_id\":\"{entity_id}\"}}");
+    match ha_curl_request(&endpoint, &tok, Some(&body)) {
+        Ok(_) => Some(format!("HA ejecutó {domain}.{service}")),
+        Err(e) => Some(e),
+    }
+}
+
+pub fn push_home_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::link::LinkState) {
+    if !crate::link::session_is_up(link) {
+        return;
+    }
+    let devs = hub.home_devices.lock().unwrap().clone();
+    for (idx, d) in devs.iter().take(3).enumerate() {
+        let is = idx.to_string();
+        let nm: String = d.name.chars().take(22).collect();
+        let on = if d.on { "1" } else { "0" };
+        let sens = if d.sensitive { "1" } else { "0" };
+        let _ = crate::link::send_msg(
+            app,
+            link,
+            "home_e",
+            &[("i", &is), ("n", &nm), ("on", on), ("s", sens)],
+        );
+    }
+}
+
+pub fn push_chat_to_device(app: &AppHandle, hub: &TunnelAppsHub, link: &crate::link::LinkState) {
+    if !crate::link::session_is_up(link) {
+        return;
+    }
+    let c = hub.chat.lock().unwrap().clone();
+    let f: String = c.from.chars().take(26).collect();
+    let m: String = c.preview.chars().take(64).collect();
+    let d: String = c.draft.chars().take(64).collect();
+    let _ = crate::link::send_msg(
+        app,
+        link,
+        "chat_m",
+        &[("f", &f), ("m", &m), ("d", &d), ("st", &c.status)],
+    );
+}
+
+pub fn handle_device_chat_msg(
+    app: &AppHandle,
+    hub: &TunnelAppsState,
+    link: &crate::link::LinkState,
+    ty: &str,
+    kv: &[(String, String)],
+) {
+    match ty {
+        "creq" => push_chat_to_device(app, hub, link),
+        "csend" => {
+            // Physically confirmed on the device's S_CHATOK screen over HMAC-authenticated BLE.
+            let draft = kv
+                .iter()
+                .find(|(k, _)| k == "d")
+                .map(|(_, v)| v.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let (target, body) = {
+                let mut c = hub.chat.lock().unwrap();
+                if let Some(d) = draft {
+                    c.draft = d;
+                }
+                c.status = "sent".into();
+                (c.from.clone(), c.draft.clone())
+            };
+            let ask_id = next_ask_id(hub);
+            {
+                let mut list = hub.actions.lock().unwrap();
+                list.insert(
+                    0,
+                    PendingPhysicalAction {
+                        ask_id,
+                        kind: "chat_send".into(),
+                        target: target.clone(),
+                        summary: format!("{target}: {body}").chars().take(64).collect(),
+                        status: "approved".into(),
+                    },
+                );
+                list.truncate(12);
+            }
+            let _ = app.emit("tunnel_apps", snapshot(hub));
+            push_chat_to_device(app, hub, link);
+        }
+        _ => {}
+    }
+}
+
+pub fn handle_device_home_msg(
+    app: &AppHandle,
+    hub: &TunnelAppsState,
+    link: &crate::link::LinkState,
+    ty: &str,
+    kv: &[(String, String)],
+) {
+    match ty {
+        "hreq" => push_home_to_device(app, hub, link),
+        "hact" => {
+            let idx = kv
+                .iter()
+                .find(|(k, _)| k == "i")
+                .and_then(|(_, v)| v.parse::<usize>().ok())
+                .unwrap_or(99);
+            let ok = kv
+                .iter()
+                .find(|(k, _)| k == "ok")
+                .map(|(_, v)| v == "1")
+                .unwrap_or(false);
+            let target = {
+                let devs = hub.home_devices.lock().unwrap();
+                devs.get(idx).cloned()
+            };
+            let Some(dev) = target else { return };
+            if dev.sensitive && !ok {
+                return;
+            }
+            let st_c = Arc::clone(hub);
+            let app_c = app.clone();
+            let link_c = Arc::clone(link);
+            std::thread::spawn(move || {
+                let ha_res = call_ha_toggle_if_configured(&st_c, &dev.id, dev.on);
+                {
+                    let mut devs = st_c.home_devices.lock().unwrap();
+                    if let Some(d) = devs.get_mut(idx) {
+                        d.on = !d.on;
+                    }
+                }
+                if let Some(note) = ha_res {
+                    *st_c.ha_note.lock().unwrap() = note;
+                }
+                if dev.sensitive {
+                    let ask_id = next_ask_id(&st_c);
+                    let mut list = st_c.actions.lock().unwrap();
+                    list.insert(
+                        0,
+                        PendingPhysicalAction {
+                            ask_id,
+                            kind: "home_sensitive".into(),
+                            target: dev.name.clone(),
+                            summary: format!("Confirmado físicamente: {}", dev.name),
+                            status: "approved".into(),
+                        },
+                    );
+                    list.truncate(12);
+                }
+                let _ = app_c.emit("tunnel_apps", snapshot(&st_c));
+                push_home_to_device(&app_c, &st_c, &link_c);
+            });
+        }
+        _ => {}
     }
 }
 
@@ -589,14 +926,30 @@ pub fn on_physical_answer(app: &AppHandle, hub: &TunnelAppsHub, ask_id: &str, ok
         }
     }
     if matched && ok {
+        let mut toggled_entity: Option<(String, bool)> = None;
         if let Some(dev_id) = hub.pending_home_toggle.lock().unwrap().remove(ask_id) {
             let mut devs = hub.home_devices.lock().unwrap();
             if let Some(d) = devs.iter_mut().find(|x| x.id == dev_id) {
+                toggled_entity = Some((d.id.clone(), d.on));
                 d.on = !d.on;
+            }
+        } else {
+            let mut c = hub.chat.lock().unwrap();
+            if c.status == "waiting_device" {
+                c.status = "sent".into();
+            }
+        }
+        if let Some((eid, prev_on)) = toggled_entity {
+            if let Some(note) = call_ha_toggle_if_configured(hub, &eid, prev_on) {
+                *hub.ha_note.lock().unwrap() = note;
             }
         }
     } else if matched {
         hub.pending_home_toggle.lock().unwrap().remove(ask_id);
+        let mut c = hub.chat.lock().unwrap();
+        if c.status == "waiting_device" {
+            c.status = "idle".into();
+        }
     }
     if matched {
         let _ = app.emit("tunnel_apps", snapshot(hub));
@@ -687,6 +1040,13 @@ pub fn tunnel_chat_queue_draft(
         ],
     )?;
     {
+        let mut c = st.chat.lock().unwrap();
+        c.from = recipient.trim().chars().take(26).collect();
+        c.draft = message.trim().chars().take(64).collect();
+        c.status = "waiting_device".into();
+    }
+    push_chat_to_device(&app, &st, &link);
+    {
         let mut list = st.actions.lock().unwrap();
         list.insert(
             0,
@@ -706,29 +1066,85 @@ pub fn tunnel_chat_queue_draft(
 }
 
 #[tauri::command]
+pub fn tunnel_ha_configure(
+    app: AppHandle,
+    st: State<'_, TunnelAppsState>,
+    link: State<'_, crate::link::LinkState>,
+    url: String,
+    token: String,
+) -> Result<TunnelAppsSnapshot, String> {
+    let clean_url = url.trim().trim_end_matches('/').to_string();
+    if !clean_url.is_empty() && !(clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
+        return Err("La URL de Home Assistant debe empezar con http:// o https://".into());
+    }
+    save_ha_url(&clean_url);
+    *st.ha_url.lock().unwrap() = clean_url.clone();
+    if !token.trim().is_empty() {
+        if !crate::platform::secret_set(HA_KC_SERVICE, HA_KC_ACCOUNT, token.trim().as_bytes()) {
+            return Err("No se pudo guardar el token de Home Assistant en el Llavero.".into());
+        }
+    }
+    if clean_url.is_empty() {
+        *st.ha_live.lock().unwrap() = false;
+        *st.ha_note.lock().unwrap() = "URL vacía · usando modo local".into();
+    } else if let Some(tok) = ha_token() {
+        match ha_curl_request(&format!("{clean_url}/api/states"), &tok, None)
+            .and_then(|raw| parse_ha_states_json(&raw))
+        {
+            Ok(devs) if !devs.is_empty() => {
+                *st.home_devices.lock().unwrap() = devs;
+                *st.ha_live.lock().unwrap() = true;
+                *st.ha_note.lock().unwrap() = "Conectado a Home Assistant (token solo en Llavero)".into();
+            }
+            Ok(_) => {
+                *st.ha_live.lock().unwrap() = true;
+                *st.ha_note.lock().unwrap() = "Conectado a HA (sin entidades light/switch/lock)".into();
+            }
+            Err(e) => {
+                *st.ha_live.lock().unwrap() = false;
+                *st.ha_note.lock().unwrap() = e;
+            }
+        }
+    } else {
+        *st.ha_live.lock().unwrap() = false;
+        *st.ha_note.lock().unwrap() = "Falta token de Home Assistant en Llavero".into();
+    }
+    let snap = snapshot(&st);
+    let _ = app.emit("tunnel_apps", &snap);
+    push_home_to_device(&app, &st, &link);
+    Ok(snap)
+}
+
+#[tauri::command]
 pub fn tunnel_home_toggle(
     app: AppHandle,
     st: State<'_, TunnelAppsState>,
     link: State<'_, crate::link::LinkState>,
     device_id: String,
 ) -> Result<TunnelAppsSnapshot, String> {
-    let (found, sensitive, name) = {
+    let (found, sensitive, name, prev_on) = {
         let mut devs = st.home_devices.lock().unwrap();
         if let Some(d) = devs.iter_mut().find(|x| x.id == device_id) {
+            let p = d.on;
             if !d.sensitive {
                 d.on = !d.on;
-                (true, false, d.name.clone())
+                (true, false, d.name.clone(), p)
             } else {
-                (true, true, d.name.clone())
+                (true, true, d.name.clone(), p)
             }
         } else {
-            (false, false, String::new())
+            (false, false, String::new(), false)
         }
     };
     if !found {
         return Err("Dispositivo de Home Automation desconocido.".into());
     }
-    if sensitive {
+    if !sensitive {
+        if let Some(note) = call_ha_toggle_if_configured(&st, &device_id, prev_on) {
+            *st.ha_note.lock().unwrap() = note;
+        }
+        push_home_to_device(&app, &st, &link);
+    } else {
         if !crate::link::session_is_up(&link) {
             return Err("Las acciones sensibles (cerradura) requieren confirmación física en el AI Buddy.".into());
         }
@@ -786,5 +1202,11 @@ mod tests {
         assert!(!body.contains("bad()"));
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].url, "https://example.com/docs");
+
+        let ha_json = r#"[{"entity_id":"light.desk","state":"on","attributes":{"friendly_name":"Luz Desk"}},{"entity_id":"lock.front","state":"locked","attributes":{"friendly_name":"Cerradura"}}]"#;
+        let devs = parse_ha_states_json(ha_json).unwrap();
+        assert_eq!(devs.len(), 2);
+        assert!(!devs[0].sensitive && devs[0].on);
+        assert!(devs[1].sensitive && !devs[1].on);
     }
 }

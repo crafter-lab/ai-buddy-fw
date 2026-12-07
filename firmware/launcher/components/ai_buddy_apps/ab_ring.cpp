@@ -764,7 +764,7 @@ void open()
     case A_DESK: {
         const int i = index();
         const int di = i > 6 ? i - 1 : i;   /* index 6 in kDesktop is Control remoto (A_MANDO) */
-        const bool live = (di <= 8 || di == 11);   /* Sin hub..Lector + Entornos IA */
+        const bool live = true;   /* 0.6.7-a: all 12 Desktop stops wired to real Mac Hub */
         ab_sfx_play(live ? AB_SFX_CONFIRM : AB_SFX_ERROR);
         desk::open(di);
         break;

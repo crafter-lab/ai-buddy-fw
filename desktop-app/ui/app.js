@@ -972,6 +972,15 @@
       readerMeta.textContent = (T.reader_title || "Lector") + " · " + n + " pág." + preview;
     }
 
+    const haSub = $("haStatusSub");
+    if (haSub) {
+      haSub.textContent = (T.ha_note || "Modo local") + (T.ha_token_saved ? " · token guardado en Llavero" : "");
+    }
+    const haUrlEl = $("haUrlInput");
+    if (haUrlEl && !haUrlEl.matches(":focus") && T.ha_url && !haUrlEl.value) {
+      haUrlEl.value = T.ha_url;
+    }
+
     const homeList = $("homeDevicesList");
     if (homeList) {
       homeList.innerHTML = "";
@@ -1656,6 +1665,20 @@
         renderAppsMcpView();
       } catch (err) {
         $("chatQueueSub").textContent = String(err);
+      }
+    });
+    $("btnHaSave").addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        $("haStatusSub").textContent = "Conectando con Home Assistant...";
+        Object.assign(appState.tunnelApps, await invoke("tunnel_ha_configure", {
+          url: $("haUrlInput").value,
+          token: $("haTokenInput").value,
+        }));
+        $("haTokenInput").value = "";
+        renderAppsMcpView();
+      } catch (err) {
+        $("haStatusSub").textContent = String(err);
       }
     });
     $("btnDictAdd").addEventListener("click", async () => {

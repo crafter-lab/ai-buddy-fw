@@ -65,6 +65,19 @@ static int s_env_sel = -1;
 /* 0.6.6-a: live Terminal 32x16 & Reader/Browser state */
 static ab_hub_term_t s_term_cur;
 static ab_hub_read_t s_read_cur;
+/* 0.6.7-a: live Chat/Beeper & Casa/HA state */
+static ab_hub_chat_t s_chat_cur;
+static ab_hub_home_t s_home_cur;
+static int s_chat_qidx;
+static int s_home_act_idx = 2;
+static const char *chat_reply_text()
+{
+    static const char *kQuickEs[3] = {"S\xC3\xAD, voy en camino", "Ok, lo reviso ahora", "Te llamo en 10 min"};
+    static const char *kQuickEn[3] = {"Yes, on my way", "Ok, checking now", "Call you in 10 min"};
+    if (s_chat_qidx == 0 && s_chat_cur.valid && s_chat_cur.draft[0]) { return s_chat_cur.draft; }
+    const int qi = (s_chat_qidx > 0 ? s_chat_qidx - 1 : 0) % 3;
+    return language() == LANG_EN ? kQuickEn[qi] : kQuickEs[qi];
+}
 static void load_env_sel()
 {
     if (s_env_sel < 0) {
@@ -434,52 +447,99 @@ static void paint_example()
         break;
     }
     case S_CHAT: {
-        hdr2("CHAT", tr(T_R_SOON), kTeal);   /* visible name Chat; the module underneath stays Beeper */
-        lv_obj_t *m = xbox(-36, 128, 220, 54, 0x1B2433, 0, 14);
-        in_t(m, &ab_font_hanken_14, kTeal, "Ana (Ejemplo)", LV_ALIGN_TOP_LEFT, 12, 6);
-        in_t(m, &ab_font_hanken_14, kText, L("\xC2\xBFRevisamos el prototipo?", "Shall we review the prototype?"), LV_ALIGN_TOP_LEFT, 12, 27);
-        lv_obj_t *d = xbox(40, 192, 220, 54, 0x0F2A22, 0x2EE6A6, 14);
-        in_t(d, &ab_font_hanken_14, kTeal, s_sent ? L("Enviado (Ejemplo)", "Sent (Example)") : L("Borrador por voz", "Voice draft"), LV_ALIGN_TOP_LEFT, 12, 6);
-        in_t(d, &ab_font_hanken_14, kText, L("S\xC3\xAD, llego en 10 min", "Yes, there in 10 min"), LV_ALIGN_TOP_LEFT, 12, 27);
-        lv_obj_t *btn = xbox(0, 262, 200, 40, kTeal, 0, 20);
-        in_t(btn, &ab_font_hanken_14, 0x001018, L("Enviar (pide toque)", "Send (asks a tap)"), LV_ALIGN_CENTER, 0, 0);
-        xt(&ab_font_hanken_14, kDim, L("BOOT corto: dictar borrador", "BOOT short: dictate a draft"), 0, 316);
-        xt(&ab_font_hanken_14, kAmber, L("nunca env\xC3\xAD" "a directo por voz", "never sends straight from voice"), 0, 338);
+        if (s_hub_ops && s_hub_ops->chat_act) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            hdr2("CHAT", up ? L("Mac conectado \xC2\xB7 bisel: respuesta", "Mac connected \xC2\xB7 rim: reply") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+            lv_obj_t *m = xbox(-24, 128, 244, 56, 0x1B2433, 0, 14);
+            in_t(m, &ab_font_hanken_14, kTeal, (s_chat_cur.valid && s_chat_cur.from[0]) ? s_chat_cur.from : "Beeper Hub", LV_ALIGN_TOP_LEFT, 12, 6);
+            lv_obj_t *ml = in_t(m, &ab_font_hanken_14, kText, (s_chat_cur.valid && s_chat_cur.msg[0]) ? s_chat_cur.msg : L("Sin borradores pendientes", "No pending drafts"), LV_ALIGN_TOP_LEFT, 12, 27);
+            lv_obj_set_width(ml, 220); lv_label_set_long_mode(ml, LV_LABEL_LONG_CLIP);
+            lv_obj_t *d = xbox(24, 194, 244, 56, 0x0F2A22, 0x2EE6A6, 14);
+            in_t(d, &ab_font_hanken_14, kTeal, (s_sent || (s_chat_cur.valid && s_chat_cur.sent)) ? L("Enviado (f\xC3\xADsico)", "Sent (physical)") : L("Respuesta lista", "Reply ready"), LV_ALIGN_TOP_LEFT, 12, 6);
+            lv_obj_t *dl = in_t(d, &ab_font_hanken_14, kText, chat_reply_text(), LV_ALIGN_TOP_LEFT, 12, 27);
+            lv_obj_set_width(dl, 220); lv_label_set_long_mode(dl, LV_LABEL_LONG_CLIP);
+            lv_obj_t *btn = xbox(0, 264, 212, 40, kTeal, 0, 20);
+            in_t(btn, &ab_font_hanken_14, 0x001018, L("Enviar (pide toque)", "Send (asks a tap)"), LV_ALIGN_CENTER, 0, 0);
+            xt(&ab_font_hanken_14, kAmber, L("confirmaci\xC3\xB3n f\xC3\xADsica \xC2\xB7 nunca por voz", "physical tap \xC2\xB7 never by voice"), 0, 322);
+        } else {
+            hdr2("CHAT", tr(T_R_SOON), kTeal);   /* visible name Chat; the module underneath stays Beeper */
+            lv_obj_t *m = xbox(-36, 128, 220, 54, 0x1B2433, 0, 14);
+            in_t(m, &ab_font_hanken_14, kTeal, "Ana (Ejemplo)", LV_ALIGN_TOP_LEFT, 12, 6);
+            in_t(m, &ab_font_hanken_14, kText, L("\xC2\xBFRevisamos el prototipo?", "Shall we review the prototype?"), LV_ALIGN_TOP_LEFT, 12, 27);
+            lv_obj_t *d = xbox(40, 192, 220, 54, 0x0F2A22, 0x2EE6A6, 14);
+            in_t(d, &ab_font_hanken_14, kTeal, s_sent ? L("Enviado (Ejemplo)", "Sent (Example)") : L("Borrador por voz", "Voice draft"), LV_ALIGN_TOP_LEFT, 12, 6);
+            in_t(d, &ab_font_hanken_14, kText, L("S\xC3\xAD, llego en 10 min", "Yes, there in 10 min"), LV_ALIGN_TOP_LEFT, 12, 27);
+            lv_obj_t *btn = xbox(0, 262, 200, 40, kTeal, 0, 20);
+            in_t(btn, &ab_font_hanken_14, 0x001018, L("Enviar (pide toque)", "Send (asks a tap)"), LV_ALIGN_CENTER, 0, 0);
+            xt(&ab_font_hanken_14, kDim, L("BOOT corto: dictar borrador", "BOOT short: dictate a draft"), 0, 316);
+            xt(&ab_font_hanken_14, kAmber, L("nunca env\xC3\xAD" "a directo por voz", "never sends straight from voice"), 0, 338);
+        }
         break;
     }
     case S_CHATOK: {
         lv_obj_t *h = xt(&ab_font_hanken_14, kAmber, L("CHAT \xC2\xB7 CONFIRMAR", "CHAT \xC2\xB7 CONFIRM"), 0, 86); lv_obj_set_style_text_letter_space(h, 2, 0);
-        lv_obj_t *c = xbox(0, 116, 260, 64, 0x1B2433, 0, 12);
-        in_t(c, &ab_font_hanken_14, kDim, L("Para: Ana (Ejemplo)", "To: Ana (Example)"), LV_ALIGN_TOP_MID, 0, 8);
-        in_t(c, &ab_font_hanken_16, kText, L("\"S\xC3\xAD, llego en 10 min\"", "\"Yes, there in 10 min\""), LV_ALIGN_TOP_MID, 0, 32);
+        lv_obj_t *c = xbox(0, 116, 272, 66, 0x1B2433, 0, 12);
+        if (s_hub_ops && s_hub_ops->chat_act) {
+            snprintf(b, sizeof b, L("Para: %s", "To: %s"), (s_chat_cur.valid && s_chat_cur.from[0]) ? s_chat_cur.from : "Beeper Hub");
+            in_t(c, &ab_font_hanken_14, kDim, b, LV_ALIGN_TOP_MID, 0, 8);
+            lv_obj_t *dl = in_t(c, &ab_font_hanken_16, kText, chat_reply_text(), LV_ALIGN_TOP_MID, 0, 32);
+            lv_obj_set_width(dl, 250); lv_label_set_long_mode(dl, LV_LABEL_LONG_CLIP);
+        } else {
+            in_t(c, &ab_font_hanken_14, kDim, L("Para: Ana (Ejemplo)", "To: Ana (Example)"), LV_ALIGN_TOP_MID, 0, 8);
+            in_t(c, &ab_font_hanken_16, kText, L("\"S\xC3\xAD, llego en 10 min\"", "\"Yes, there in 10 min\""), LV_ALIGN_TOP_MID, 0, 32);
+        }
         xt(&ab_font_hanken_30, kTeal, L("\xC2\xBF" "Enviar?", "Send?"), 0, 204);
         xt(&ab_font_hanken_14, kText, L("toca = enviar \xC2\xB7 gira = cancelar", "tap = send \xC2\xB7 turn = cancel"), 0, 262);
         xt(&ab_font_hanken_14, kAmber, L("confirmaci\xC3\xB3n f\xC3\xAD" "sica \xC2\xB7 nunca por voz", "physical confirmation \xC2\xB7 never by voice"), 0, 288);
         break;
     }
     case S_HOME: {
-        hdr2("HOME AUTOMATION", tr(T_R_SOON), kTeal);
-        const char *kN[3] = {L("Luz estudio", "Study light"), L("Clima \xC2\xB7 22 \xC2\xB0" "C", "Climate \xC2\xB7 22 \xC2\xB0" "C"), L("Cerradura", "Lock")};
-        for (int i = 0; i < 3; i++) {
-            lv_obj_t *r = xbox(0, 130 + i * 56, 300, 46, 0x141A24, i == 2 ? 0xF59E0B : 0, 12);
-            in_t(r, &ab_font_hanken_14, kText, kN[i], LV_ALIGN_LEFT_MID, 14, 0);
-            if (i < 2) { toggle(r, s_home_on[i]); }
-            else {
-                lv_obj_t *t = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_set_size(t, 92, 28); lv_obj_align(t, LV_ALIGN_RIGHT_MID, -10, 0);
-                lv_obj_set_style_radius(t, 14, 0); lv_obj_set_style_bg_color(t, lv_color_hex(0x3A2A10), 0); lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
-                lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
-                in_t(t, &ab_font_hanken_14, kAmber, s_opened ? L("abierta", "open") : L("Toque 1 s", "Hold 1 s"), LV_ALIGN_CENTER, 0, 0);
+        if (s_hub_ops && s_hub_ops->home_act) {
+            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
+            hdr2("CASA \xC2\xB7 HOME", up ? L("Mac conectado \xC2\xB7 0 tokens aqu\xC3\xAD", "Mac connected \xC2\xB7 0 tokens here") : L("Esperando al Mac...", "Waiting for Mac..."), up ? kGreen : kAmber);
+            const char *kDef[3] = {L("Luz estudio", "Study light"), L("Clima estudio", "Studio climate"), L("Cerradura", "Lock")};
+            const int cnt = (s_home_cur.valid && s_home_cur.n > 0) ? (s_home_cur.n > 3 ? 3 : s_home_cur.n) : 3;
+            for (int i = 0; i < cnt; i++) {
+                const char *nm = (s_home_cur.valid && s_home_cur.name[i][0]) ? s_home_cur.name[i] : kDef[i];
+                const bool sens = s_home_cur.valid ? (s_home_cur.sens[i] != 0) : (i == 2);
+                const bool is_on = s_home_cur.valid ? (s_home_cur.on[i] != 0) : (i < 2 ? s_home_on[i] : (s_opened != 0));
+                lv_obj_t *r = xbox(0, 130 + i * 56, 300, 46, 0x141A24, sens ? 0xF59E0B : 0, 12);
+                in_t(r, &ab_font_hanken_14, kText, nm, LV_ALIGN_LEFT_MID, 14, 0);
+                if (!sens) { toggle(r, is_on); }
+                else {
+                    lv_obj_t *t = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_set_size(t, 96, 28); lv_obj_align(t, LV_ALIGN_RIGHT_MID, -10, 0);
+                    lv_obj_set_style_radius(t, 14, 0); lv_obj_set_style_bg_color(t, lv_color_hex(0x3A2A10), 0); lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+                    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+                    in_t(t, &ab_font_hanken_14, kAmber, is_on ? L("activa", "active") : L("Toque 1 s", "Hold 1 s"), LV_ALIGN_CENTER, 0, 0);
+                }
             }
+            xt(&ab_font_hanken_14, kDim, L("sensibles exigen mantener 1 s", "sensitive items need 1 s hold"), 0, 314);
+        } else {
+            hdr2("HOME AUTOMATION", tr(T_R_SOON), kTeal);
+            const char *kN[3] = {L("Luz estudio", "Study light"), L("Clima \xC2\xB7 22 \xC2\xB0" "C", "Climate \xC2\xB7 22 \xC2\xB0" "C"), L("Cerradura", "Lock")};
+            for (int i = 0; i < 3; i++) {
+                lv_obj_t *r = xbox(0, 130 + i * 56, 300, 46, 0x141A24, i == 2 ? 0xF59E0B : 0, 12);
+                in_t(r, &ab_font_hanken_14, kText, kN[i], LV_ALIGN_LEFT_MID, 14, 0);
+                if (i < 2) { toggle(r, s_home_on[i]); }
+                else {
+                    lv_obj_t *t = lv_obj_create(r); lv_obj_remove_style_all(t); lv_obj_set_size(t, 92, 28); lv_obj_align(t, LV_ALIGN_RIGHT_MID, -10, 0);
+                    lv_obj_set_style_radius(t, 14, 0); lv_obj_set_style_bg_color(t, lv_color_hex(0x3A2A10), 0); lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+                    lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+                    in_t(t, &ab_font_hanken_14, kAmber, s_opened ? L("abierta", "open") : L("Toque 1 s", "Hold 1 s"), LV_ALIGN_CENTER, 0, 0);
+                }
+            }
+            xt(&ab_font_hanken_14, kDim, L("Ejemplo \xC2\xB7 sensibles piden toque", "Example \xC2\xB7 sensitive ones ask a tap"), 0, 314);
         }
-        xt(&ab_font_hanken_14, kDim, L("Ejemplo \xC2\xB7 sensibles piden toque", "Example \xC2\xB7 sensitive ones ask a tap"), 0, 314);
         break;
     }
     case S_HOMEACT: {
         lv_obj_t *h = xt(&ab_font_hanken_14, kAmber, L("ACCI\xC3\x93N SENSIBLE \xC2\xB7 HA", "SENSITIVE ACTION \xC2\xB7 HA"), 0, 144); lv_obj_set_style_text_letter_space(h, 2, 0);
         lv_obj_t *c = xbox(0, 174, 250, 48, 0x1B2433, 0, 12);
-        in_t(c, &ab_font_hanken_16, kText, L("Abrir cerradura puerta", "Open the door lock"), LV_ALIGN_CENTER, 0, 0);
-        lv_obj_t *btn = xbox(0, 238, 200, 36, kAmber, 0, 18);
-        in_t(btn, &ab_font_hanken_14, 0x1A1000, L("Mant\xC3\xA9n 1 s para abrir", "Hold 1 s to open"), LV_ALIGN_CENTER, 0, 0);
+        const char *act_nm = (s_hub_ops && s_home_cur.valid && s_home_act_idx >= 0 && s_home_act_idx < 3 && s_home_cur.name[s_home_act_idx][0])
+            ? s_home_cur.name[s_home_act_idx] : L("Abrir cerradura puerta", "Open the door lock");
+        in_t(c, &ab_font_hanken_16, kText, act_nm, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_t *btn = xbox(0, 238, 210, 36, kAmber, 0, 18);
+        in_t(btn, &ab_font_hanken_14, 0x1A1000, L("Mant\xC3\xA9n 1 s para confirmar", "Hold 1 s to confirm"), LV_ALIGN_CENTER, 0, 0);
         xt(&ab_font_hanken_14, kDim, L("gira = cancelar \xC2\xB7 nunca por voz", "turn = cancel \xC2\xB7 never by voice"), 0, 290);
         break;
     }
@@ -574,6 +634,20 @@ static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKi
         if (s_hub_ops->read_poll) {
             ab_hub_read_t rd = {};
             if (s_hub_ops->read_poll(&rd)) { s_read_cur = rd; s_page = rd.page > 0 ? rd.page - 1 : 0; dirty = true; }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_CHAT || s_scr == S_CHATOK) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->chat_poll) {
+            ab_hub_chat_t ch = {};
+            if (s_hub_ops->chat_poll(&ch)) { s_chat_cur = ch; s_sent = ch.sent; dirty = true; }
+        }
+        if (dirty) { s_hub_seen = st; paint(); }
+    } else if (s_scr == S_HOME || s_scr == S_HOMEACT) {
+        bool dirty = (st != s_hub_seen);
+        if (s_hub_ops->home_poll) {
+            ab_hub_home_t hm = {};
+            if (s_hub_ops->home_poll(&hm)) { s_home_cur = hm; dirty = true; }
         }
         if (dirty) { s_hub_seen = st; paint(); }
     } else if (s_scr == S_TRACK || s_scr == S_POINT) {
@@ -770,6 +844,11 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
             ab_sfx_play(AB_SFX_TICK); paint();
         }
     }
+    else if (s_scr == S_CHAT && s_hub_ops && s_hub_ops->chat_act) {
+        s_chat_qidx = (s_chat_qidx + d + 4) % 4;
+        s_sent = 0;
+        ab_sfx_play(AB_SFX_TICK); paint();
+    }
     else if (s_scr == S_CHATOK) { s_scr = S_CHAT; ab_sfx_play(AB_SFX_BACK); paint(); }      /* turn = cancel */
     else if (s_scr == S_HOMEACT) { s_scr = S_HOME; ab_sfx_play(AB_SFX_BACK); paint(); }
 }
@@ -875,11 +954,29 @@ static void tap()
         }
     }
     else if (s_scr == S_CHAT) { s_scr = S_CHATOK; s_sent = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
-    else if (s_scr == S_CHATOK) { s_scr = S_CHAT; s_sent = 1; ab_sfx_play(AB_SFX_CONFIRM); paint(); }   /* example: nothing leaves the device */
+    else if (s_scr == S_CHATOK) {
+        if (s_hub_ops && s_hub_ops->chat_act) { s_hub_ops->chat_act(1, chat_reply_text()); }
+        s_scr = S_CHAT; s_sent = 1; ab_sfx_play(AB_SFX_CONFIRM); paint();
+    }
     else if (s_scr == S_HOME) {
         const int row = (s_p0.y - 130) / 56;
-        if (row == 0 || row == 1) { s_home_on[row] = !s_home_on[row]; ab_sfx_play(AB_SFX_TICK); paint(); }
-        else if (row == 2) { s_scr = S_HOMEACT; s_opened = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
+        if (s_hub_ops && s_hub_ops->home_act) {
+            const int cnt = (s_home_cur.valid && s_home_cur.n > 0) ? (s_home_cur.n > 3 ? 3 : s_home_cur.n) : 3;
+            if (row >= 0 && row < cnt) {
+                const bool sens = s_home_cur.valid ? (s_home_cur.sens[row] != 0) : (row == 2);
+                if (!sens) {
+                    if (s_home_cur.valid) { s_home_cur.on[row] = !s_home_cur.on[row]; }
+                    else if (row < 2) { s_home_on[row] = !s_home_on[row]; }
+                    s_hub_ops->home_act(0, row, 1);
+                    ab_sfx_play(AB_SFX_TICK); paint();
+                } else {
+                    s_home_act_idx = row; s_scr = S_HOMEACT; s_opened = 0; ab_sfx_play(AB_SFX_TICK); paint();
+                }
+            }
+        } else {
+            if (row == 0 || row == 1) { s_home_on[row] = !s_home_on[row]; ab_sfx_play(AB_SFX_TICK); paint(); }
+            else if (row == 2) { s_scr = S_HOMEACT; s_opened = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
+        }
     } else if (s_scr == S_DIAL && s_dmode == 1) {
         s_muted = !s_muted;
         if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send("mute", s_muted ? 1 : 0); }
@@ -922,7 +1019,8 @@ void on_gesture(int dx, int dy, int dt_ms)
             }
         }
     } else if (down) { ab_sfx_play(AB_SFX_BACK); hide(); }
-    if (s_scr == S_HOMEACT && ax < kTapMax && ay < kTapMax && dt_ms >= 1000) {   /* hold 1 s: example open, back to the list */
+    if (s_scr == S_HOMEACT && ax < kTapMax && ay < kTapMax && dt_ms >= 1000) {   /* hold 1 s: physical confirmation */
+        if (s_hub_ops && s_hub_ops->home_act) { s_hub_ops->home_act(0, s_home_act_idx, 1); }
         s_opened = 1; s_scr = S_HOME; ab_sfx_play(AB_SFX_CONFIRM); paint(); return;
     }
     if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { tap(); }
@@ -939,7 +1037,7 @@ static void on_input(lv_event_t *e)
         s_trk_last = p; s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = t0;
         const int rx = p.x - kC, ry = p.y - kC;
         const bool is_ptr_outer = (s_scr == S_TRACK || s_scr == S_POINT) && (rx * rx + ry * ry) >= 198 * 198;
-        s_bezel = ((s_scr == S_PAIR || s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHATOK || s_scr == S_HOMEACT) && (rx * rx + ry * ry) >= kBezelMin * kBezelMin) || is_ptr_outer;
+        s_bezel = ((s_scr == S_PAIR || s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHAT || s_scr == S_CHATOK || s_scr == S_HOMEACT) && (rx * rx + ry * ry) >= kBezelMin * kBezelMin) || is_ptr_outer;
         s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
         if (!s_bezel && s_scr == S_TRACK && s_p0.y >= 76) {
             move_glow(p.x, p.y, false);
@@ -1145,8 +1243,24 @@ void open(int stop)
             else if (s_hub_ops->read_req && s_hub_ops->state() == AB_HUB_SESSION) { s_hub_ops->read_req("cur"); }
         }
         break;
-    case 9: s_scr = S_CHAT; s_sent = 0; break;
-    case 10: s_scr = S_HOME; s_opened = 0; break;
+    case 9:
+        s_scr = S_CHAT; s_sent = 0; s_chat_qidx = 0;
+        if (s_hub_ops && s_hub_ops->chat_poll) {
+            ab_hub_chat_t ch = {};
+            s_hub_ops->chat_poll(&ch);
+            if (ch.valid) { s_chat_cur = ch; s_sent = ch.sent; }
+            if (s_hub_ops->chat_act && s_hub_ops->state() == AB_HUB_SESSION) { s_hub_ops->chat_act(0, nullptr); }
+        }
+        break;
+    case 10:
+        s_scr = S_HOME; s_opened = 0;
+        if (s_hub_ops && s_hub_ops->home_poll) {
+            ab_hub_home_t hm = {};
+            s_hub_ops->home_poll(&hm);
+            if (hm.valid) { s_home_cur = hm; }
+            if (s_hub_ops->home_act && s_hub_ops->state() == AB_HUB_SESSION) { s_hub_ops->home_act(1, 0, 0); }
+        }
+        break;
     case 11:
         s_scr = S_ENV;
         load_env_sel();
@@ -1178,7 +1292,8 @@ void sim_hub(int st, unsigned pin)
         fk_pm, fk_dial, fk_state, fk_pin, fk_paired,
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr, nullptr, nullptr
+        nullptr, nullptr, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr, nullptr
     };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }

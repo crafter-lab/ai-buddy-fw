@@ -43,6 +43,11 @@ static ab_hub_term_t s_term_box;
 static volatile int s_term_dirty;
 static ab_hub_read_t s_read_box;
 static volatile int s_read_dirty;
+/* 0.6.7-a: Chat/Beeper & Casa/HA live mailboxes */
+static ab_hub_chat_t s_chat_box;
+static volatile int s_chat_dirty;
+static ab_hub_home_t s_home_box;
+static volatile int s_home_dirty;
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
 typedef struct { uint8_t paired; char peer_id[17]; char peer_name[25]; uint8_t key[32]; } hub_store_t;
@@ -276,6 +281,33 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
             copy_kv(s_read_box.links[idx], sizeof s_read_box.links[idx], kv, n, "t");
             if (idx + 1 > s_read_box.nlinks) { s_read_box.nlinks = idx + 1; }
             s_read_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "chat_m")) {   /* 0.6.7-a: Chat/Beeper thread + draft f=from m=msg d=draft st=sent|idle */
+        const char *st = ab_kv_get(kv, n, "st");
+        portENTER_CRITICAL(&s_ask_mux);
+        s_chat_box.valid = 1;
+        s_chat_box.sent = (st && !strcmp(st, "sent")) ? 1 : 0;
+        copy_kv(s_chat_box.from, sizeof s_chat_box.from, kv, n, "f");
+        copy_kv(s_chat_box.msg, sizeof s_chat_box.msg, kv, n, "m");
+        copy_kv(s_chat_box.draft, sizeof s_chat_box.draft, kv, n, "d");
+        s_chat_dirty = 1;
+        portEXIT_CRITICAL(&s_ask_mux);
+        return;
+    }
+    if (!strcmp(type, "home_e")) {   /* 0.6.7-a: Casa/HA entity i=0..2 n=name on=0|1 s=0|1 */
+        const char *si = ab_kv_get(kv, n, "i"), *son = ab_kv_get(kv, n, "on"), *ss = ab_kv_get(kv, n, "s");
+        const int idx = si ? atoi(si) : -1;
+        if (idx >= 0 && idx < 3) {
+            portENTER_CRITICAL(&s_ask_mux);
+            s_home_box.valid = 1;
+            copy_kv(s_home_box.name[idx], sizeof s_home_box.name[idx], kv, n, "n");
+            s_home_box.on[idx] = son ? (atoi(son) ? 1 : 0) : 0;
+            s_home_box.sens[idx] = ss ? (atoi(ss) ? 1 : 0) : 0;
+            if (idx + 1 > s_home_box.n) { s_home_box.n = idx + 1; }
+            s_home_dirty = 1;
             portEXIT_CRITICAL(&s_ask_mux);
         }
         return;
@@ -593,6 +625,51 @@ static int op_read_nav(int page_0, int link_1)
     xSemaphoreGive(s_mx);
     return r == 0 ? 1 : 0;
 }
+static int op_chat_poll(ab_hub_chat_t *out)
+{
+    int dirty = 0;
+    portENTER_CRITICAL(&s_ask_mux);
+    if (out) { *out = s_chat_box; }
+    dirty = s_chat_dirty; s_chat_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return dirty;
+}
+static int op_chat_act(int send, const char *draft)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int r = -1;
+    if (ab_link_session_up(&s_l)) {
+        if (send) { r = ab_link_send(&s_l, "csend", "d", draft ? draft : "", NULL); }
+        else { r = ab_link_send(&s_l, "creq", "q", "1", NULL); }
+    }
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
+static int op_home_poll(ab_hub_home_t *out)
+{
+    int dirty = 0;
+    portENTER_CRITICAL(&s_ask_mux);
+    if (out) { *out = s_home_box; }
+    dirty = s_home_dirty; s_home_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return dirty;
+}
+static int op_home_act(int req, int idx, int ok)
+{
+    char num[16];
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int r = -1;
+    if (ab_link_session_up(&s_l)) {
+        if (req) {
+            r = ab_link_send(&s_l, "hreq", "q", "1", NULL);
+        } else if (idx >= 0 && idx < 3) {
+            snprintf(num, sizeof num, "%d", idx);
+            r = ab_link_send(&s_l, "hact", "i", num, "ok", ok ? "1" : "0", NULL);
+        }
+    }
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -667,13 +744,14 @@ void ab_hub_register(void)
         op_pres_send, op_laser_send,
         op_net_poll, op_net_req, op_env_poll, op_env_sel_send,
         op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
-        op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav
+        op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav,
+        op_chat_poll, op_chat_act, op_home_poll, op_home_act
     };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.6-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.7-a", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

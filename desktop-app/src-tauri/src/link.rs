@@ -588,7 +588,16 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                         let ok = kv.iter().find(|(k, _)| k == "ok").map(|(_, v)| v == "1").unwrap_or(false);
                         let handled_ta = app
                             .try_state::<crate::tunnel_apps::TunnelAppsState>()
-                            .map(|ta| crate::tunnel_apps::on_physical_answer(app, &ta, id, ok))
+                            .map(|ta| {
+                                let ok_ta = crate::tunnel_apps::on_physical_answer(app, &ta, id, ok);
+                                if ok_ta {
+                                    if let Some(lnk) = app.try_state::<crate::link::LinkState>() {
+                                        crate::tunnel_apps::push_home_to_device(app, &ta, &lnk);
+                                        crate::tunnel_apps::push_chat_to_device(app, &ta, &lnk);
+                                    }
+                                }
+                                ok_ta
+                            })
                             .unwrap_or(false);
                         if !handled_ta {
                             if let Some(st) = app.try_state::<crate::approve::ApproveState>() {
@@ -651,6 +660,20 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                         app.try_state::<crate::link::LinkState>(),
                     ) {
                         crate::tunnel_apps::handle_device_reader_msg(app, &ta, &lnk, &ty, &kv);
+                    }
+                } else if ty == "creq" || ty == "csend" {
+                    if let (Some(ta), Some(lnk)) = (
+                        app.try_state::<crate::tunnel_apps::TunnelAppsState>(),
+                        app.try_state::<crate::link::LinkState>(),
+                    ) {
+                        crate::tunnel_apps::handle_device_chat_msg(app, &ta, &lnk, &ty, &kv);
+                    }
+                } else if ty == "hreq" || ty == "hact" {
+                    if let (Some(ta), Some(lnk)) = (
+                        app.try_state::<crate::tunnel_apps::TunnelAppsState>(),
+                        app.try_state::<crate::link::LinkState>(),
+                    ) {
+                        crate::tunnel_apps::handle_device_home_msg(app, &ta, &lnk, &ty, &kv);
                     }
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);

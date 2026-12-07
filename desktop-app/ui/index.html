@@ -907,6 +907,17 @@
                 <button class="btn btn-primary" id="btnChatQueue" type="button">Pedir toque físico</button>
               </div>
             </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Home Assistant (token solo en Llavero)</div>
+                <div class="row-sub" id="haStatusSub">Modo local (configura URL + token en Llavero para Home Assistant real)</div>
+              </div>
+              <div class="row-actions">
+                <input class="qr-input" id="haUrlInput" type="text" placeholder="http://homeassistant.local:8123" autocomplete="off" aria-label="URL Home Assistant" />
+                <input class="text-input" id="haTokenInput" type="password" placeholder="Token HA (Llavero)" autocomplete="off" aria-label="Token Home Assistant" />
+                <button class="btn" id="btnHaSave" type="button">Conectar HA</button>
+              </div>
+            </div>
             <div id="homeDevicesList"></div>
             <div id="physicalActionsList"></div>
           </div>

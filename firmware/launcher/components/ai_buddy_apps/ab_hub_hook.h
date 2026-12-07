@@ -43,6 +43,9 @@ typedef struct {
 /* 0.6.6-a: Terminal 32x16 (#84) and Reader/Browser (#33) live mailboxes. */
 typedef struct { int valid; int n; char hdr[30]; char lines[14][34]; } ab_hub_term_t;
 typedef struct { int valid; int page; int total; int nlinks; char title[36]; char body[160]; char links[3][24]; } ab_hub_read_t;
+/* 0.6.7-a: Chat/Beeper (#32, #54) and Casa/Home Assistant (#85) live mailboxes. */
+typedef struct { int valid; int sent; char from[28]; char msg[68]; char draft[68]; } ab_hub_chat_t;
+typedef struct { int valid; int n; char name[3][26]; int on[3]; int sens[3]; } ab_hub_home_t;
 typedef struct {
     void (*pair_mode)(int on);            /* the pairing screen is open (allows pair1, advertises) */
     int (*dial)(int a, int b, int c);     /* the user dialled three numbers and tapped; 1 = paired */
@@ -69,6 +72,10 @@ typedef struct {
     int (*read_poll)(ab_hub_read_t *out); /* 0.6.6-a: Reader page + links snapshot; returns 1 if changed */
     int (*read_req)(const char *u);       /* 0.6.6-a: request URL or bookmark (@rreq u=..) */
     int (*read_nav)(int page_0, int link_1); /* 0.6.6-a: @rpage p=.. (page_0 >= 0) or @rlink n=.. (link_1 >= 1) */
+    int (*chat_poll)(ab_hub_chat_t *out); /* 0.6.7-a: Chat/Beeper snapshot; returns 1 if changed */
+    int (*chat_act)(int send, const char *draft); /* 0.6.7-a: send=0 -> @creq, send=1 -> @csend (physical tap only) */
+    int (*home_poll)(ab_hub_home_t *out); /* 0.6.7-a: Casa/HA snapshot; returns 1 if changed */
+    int (*home_act)(int req, int idx, int ok); /* 0.6.7-a: req=1 -> @hreq, else @hact i=idx ok=ok */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);
