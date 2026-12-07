@@ -264,6 +264,31 @@ static int op_ptr_send(int air, int dx, int dy, int click, int scroll)
     xSemaphoreGive(s_mx);
     return r == 0 ? 1 : 0;
 }
+/* 0.6.4-b: Presentation slide control (@pres a=next|prev|black|esc) -> Mac. */
+static int op_pres_send(const char *action)
+{
+    if (!action || !action[0]) { return 0; }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    const int r = ab_link_session_up(&s_l) ? ab_link_send(&s_l, "pres", "a", action, NULL) : -1;
+    xSemaphoreGive(s_mx);
+    if (r == 0) { ESP_LOGI(TAG, "pres tx a=%s", action); }
+    return r == 0 ? 1 : 0;
+}
+/* 0.6.4-b: Tactile red laser pointer overlay (@laser on=1|0 dx=.. dy=..) -> Mac. */
+static int op_laser_send(int on, int dx, int dy)
+{
+    char sdx[8], sdy[8];
+    snprintf(sdx, sizeof sdx, "%d", dx);
+    snprintf(sdy, sizeof sdy, "%d", dy);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int r = -1;
+    if (ab_link_session_up(&s_l)) {
+        if (on) { r = ab_link_send(&s_l, "laser", "on", "1", "dx", sdx, "dy", sdy, NULL); }
+        else { r = ab_link_send(&s_l, "laser", "on", "0", NULL); }
+    }
+    xSemaphoreGive(s_mx);
+    return r == 0 ? 1 : 0;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -332,12 +357,16 @@ static void hub_task(void *arg)
 
 void ab_hub_register(void)
 {
-    static const ab_hub_ops_t kOps = { op_pair_mode, op_dial, op_state, op_pin, op_paired, op_ask_poll, op_answer, op_ctl_send, op_ctl_poll, op_ptr_send };
+    static const ab_hub_ops_t kOps = {
+        op_pair_mode, op_dial, op_state, op_pin, op_paired,
+        op_ask_poll, op_answer, op_ctl_send, op_ctl_poll, op_ptr_send,
+        op_pres_send, op_laser_send
+    };
     s_mx = xSemaphoreCreateMutex();
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.4-a", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.6.4-b", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

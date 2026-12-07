@@ -33,7 +33,9 @@ typedef struct {
     void (*answer)(const char *id, int ok);  /* 0.6.2-a: only from a physical tap on the device; ok 0 = denied / timed out */
     int (*ctl_send)(const char *kind, int val); /* 0.6.3-a: DialKit -> Mac (`bright`/`vol` 0..100, `mute` 0/1); 1 = sent */
     int (*ctl_poll)(ab_hub_ctl_t *out);   /* 0.6.3-a, UI thread: fills *out with latest cached ctlstate; returns 1 if changed */
-    int (*ptr_send)(int air, int dx, int dy, int click, int scroll); /* 0.6.4-a: Trackpad (@ms) / Air Pointer (@tilt) -> Mac */
+    int (*ptr_send)(int air, int dx, int dy, int click, int scroll); /* 0.6.4-a/b: Trackpad (@ms) -> Mac */
+    int (*pres_send)(const char *action); /* 0.6.4-b: Presentation (@pres a=next|prev|black|esc) -> Mac */
+    int (*laser_send)(int on, int dx, int dy); /* 0.6.4-b: Tactile red laser dot (@laser on=1|0 dx=.. dy=..) -> Mac */
 } ab_hub_ops_t;
 void ab_hub_set_ops(const ab_hub_ops_t *ops);
 const ab_hub_ops_t *ab_hub_ops(void);

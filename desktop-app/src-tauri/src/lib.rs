@@ -10,6 +10,7 @@ mod games_bridge;
 mod hub;
 mod island;
 mod lan;
+mod laser;
 mod link;
 mod mac_controls;
 mod mcp_apps;
@@ -568,6 +569,7 @@ pub fn run() {
     let context_for_setup = Arc::clone(&context_state);
     let island_state = island::new_state();
     let island_for_setup = Arc::clone(&island_state);
+    let laser_state = laser::new_state();
     let ai_envs_state = ai_envs::new_state();
     let escuchar_rust_state = escuchar_rust::new_state(sessions_for_rust);
     let escuchar_rust_for_setup = Arc::clone(&escuchar_rust_state);
@@ -592,6 +594,7 @@ pub fn run() {
         .manage(pointer_state)
         .manage(context_state)
         .manage(island_state)
+        .manage(laser_state)
         .manage(ai_envs_state)
         .manage(escuchar_rust_state)
         .manage(tunnel_apps_state)
@@ -720,6 +723,7 @@ pub fn run() {
             if island_for_setup.enabled.load(Ordering::SeqCst) {
                 island::ensure_window(app.handle(), true);
             }
+            laser::ensure_window(app.handle());
             #[cfg(desktop)]
             {
                 // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).

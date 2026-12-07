@@ -67,12 +67,14 @@ static const Stop kFocus[] = {
 static const Stop kClocks[] = {   /* 0.5.9-e (#71): Reloj opens a sub-menu, the clock view and the local alarm */
     {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK_VIEW}, {T_R_ALARM, AB_GLYPH_CLOCK, A_ALARM},
 };
-static const Stop kDesktop[] = {   /* 0.5.8: vision sheet 09, ten stops; every one opens its screen through desk::open(index) */
-    {T_R_SIN_HUB, AB_GLYPH_HUB, A_DESK}, {T_R_PAIR_MAC, AB_GLYPH_PAIR, A_DESK}, {T_R_BRIGHT_VOL, AB_GLYPH_GAUGE, A_DESK},
-    {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_DESK}, {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_DESK}, {T_R_TERMINAL, AB_GLYPH_TERMINAL, A_DESK},
-    {T_R_READER, AB_GLYPH_BOOK, A_DESK}, {T_R_BEEPER, AB_GLYPH_CHAT, A_DESK}, {T_R_HOME, AB_GLYPH_HOME, A_DESK},
-    {T_R_ENVIRON, AB_GLYPH_CHIP, A_DESK},
-    {T_R_MANDO, AB_GLYPH_TRACKPAD, A_MANDO},   /* 0.6.0-d: HY300 projector remote (BLE HID) */
+static const Stop kDesktop[] = {   /* 0.6.4-b: separated Brillo, Volumen, Trackpad, Presentación (1 app = 1 stop) */
+    {T_R_SIN_HUB, AB_GLYPH_HUB, A_DESK}, {T_R_PAIR_MAC, AB_GLYPH_PAIR, A_DESK},
+    {T_R_BRIGHT_MAC, AB_GLYPH_GAUGE, A_DESK}, {T_R_VOL_MAC, AB_GLYPH_MUSIC, A_DESK},
+    {T_R_TRACKPAD, AB_GLYPH_TRACKPAD, A_DESK}, {T_R_PRESENT, AB_GLYPH_FOCUS, A_DESK},
+    {T_R_TAILSCALE, AB_GLYPH_NETWORK, A_DESK}, {T_R_TERMINAL, AB_GLYPH_TERMINAL, A_DESK},
+    {T_R_READER, AB_GLYPH_BOOK, A_DESK}, {T_R_BEEPER, AB_GLYPH_CHAT, A_DESK},
+    {T_R_HOME, AB_GLYPH_HOME, A_DESK}, {T_R_ENVIRON, AB_GLYPH_CHIP, A_DESK},
+    {T_R_MANDO, AB_GLYPH_TRACKPAD, A_MANDO},   /* Control remoto (BLE HID) */
 };
 static const Stop kMcp[] = {
     {T_R_MARITIME, AB_GLYPH_MCP, A_SOON}, {T_R_COMPOSIO, AB_GLYPH_COMPOSIO, A_SOON}, {T_R_GWS, AB_GLYPH_MCP, A_SOON},
@@ -761,7 +763,7 @@ void open()
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
         const int i = index();
-        const bool live = i == 0 || i == 1 || i == 2 || i == 4;   /* Sin hub, Emparejar, Brillo y volumen, Tailscale have a screen; the rest say Próximamente */
+        const bool live = i <= 6;   /* Sin hub, Emparejar, Brillo, Volumen, Trackpad, Presentación, Tailscale */
         ab_sfx_play(live ? AB_SFX_CONFIRM : AB_SFX_ERROR);
         desk::open(i);
         break;

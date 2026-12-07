@@ -598,6 +598,14 @@ fn pump(app: &AppHandle, hub: &LinkHub) {
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {
                         crate::pointer::handle_pointer_msg(app, &ptr, &ty, &kv);
                     }
+                } else if ty == "pres" {
+                    if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {
+                        crate::pointer::handle_presenter_msg(app, &ptr, &kv);
+                    }
+                } else if ty == "laser" {
+                    if let Some(lz) = app.try_state::<crate::laser::LaserState>() {
+                        crate::laser::handle_laser_msg(app, &lz, &kv);
+                    }
                 } else if ty == "flip" {
                     let down = kv.iter().find(|(k, _)| k == "down").map(|(_, v)| v == "1").unwrap_or(false);
                     if let Some(ptr) = app.try_state::<crate::pointer::PointerState>() {
@@ -692,6 +700,9 @@ fn on_lost(app: &AppHandle, hub: &LinkHub) {
     *hub.conn.lock().unwrap() = None;
     hub.battery_pct.store(-1, Ordering::SeqCst);
     hub.battery_chg.store(false, Ordering::SeqCst);
+    if let Some(lz) = app.try_state::<crate::laser::LaserState>() {
+        crate::laser::hide(app, &lz);
+    }
     llog(&format!("link lost (was_connected={had} was_up={was_up} encrypted={enc} pair_phase={phase} manual={manual} auto={auto})"));
     if !auto && !manual {
         if had && !enc {

@@ -762,7 +762,7 @@
     axTag.textContent = P.accessibility_trusted ? "Accesibilidad OK" : "Sin permiso";
     axTag.className = "tag " + (P.accessibility_trusted ? "ok" : "warn");
     const rxCount = Number(P.rx_count || 0);
-    const modeLabel = P.last_mode === "tilt" ? "puntero aire" : "trackpad";
+    const modeLabel = P.last_mode === "pres" ? "presentación" : P.last_mode === "tilt" ? "puntero" : "trackpad";
     if (!P.accessibility_trusted && rxCount > 0) {
       $("ptrAxSub").textContent =
         "Llegan paquetes de " + modeLabel + " (" + rxCount + "), pero macOS bloquea el cursor por Accesibilidad. Si AI Buddy ya sale activo en Ajustes, quítalo con (-) y vuelve a añadirlo.";

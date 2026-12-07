@@ -51,11 +51,25 @@ static lv_obj_t *s_x;                            /* 0.5.9-d: the example screens
 static int s_term_off, s_page, s_sent, s_opened;   /* terminal scroll, reader page, chat sent, lock opened (examples) */
 static bool s_home_on[2] = {true, false}, s_muted;
 static lv_point_t s_p0; static bool s_drag, s_bezel, s_bezel_moved; static float s_ang_acc, s_ang_last, s_ang_total;
-/* 0.6.4-a: live Trackpad touch & Air Pointer sight state */
-static lv_point_t s_trk_pos = {250, 220}, s_trk_last = {0, 0};
-static int s_trk_acc_x, s_trk_acc_y, s_air_dot_x, s_air_dot_y;
-static uint32_t s_trk_sent_ms;
-static lv_timer_t *s_air_tmr;
+/* 0.6.4-b: fast single-object Trackpad/Laser glow & Presentation timer/laser state */
+static lv_obj_t *s_trk_glow, *s_trk_core, *s_pres_tmr_lbl;
+static lv_point_t s_trk_last = {0, 0};
+static int s_trk_acc_x, s_trk_acc_y;
+static uint32_t s_trk_sent_ms, s_pres_sec, s_pres_tick_ms;
+static bool s_pres_laser, s_pres_run, s_laser_down;
+
+static void move_glow(int x, int y, bool red)
+{
+    if (!s_trk_glow || !s_trk_core) { return; }
+    lv_obj_set_style_bg_color(s_trk_glow, lv_color_hex(red ? 0xFF2D2D : kTeal), 0);
+    lv_obj_set_style_bg_color(s_trk_core, lv_color_hex(red ? 0xFF3B30 : 0xFFFFFF), 0);
+    lv_obj_set_pos(s_trk_glow, x - 26, y - 26);
+    lv_obj_remove_flag(s_trk_glow, LV_OBJ_FLAG_HIDDEN);
+}
+static void hide_glow()
+{
+    if (s_trk_glow) { lv_obj_add_flag(s_trk_glow, LV_OBJ_FLAG_HIDDEN); }
+}
 
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
 static void show(lv_obj_t *o, bool on) { if (on) { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } }
@@ -85,9 +99,11 @@ static void draw_cv(lv_event_t *e)
             l.color = lv_color_hex(on ? mix(0x1AA37C, kTeal, i * 255 / 49) : kFaint);
             lv_draw_line(layer, &l);
         }
-        lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t); t.color = lv_color_hex(kTeal);   /* sheet: arrows on the Brillo / Vol chip */
-        t.p[0].x = kC - 70; t.p[0].y = 311; t.p[1].x = kC - 62; t.p[1].y = 305; t.p[2].x = kC - 62; t.p[2].y = 317; lv_draw_triangle(layer, &t);
-        t.p[0].x = kC + 70; t.p[0].y = 311; t.p[1].x = kC + 62; t.p[1].y = 305; t.p[2].x = kC + 62; t.p[2].y = 317; lv_draw_triangle(layer, &t);
+        if (!(s_hub_ops && s_hub_ops->ctl_send)) {
+            lv_draw_triangle_dsc_t t; lv_draw_triangle_dsc_init(&t); t.color = lv_color_hex(kTeal);   /* sim sheet: arrows on the Brillo / Vol chip */
+            t.p[0].x = kC - 70; t.p[0].y = 311; t.p[1].x = kC - 62; t.p[1].y = 305; t.p[2].x = kC - 62; t.p[2].y = 317; lv_draw_triangle(layer, &t);
+            t.p[0].x = kC + 70; t.p[0].y = 311; t.p[1].x = kC + 62; t.p[1].y = 305; t.p[2].x = kC + 62; t.p[2].y = 317; lv_draw_triangle(layer, &t);
+        }
     } else if (s_scr == S_PAIR) {   /* 40 faint marks, the turned position lit; a check under each confirmed digit */
         lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l);
         l.width = 4; l.round_start = 1; l.round_end = 1;
@@ -109,36 +125,32 @@ static void draw_cv(lv_event_t *e)
             l.p1.x = cx - 12; l.p1.y = 244; l.p2.x = cx - 3; l.p2.y = 253; lv_draw_line(layer, &l);
             l.p1.x = cx - 3; l.p1.y = 253; l.p2.x = cx + 13; l.p2.y = 235; lv_draw_line(layer, &l);
         }
-    } else if (s_scr == S_TRACK) {   /* dot grid with a soft glow where the finger is */
-        const int fx = (s_hub_ops && s_hub_ops->ptr_send) ? s_trk_pos.x : 250;
-        const int fy = (s_hub_ops && s_hub_ops->ptr_send) ? s_trk_pos.y : 220;
-        lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = LV_RADIUS_CIRCLE;
-        for (int y = -7; y <= 7; y++) {
-            for (int x = -7; x <= 7; x++) {
-                const int px = kC + x * 24, py = 236 + y * 24, dx = px - fx, dy = py - fy;
-                if ((px - kC) * (px - kC) + (py - kC) * (py - kC) > 196 * 196) { continue; }
-                const int d2 = dx * dx + dy * dy, g = d2 < 2500 ? 255 - d2 * 255 / 2500 : 0;
-                const int sz = g > 0 ? 3 + g / 64 : 2;
-                r.bg_color = lv_color_hex(mix(0x3A4252, 0xFFFFFF, g));
-                lv_area_t a = {px - sz, py - sz, px + sz, py + sz};
+    } else if (s_scr == S_TRACK) {   /* 0.6.4-b: static light dot grid + outer scroll rim (never redrawn while dragging) */
+        lv_draw_arc_dsc_t rim; lv_draw_arc_dsc_init(&rim);
+        rim.center.x = kC; rim.center.y = kC; rim.radius = 204; rim.width = 2; rim.start_angle = 0; rim.end_angle = 360;
+        rim.color = lv_color_hex(0x1F2937);
+        lv_draw_arc(layer, &rim);
+        lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = LV_RADIUS_CIRCLE; r.bg_color = lv_color_hex(0x2E3848);
+        for (int y = -3; y <= 3; y++) {
+            for (int x = -3; x <= 3; x++) {
+                const int px = kC + x * 44, py = kC + y * 44;
+                if ((px - kC) * (px - kC) + (py - kC) * (py - kC) > 170 * 170) { continue; }
+                lv_area_t a = {px - 2, py - 2, px + 2, py + 2};
                 lv_draw_rect(layer, &r, &a);
             }
         }
-        lv_draw_rect_dsc_t gl; lv_draw_rect_dsc_init(&gl); gl.radius = LV_RADIUS_CIRCLE; gl.bg_opa = LV_OPA_30; gl.bg_color = lv_color_white();
-        lv_area_t ga = {fx - 34, fy - 34, fx + 34, fy + 34}; lv_draw_rect(layer, &gl, &ga);
-    } else if (s_scr == S_POINT) {   /* sight: ring, four ticks, green dot */
+    } else if (s_scr == S_POINT) {   /* 0.6.4-b: Presentation outer rim + static red laser crosshair when in laser mode */
         lv_draw_arc_dsc_t c; lv_draw_arc_dsc_init(&c);
-        c.center.x = kC; c.center.y = 226; c.radius = 92; c.width = 2; c.start_angle = 0; c.end_angle = 360; c.color = lv_color_hex(0x4B5563);
+        c.center.x = kC; c.center.y = kC; c.radius = 204; c.width = 2; c.start_angle = 0; c.end_angle = 360;
+        c.color = lv_color_hex(s_pres_laser ? 0x5C1B1E : 0x1F2937);
         lv_draw_arc(layer, &c);
-        c.radius = 44; c.color = lv_color_hex(0x6B7280); lv_draw_arc(layer, &c);
-        lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l); l.width = 3; l.round_start = 1; l.round_end = 1; l.color = lv_color_white();
-        const int t[4][4] = {{kC, 226 - 112, kC, 226 - 78}, {kC, 226 + 78, kC, 226 + 112}, {kC - 112, 226, kC - 78, 226}, {kC + 78, 226, kC + 112, 226}};
-        for (int i = 0; i < 4; i++) { l.p1.x = t[i][0]; l.p1.y = t[i][1]; l.p2.x = t[i][2]; l.p2.y = t[i][3]; lv_draw_line(layer, &l); }
-        const int ax = kC + ((s_hub_ops && s_hub_ops->ptr_send) ? s_air_dot_x : 0);
-        const int ay = 226 + ((s_hub_ops && s_hub_ops->ptr_send) ? s_air_dot_y : 0);
-        lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = LV_RADIUS_CIRCLE; r.bg_color = lv_color_hex(kTeal);
-        r.shadow_width = 24; r.shadow_color = lv_color_hex(kTeal); r.shadow_opa = LV_OPA_60;
-        lv_area_t a = {ax - 15, ay - 15, ax + 15, ay + 15}; lv_draw_rect(layer, &r, &a);
+        if (s_pres_laser) {
+            c.center.y = 226; c.radius = 96; c.color = lv_color_hex(0x4A1D20); lv_draw_arc(layer, &c);
+            c.radius = 44; c.color = lv_color_hex(0x6B2529); lv_draw_arc(layer, &c);
+            lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l); l.width = 2; l.round_start = 1; l.round_end = 1; l.color = lv_color_hex(0x991B1B);
+            const int t[4][4] = {{kC, 226 - 114, kC, 226 - 78}, {kC, 226 + 78, kC, 226 + 114}, {kC - 114, 226, kC - 78, 226}, {kC + 78, 226, kC + 114, 226}};
+            for (int i = 0; i < 4; i++) { l.p1.x = t[i][0]; l.p1.y = t[i][1]; l.p2.x = t[i][2]; l.p2.y = t[i][3]; lv_draw_line(layer, &l); }
+        }
     } else if (s_scr == S_READ) {   /* the example image: a framed card with a hill and a sun */
         lv_draw_rect_dsc_t r; lv_draw_rect_dsc_init(&r); r.radius = 10; r.bg_color = lv_color_hex(0x1B2433);
         r.border_width = 2; r.border_color = lv_color_hex(0x3B4656);
@@ -221,6 +233,8 @@ static void hide_all()
     show(s_glyph, false); show(s_hdr, false); show(s_title, false); show(s_sub, false); show(s_foot, false); show(s_hint, false); show(s_warn, false);
     show(s_btn, false); show(s_chip, false); show(s_big, false);
     for (int i = 0; i < 3; i++) { show(s_dig[i], false); show(s_card[i], false); }
+    hide_glow();
+    s_pres_tmr_lbl = nullptr;
     if (s_x) { lv_obj_clean(s_x); }
 }
 static const char *L(const char *es, const char *en) { return language() == LANG_EN ? en : es; }
@@ -270,34 +284,49 @@ static void paint_example()
     char b[64];
     switch (s_scr) {
     case S_TRACK:
-        xt(&ab_font_hanken_14, kDim, "TRACKPAD", 0, 62);
+        xt(&ab_font_hanken_14, kDim, "TRACKPAD", 0, 42);
         if (s_hub_ops && s_hub_ops->ptr_send) {
             const bool up = s_hub_ops->state() == AB_HUB_SESSION;
             xt(&ab_font_hanken_14, up ? kGreen : kAmber,
                up ? L("Mac conectado \xC2\xB7 desliza / toca", "Mac connected \xC2\xB7 slide / tap")
                   : L("Esperando al Mac...", "Waiting for Mac..."),
-               0, 84);
-            lv_label_set_text(s_chip_l, L("Puntero aire", "Air pointer"));
-            lv_obj_set_size(s_chip, 150, 34); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 368);
-            show(s_chip, true);
+               0, 62);
+            xt(&ab_font_hanken_14, 0x6B7280, L("borde: scroll \xC2\xB7 arriba abajo: salir", "rim: scroll \xC2\xB7 top swipe: exit"), 0, 396);
         } else {
-            xt(&ab_font_hanken_14, kDim, L("plano \xC2\xB7 toca: puntero \xC2\xB7 Ejemplo", "flat \xC2\xB7 tap: pointer \xC2\xB7 Example"), 0, 394);
+            xt(&ab_font_hanken_14, kDim, L("plano \xC2\xB7 Ejemplo", "flat \xC2\xB7 Example"), 0, 394);
         }
         break;
     case S_POINT:
-        xt(&ab_font_hanken_14, kDim, L("PUNTERO AIRE", "AIR POINTER"), 0, 62);
-        if (s_hub_ops && s_hub_ops->ptr_send) {
-            const bool up = s_hub_ops->state() == AB_HUB_SESSION;
-            xt(&ab_font_hanken_14, up ? kGreen : kAmber,
-               up ? L("IMU activo \xC2\xB7 toca: clic \xC2\xB7 mant\xC3\xA9n: der.", "IMU live \xC2\xB7 tap: click \xC2\xB7 hold: right")
+        if (s_pres_laser) {
+            xt(&ab_font_hanken_14, kRed, L("L\xC3\x81SER ROJO", "RED LASER"), 0, 42);
+            const bool up = s_hub_ops && s_hub_ops->state() == AB_HUB_SESSION;
+            xt(&ab_font_hanken_14, up ? kDim : kAmber,
+               up ? L("mant\xC3\xA9n y desliza \xC2\xB7 bisel: diapos", "hold & slide \xC2\xB7 rim: slides")
                   : L("Esperando al Mac...", "Waiting for Mac..."),
-               0, 84);
-            lv_label_set_text(s_chip_l, L("Trackpad", "Trackpad"));
-            lv_obj_set_size(s_chip, 150, 34); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 368);
+               0, 64);
+            lv_label_set_text(s_chip_l, L("Diapositivas", "Slides"));
+            lv_obj_set_size(s_chip, 168, 38); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 368);
             show(s_chip, true);
         } else {
-            xt(&ab_font_hanken_14, kDim, L("toca: clic \xC2\xB7 mant\xC3\xA9n: men\xC3\xBA", "tap to click \xC2\xB7 hold for menu"), 0, 344);
-            xt(&ab_font_hanken_14, 0x6B7280, L("levantado \xC2\xB7 Ejemplo, sin IMU todav\xC3\xAD" "a", "raised \xC2\xB7 Example, no IMU yet"), 0, 368);
+            const bool up = s_hub_ops && s_hub_ops->state() == AB_HUB_SESSION;
+            xt(&ab_font_hanken_14, kDim, L("PRESENTACI\xC3\x93N", "PRESENTATION"), 0, 40);
+            xt(&ab_font_hanken_14, up ? kGreen : kAmber,
+               up ? L("Mac conectado", "Mac connected") : L("Esperando al Mac...", "Waiting for Mac..."),
+               0, 60);
+            lv_obj_t *tb = xbox(0, 86, 132, 36, 0x141A24, s_pres_run ? kTeal : 0x2B3544, 18);
+            snprintf(b, sizeof b, "%02u:%02u%s", (unsigned)(s_pres_sec / 60), (unsigned)(s_pres_sec % 60), s_pres_run ? " \xC2\xB7" : "");
+            s_pres_tmr_lbl = in_t(tb, &ab_font_hanken_16, s_pres_run ? kTeal : kText, b, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_t *prev_b = xbox(-94, 138, 134, 158, 0x141A24, 0x2B3544, 20);
+            in_t(prev_b, &ab_font_hanken_30, kDim, "<", LV_ALIGN_CENTER, 0, -14);
+            in_t(prev_b, &ab_font_hanken_14, kDim, L("Anterior", "Prev"), LV_ALIGN_CENTER, 0, 28);
+            lv_obj_t *next_b = xbox(74, 138, 186, 158, 0x0F2A22, kTeal, 20);
+            in_t(next_b, &ab_font_hanken_30, kTeal, ">", LV_ALIGN_CENTER, 0, -14);
+            in_t(next_b, &ab_font_hanken_16, kText, L("Siguiente", "Next"), LV_ALIGN_CENTER, 0, 28);
+            lv_obj_t *lz_b = xbox(-76, 314, 144, 42, 0x3A1215, kRed, 21);
+            in_t(lz_b, &ab_font_hanken_14, 0xFCA5A5, L("L\xC3\xA1ser rojo", "Red laser"), LV_ALIGN_CENTER, 0, 0);
+            lv_obj_t *bk_b = xbox(76, 314, 144, 42, 0x1B2433, 0x3B4656, 21);
+            in_t(bk_b, &ab_font_hanken_14, kText, L("Negro (B)", "Black (B)"), LV_ALIGN_CENTER, 0, 0);
+            xt(&ab_font_hanken_14, 0x6B7280, L("bisel: diapos \xC2\xB7 mant\xC3\xA9n Negro: Esc", "rim: slides \xC2\xB7 hold Black: Esc"), 0, 374);
         }
         break;
     case S_TERM: {
@@ -423,27 +452,16 @@ static void hub_tick(lv_timer_t *)   /* 0.6.1/0.6.3-a: repaint pairing or DialKi
         if (dirty) { s_hub_seen = st; paint(); }
     } else if (s_scr == S_TRACK || s_scr == S_POINT) {
         if (st != s_hub_seen) { s_hub_seen = st; paint(); }
-    }
-}
-static void air_ptr_tick(lv_timer_t *)   /* 0.6.4-a: 20 Hz IMU Air Pointer streamer */
-{
-    if (!s_hub_ops || !s_hub_ops->ptr_send || !visible() || s_scr != S_POINT) { return; }
-    if (!ab_imu_ok() || s_hub_ops->state() != AB_HUB_SESSION) { return; }
-    float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-    if (!ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz)) { return; }
-    const float dead = 2.8f;
-    float vx = fabsf(gz) > dead ? -gz * 0.38f : 0.0f;
-    float vy = fabsf(gx) > dead ? -gx * 0.38f : 0.0f;
-    const int dx = (int)lrintf(vx < -40.0f ? -40.0f : vx > 40.0f ? 40.0f : vx);
-    const int dy = (int)lrintf(vy < -40.0f ? -40.0f : vy > 40.0f ? 40.0f : vy);
-    if (dx || dy) {
-        s_hub_ops->ptr_send(1, dx, dy, 0, 0);
-        s_air_dot_x = (dx * 2); if (s_air_dot_x < -64) s_air_dot_x = -64; if (s_air_dot_x > 64) s_air_dot_x = 64;
-        s_air_dot_y = (dy * 2); if (s_air_dot_y < -64) s_air_dot_y = -64; if (s_air_dot_y > 64) s_air_dot_y = 64;
-        lv_obj_invalidate(s_cv);
-    } else if (s_air_dot_x || s_air_dot_y) {
-        s_air_dot_x = 0; s_air_dot_y = 0;
-        lv_obj_invalidate(s_cv);
+        if (s_scr == S_POINT && !s_pres_laser && s_pres_run && s_pres_tmr_lbl) {
+            const uint32_t now = lv_tick_get();
+            if ((now - s_pres_tick_ms) >= 1000) {
+                s_pres_sec += (now - s_pres_tick_ms) / 1000;
+                s_pres_tick_ms = now;
+                char tb[16];
+                snprintf(tb, sizeof tb, "%02u:%02u \xC2\xB7", (unsigned)(s_pres_sec / 60), (unsigned)(s_pres_sec % 60));
+                lv_label_set_text(s_pres_tmr_lbl, tb);
+            }
+        }
     }
 }
 static void paint()
@@ -501,7 +519,9 @@ static void paint()
         put(s_hdr, tr(s_dmode ? T_D_VOL_HDR : T_D_BRIGHT_HDR), 96); show(s_hdr, true);
         dial_val(b, sizeof b); lv_label_set_text(s_big, b); lv_obj_set_width(s_big, 200); lv_obj_align(s_big, LV_ALIGN_TOP_MID, 0, 150); show(s_big, true);
         put(s_sub, s_dmode ? (s_muted ? L("silenciado \xC2\xB7 toca = sonido", "muted \xC2\xB7 tap = sound") : L("toca = silenciar", "tap = mute")) : tr(T_D_DIAL_FOOT), 244); show(s_sub, true);
-        lv_label_set_text(s_chip_l, tr(T_D_DIAL_CHIP)); lv_obj_set_size(s_chip, 170, 38); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 292); show(s_chip, true);
+        if (!(s_hub_ops && s_hub_ops->ctl_send)) {
+            lv_label_set_text(s_chip_l, tr(T_D_DIAL_CHIP)); lv_obj_set_size(s_chip, 170, 38); lv_obj_align(s_chip, LV_ALIGN_TOP_MID, 0, 292); show(s_chip, true);
+        }
         if (s_hub_ops && s_hub_ops->ctl_send) {
             const int st = s_hub_ops->state();
             s_hub_seen = st;
@@ -539,15 +559,16 @@ static void paint()
         paint_example();
         break;
     default: {   /* S_SOON: every other stop */
-        static const int kName[10] = {T_R_SIN_HUB, T_R_PAIR_MAC, T_R_BRIGHT_VOL, T_R_TRACKPAD, T_R_TAILSCALE, T_R_TERMINAL, T_R_READER, T_R_BEEPER, T_R_HOME, T_R_ENVIRON};
-        static const int kGly[10] = {AB_GLYPH_HUB, AB_GLYPH_PAIR, AB_GLYPH_GAUGE, AB_GLYPH_TRACKPAD, AB_GLYPH_NETWORK, AB_GLYPH_TERMINAL, AB_GLYPH_BOOK, AB_GLYPH_CHAT, AB_GLYPH_HOME, AB_GLYPH_CHIP};
-        static const int kSubId[10] = {T_D_SUB0, T_D_SUB1, T_D_SUB2, T_D_SUB3, T_D_SUB4, T_D_SUB5, T_D_SUB6, T_D_SUB7, T_D_SUB8, T_D_SUB9};
-        ab_glyph_ensure(kGly[s_stop]);
-        lv_image_set_src(s_glyph, &ab_glyph[kGly[s_stop]]); lv_image_set_scale(s_glyph, 256);
+        static const int kName[12] = {T_R_SIN_HUB, T_R_PAIR_MAC, T_R_BRIGHT_MAC, T_R_VOL_MAC, T_R_TRACKPAD, T_R_PRESENT, T_R_TAILSCALE, T_R_TERMINAL, T_R_READER, T_R_BEEPER, T_R_HOME, T_R_ENVIRON};
+        static const int kGly[12] = {AB_GLYPH_HUB, AB_GLYPH_PAIR, AB_GLYPH_GAUGE, AB_GLYPH_MUSIC, AB_GLYPH_TRACKPAD, AB_GLYPH_FOCUS, AB_GLYPH_NETWORK, AB_GLYPH_TERMINAL, AB_GLYPH_BOOK, AB_GLYPH_CHAT, AB_GLYPH_HOME, AB_GLYPH_CHIP};
+        static const int kSubId[12] = {T_D_SUB0, T_D_SUB1, T_D_SUB2, T_D_SUB2, T_D_SUB3, T_D_SUB3, T_D_SUB4, T_D_SUB5, T_D_SUB6, T_D_SUB7, T_D_SUB8, T_D_SUB9};
+        const int idx = (s_stop >= 0 && s_stop < 12) ? s_stop : 0;
+        ab_glyph_ensure(kGly[idx]);
+        lv_image_set_src(s_glyph, &ab_glyph[kGly[idx]]); lv_image_set_scale(s_glyph, 256);
         show(s_glyph, true); lv_obj_align(s_glyph, LV_ALIGN_TOP_MID, 0, 92);
-        put(s_title, tr(kName[s_stop]), 214); lv_obj_set_style_text_color(s_title, lv_color_hex(kText), 0); show(s_title, true);
+        put(s_title, tr(kName[idx]), 214); lv_obj_set_style_text_color(s_title, lv_color_hex(kText), 0); show(s_title, true);
         put(s_sub, tr(T_R_SOON), 262); lv_obj_set_style_text_color(s_sub, lv_color_hex(kAmber), 0); lv_obj_set_style_text_font(s_sub, &ab_font_hanken_22, 0); show(s_sub, true);
-        put(s_foot, tr(kSubId[s_stop]), 306); show(s_foot, true);
+        put(s_foot, tr(kSubId[idx]), 306); show(s_foot, true);
         put(s_warn, tr(T_D_NEEDS_HUB), 336); show(s_warn, true);
         put(s_hint, tr(T_R_SOON_HINT), 384); show(s_hint, true);
         break;
@@ -568,8 +589,12 @@ static void rotate(int d)   /* one 24 degree step of the bezel */
         if (s_hub_ops && s_hub_ops->ctl_send) { s_hub_ops->ctl_send(s_dmode ? "vol" : "bright", v); }
         ab_sfx_play(AB_SFX_TICK); paint();
     }
-    else if (s_scr == S_TRACK || s_scr == S_POINT) {
-        if (s_hub_ops && s_hub_ops->ptr_send) { s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 0, -d * 2); }
+    else if (s_scr == S_TRACK) {
+        if (s_hub_ops && s_hub_ops->ptr_send) { s_hub_ops->ptr_send(0, 0, 0, 0, -d * 2); }
+        ab_sfx_play(AB_SFX_TICK);
+    }
+    else if (s_scr == S_POINT) {
+        if (s_hub_ops && s_hub_ops->pres_send) { s_hub_ops->pres_send(d > 0 ? "next" : "prev"); }
         ab_sfx_play(AB_SFX_TICK);
     }
     else if (s_scr == S_TERM) { s_term_off = (s_term_off + (d > 0 ? 1 : 2)) % 3; ab_sfx_play(AB_SFX_TICK); paint(); }
@@ -591,8 +616,14 @@ static void bezel_track(const lv_point_t &p)
 void hide()
 {
     if (!visible()) { return; }
+    hide_glow();
+    if (s_laser_down && s_hub_ops && s_hub_ops->laser_send) {
+        s_hub_ops->laser_send(0, 0, 0);
+        s_laser_down = false;
+    }
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     if (s_x) { lv_obj_clean(s_x); }   /* example screens are freed on exit */
+    s_pres_tmr_lbl = nullptr;
     if (s_hub_ops) { s_hub_ops->pair_mode(0); }
 }
 static void tap()
@@ -605,12 +636,30 @@ static void tap()
     } else if (s_scr == S_TS && s_p0.y >= 186 && s_p0.y < 256) { s_scr = S_TSDOWN; ab_sfx_play(AB_SFX_TICK); paint(); }   /* the box row */
     else if (s_scr == S_TSDOWN) { s_scr = S_TS; ab_sfx_play(AB_SFX_CONFIRM); paint(); }
     else if (s_scr == S_TS || s_scr == S_SOON) { ab_sfx_play(AB_SFX_BACK); hide(); }
-    else if (s_scr == S_TRACK || s_scr == S_POINT) {
+    else if (s_scr == S_TRACK) {
         if (s_hub_ops && s_hub_ops->ptr_send) {
-            s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 1, 0);
+            s_hub_ops->ptr_send(0, 0, 0, 1, 0);
             ab_sfx_play(AB_SFX_TICK);
-        } else {
-            s_scr = s_scr == S_TRACK ? S_POINT : S_TRACK; ab_sfx_play(AB_SFX_TICK); paint();
+        }
+    } else if (s_scr == S_POINT && !s_pres_laser) {
+        if (s_p0.y >= 80 && s_p0.y <= 130) {
+            s_pres_run = !s_pres_run;
+            s_pres_tick_ms = lv_tick_get();
+            ab_sfx_play(AB_SFX_TICK);
+            paint();
+        } else if (s_p0.y >= 134 && s_p0.y <= 304) {
+            const bool is_next = s_p0.x >= 204;
+            if (s_hub_ops && s_hub_ops->pres_send) { s_hub_ops->pres_send(is_next ? "next" : "prev"); }
+            ab_sfx_play(is_next ? AB_SFX_CONFIRM : AB_SFX_TICK);
+        } else if (s_p0.y >= 310 && s_p0.y <= 368) {
+            if (s_p0.x < kC) {
+                s_pres_laser = true;
+                ab_sfx_play(AB_SFX_CONFIRM);
+                paint();
+            } else {
+                if (s_hub_ops && s_hub_ops->pres_send) { s_hub_ops->pres_send("black"); }
+                ab_sfx_play(AB_SFX_TICK);
+            }
         }
     }
     else if (s_scr == S_CHAT) { s_scr = S_CHATOK; s_sent = 0; ab_sfx_play(AB_SFX_TICK); paint(); }
@@ -634,13 +683,31 @@ void on_gesture(int dx, int dy, int dt_ms)
         if (down && s_scr == S_PAIR) { s_scr = S_QR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up && s_scr == S_QR) { s_scr = S_PAIR; ab_sfx_play(AB_SFX_TICK); paint(); }
         else if (up || (down && s_scr == S_QR)) { ab_sfx_play(AB_SFX_BACK); hide(); }
-    } else if ((s_scr == S_TRACK || s_scr == S_POINT) && s_hub_ops && s_hub_ops->ptr_send) {
-        /* Only swipe down starting from the top edge closes Trackpad/Pointer so normal drags move the cursor. */
-        if (down && s_p0.y < 110) { ab_sfx_play(AB_SFX_BACK); hide(); return; }
-        if (ax < kTapMax && ay < kTapMax && dt_ms >= 450) {
-            s_hub_ops->ptr_send(s_scr == S_POINT ? 1 : 0, 0, 0, 2, 0); /* long press = right click */
+    } else if (s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send) {
+        /* Only swipe down starting from the top edge closes Trackpad so almost the entire screen moves the cursor. */
+        if (down && s_p0.y < 76) { ab_sfx_play(AB_SFX_BACK); hide(); return; }
+        if (ax < kTapMax && ay < kTapMax && dt_ms >= 420) {
+            s_hub_ops->ptr_send(0, 0, 0, 2, 0); /* long press = right click */
             ab_sfx_play(AB_SFX_CONFIRM);
             return;
+        }
+        if (ax < kTapMax && ay < kTapMax && dt_ms < 320) { tap(); }
+        return;
+    } else if (s_scr == S_POINT) {
+        if (s_pres_laser) {
+            if (down && s_p0.y < 76) { ab_sfx_play(AB_SFX_BACK); hide(); return; }
+            return;
+        }
+        if (down) { ab_sfx_play(AB_SFX_BACK); hide(); return; }
+        if (ax < kTapMax && ay < kTapMax && dt_ms >= 550) {
+            if (s_p0.y >= 80 && s_p0.y <= 130) {
+                s_pres_run = false; s_pres_sec = 0; ab_sfx_play(AB_SFX_BACK); paint(); return;
+            }
+            if (s_p0.y >= 310 && s_p0.y <= 368 && s_p0.x >= kC) {
+                if (s_hub_ops && s_hub_ops->pres_send) { s_hub_ops->pres_send("esc"); }
+                ab_sfx_play(AB_SFX_BACK);
+                return;
+            }
         }
     } else if (down) { ab_sfx_play(AB_SFX_BACK); hide(); }
     if (s_scr == S_HOMEACT && ax < kTapMax && ay < kTapMax && dt_ms >= 1000) {   /* hold 1 s: example open, back to the list */
@@ -659,28 +726,60 @@ static void on_input(lv_event_t *e)
         s_p0 = p; t0 = lv_tick_get(); s_drag = true;
         s_trk_last = p; s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = t0;
         const int rx = p.x - kC, ry = p.y - kC;
-        const bool is_ptr_outer = (s_scr == S_TRACK || s_scr == S_POINT) && s_hub_ops && s_hub_ops->ptr_send && (rx * rx + ry * ry) >= 188 * 188;
+        const bool is_ptr_outer = (s_scr == S_TRACK || s_scr == S_POINT) && (rx * rx + ry * ry) >= 198 * 198;
         s_bezel = ((s_scr == S_PAIR || s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHATOK || s_scr == S_HOMEACT) && (rx * rx + ry * ry) >= kBezelMin * kBezelMin) || is_ptr_outer;
         s_bezel_moved = false; s_ang_acc = 0; s_ang_total = 0; s_ang_last = angle_of(p);
+        if (!s_bezel && s_scr == S_TRACK && s_p0.y >= 76) {
+            move_glow(p.x, p.y, false);
+        } else if (!s_bezel && s_scr == S_POINT && s_pres_laser && s_p0.y >= 76 && s_p0.y < 362) {
+            move_glow(p.x, p.y, true);
+            if (s_hub_ops && s_hub_ops->laser_send) {
+                s_laser_down = true;
+                s_hub_ops->laser_send(1, 0, 0);
+            }
+        }
     } else if (code == LV_EVENT_PRESSING && s_bezel) {
         bezel_track(p);
     } else if (code == LV_EVENT_PRESSING && s_drag && s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send) {
-        if (s_p0.y >= 110) {
+        if (s_p0.y >= 76) {
             const int dx = p.x - s_trk_last.x, dy = p.y - s_trk_last.y;
-            s_trk_last = p; s_trk_pos = p;
-            s_trk_acc_x += dx; s_trk_acc_y += dy;
-            lv_obj_invalidate(s_cv);
+            s_trk_last = p;
+            if (dx || dy) {
+                s_trk_acc_x += dx; s_trk_acc_y += dy;
+                move_glow(p.x, p.y, false);
+            }
             const uint32_t now = lv_tick_get();
-            if ((now - s_trk_sent_ms) >= 40 && (s_trk_acc_x || s_trk_acc_y)) {
+            if ((now - s_trk_sent_ms) >= 25 && (s_trk_acc_x || s_trk_acc_y)) {
                 s_hub_ops->ptr_send(0, s_trk_acc_x * 2, s_trk_acc_y * 2, 0, 0);
                 s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = now;
             }
         }
+    } else if (code == LV_EVENT_PRESSING && s_drag && s_scr == S_POINT && s_pres_laser && s_laser_down && s_hub_ops && s_hub_ops->laser_send) {
+        const int dx = p.x - s_trk_last.x, dy = p.y - s_trk_last.y;
+        s_trk_last = p;
+        if (dx || dy) {
+            s_trk_acc_x += dx; s_trk_acc_y += dy;
+            move_glow(p.x, p.y, true);
+        }
+        const uint32_t now = lv_tick_get();
+        if ((now - s_trk_sent_ms) >= 25 && (s_trk_acc_x || s_trk_acc_y)) {
+            s_hub_ops->laser_send(1, s_trk_acc_x * 2, s_trk_acc_y * 2);
+            s_trk_acc_x = 0; s_trk_acc_y = 0; s_trk_sent_ms = now;
+        }
     } else if (code == LV_EVENT_RELEASED && s_drag) {
         s_drag = false;
+        hide_glow();
         if (s_scr == S_TRACK && s_hub_ops && s_hub_ops->ptr_send && (s_trk_acc_x || s_trk_acc_y)) {
             s_hub_ops->ptr_send(0, s_trk_acc_x * 2, s_trk_acc_y * 2, 0, 0);
             s_trk_acc_x = 0; s_trk_acc_y = 0;
+        }
+        if (s_laser_down && s_hub_ops && s_hub_ops->laser_send) {
+            if (s_trk_acc_x || s_trk_acc_y) {
+                s_hub_ops->laser_send(1, s_trk_acc_x * 2, s_trk_acc_y * 2);
+                s_trk_acc_x = 0; s_trk_acc_y = 0;
+            }
+            s_hub_ops->laser_send(0, 0, 0);
+            s_laser_down = false;
         }
         if (s_bezel) {
             bezel_track(p);
@@ -715,6 +814,23 @@ static void build()
     lv_obj_set_size(s_x, 466, 466);
     lv_obj_remove_flag(s_x, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
 
+    s_trk_glow = lv_obj_create(s_root);
+    lv_obj_remove_style_all(s_trk_glow);
+    lv_obj_set_size(s_trk_glow, 52, 52);
+    lv_obj_set_style_radius(s_trk_glow, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_trk_glow, lv_color_hex(kTeal), 0);
+    lv_obj_set_style_bg_opa(s_trk_glow, LV_OPA_30, 0);
+    lv_obj_remove_flag(s_trk_glow, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_add_flag(s_trk_glow, LV_OBJ_FLAG_HIDDEN);
+    s_trk_core = lv_obj_create(s_trk_glow);
+    lv_obj_remove_style_all(s_trk_core);
+    lv_obj_set_size(s_trk_core, 14, 14);
+    lv_obj_center(s_trk_core);
+    lv_obj_set_style_radius(s_trk_core, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_trk_core, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(s_trk_core, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_trk_core, LV_OBJ_FLAG_CLICKABLE);
+
     s_glyph = lv_image_create(s_root);
     lv_obj_remove_flag(s_glyph, LV_OBJ_FLAG_CLICKABLE);
     s_hdr = lab(s_root, &ab_font_hanken_14, kDim);
@@ -730,9 +846,15 @@ static void build()
     s_btn = pill(s_root, 210, 46, kTeal, LV_OPA_COVER, &s_btn_l, [](lv_event_t *) { s_scr = S_PAIR; s_cur = 0; ab_sfx_play(AB_SFX_CONFIRM); paint(); });
     lv_obj_set_style_text_font(s_btn_l, &ab_font_hanken_16, 0); lv_obj_set_style_text_color(s_btn_l, lv_color_hex(0x001018), 0);
     s_chip = pill(s_root, 170, 38, 0xFFFFFF, LV_OPA_20, &s_chip_l, [](lv_event_t *) {
-        if (s_scr == S_TRACK) { s_scr = S_POINT; s_air_dot_x = s_air_dot_y = 0; }
-        else if (s_scr == S_POINT) { s_scr = S_TRACK; }
-        else { s_dmode ^= 1; }
+        if (s_scr == S_POINT && s_pres_laser) {
+            if (s_laser_down && s_hub_ops && s_hub_ops->laser_send) {
+                s_hub_ops->laser_send(0, 0, 0);
+                s_laser_down = false;
+            }
+            s_pres_laser = false;
+        } else {
+            s_dmode ^= 1;
+        }
         ab_sfx_play(AB_SFX_TICK); paint();
     });
     lv_obj_set_style_text_font(s_chip_l, &ab_font_hanken_16, 0); lv_obj_set_style_text_color(s_chip_l, lv_color_hex(kText), 0);
@@ -761,33 +883,35 @@ static void build()
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     if (s_hub_ops) {
         lv_timer_create(hub_tick, 400, nullptr);
-        s_air_tmr = lv_timer_create(air_ptr_tick, 50, nullptr);
     }
 }
 
 void open(int stop)
 {
-    if (stop < 0 || stop > 9) { return; }
+    if (stop < 0 || stop > 11) { return; }
     if (!s_root) { build(); }
     s_stop = stop;
     switch (stop) {
     case 0: s_scr = S_HUB; break;
     case 1: s_scr = S_PAIR; s_cur = 0; s_code[0] = s_code[1] = s_code[2] = 0; break;
-    case 2:
+    case 2: /* Brillo del Mac */
+    case 3: /* Volumen del Mac */
         s_scr = S_DIAL;
+        s_dmode = (stop == 3) ? 1 : 0;
         if (s_hub_ops && s_hub_ops->ctl_poll) {
             ab_hub_ctl_t c = {0, 0, 0, 0};
             s_hub_ops->ctl_poll(&c);
             if (c.valid) { s_bright = c.bright; s_vol = c.vol; s_muted = (c.muted != 0); }
         }
         break;
-    case 3: s_scr = S_TRACK; break;
-    case 4: s_scr = S_TS; break;
-    case 5: s_scr = S_TERM; s_term_off = 0; break;
-    case 6: s_scr = S_READ; s_page = 0; break;
-    case 7: s_scr = S_CHAT; s_sent = 0; break;
-    case 8: s_scr = S_HOME; s_opened = 0; break;
-    case 9: s_scr = S_ENV; break;
+    case 4: s_scr = S_TRACK; break;
+    case 5: s_scr = S_POINT; s_pres_laser = false; s_laser_down = false; break;
+    case 6: s_scr = S_TS; break;
+    case 7: s_scr = S_TERM; s_term_off = 0; break;
+    case 8: s_scr = S_READ; s_page = 0; break;
+    case 9: s_scr = S_CHAT; s_sent = 0; break;
+    case 10: s_scr = S_HOME; s_opened = 0; break;
+    case 11: s_scr = S_ENV; break;
     default: s_scr = S_SOON; break;
     }
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
@@ -806,7 +930,7 @@ static int fk_paired(void) { return 0; }
 /* Host sim only: pretend the hub backend is in link state `st` (ab_hub_state_t) with Bluetooth PIN `pin`, to render those frames. */
 void sim_hub(int st, unsigned pin)
 {
-    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr, nullptr };
+    static const ab_hub_ops_t kFake = { fk_pm, fk_dial, fk_state, fk_pin, fk_paired, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
     s_hub_ops = &kFake; s_fake_st = st; s_fake_pin = pin;
     if (!s_root) { return; }
     s_scr = S_PAIR; paint();

@@ -52,6 +52,8 @@ struct RxStats {
     last_mode: String,
     blocked_by_ax: bool,
     last_emit: Instant,
+    rem_x: f64,
+    rem_y: f64,
 }
 
 pub struct PointerHub {
@@ -118,6 +120,7 @@ mod macos_ptr {
     type FnEventCreate = unsafe extern "C" fn(*const c_void) -> *mut c_void;
     type FnEventLoc = unsafe extern "C" fn(*const c_void) -> CGPoint;
     type FnMouseEvent = unsafe extern "C" fn(*const c_void, u32, CGPoint, u32) -> *mut c_void;
+    type FnKeyEvent = unsafe extern "C" fn(*const c_void, u16, bool) -> *mut c_void;
     type FnSetIntField = unsafe extern "C" fn(*mut c_void, u32, i64);
     type FnScrollEvent = unsafe extern "C" fn(*const c_void, u32, u32, i32) -> *mut c_void;
     type FnEventPost = unsafe extern "C" fn(u32, *mut c_void);
@@ -142,6 +145,7 @@ mod macos_ptr {
         create: FnEventCreate,
         get_loc: FnEventLoc,
         mouse: FnMouseEvent,
+        key: Option<FnKeyEvent>,
         set_int_field: Option<FnSetIntField>,
         scroll: Option<FnScrollEvent>,
         post: FnEventPost,
@@ -169,6 +173,7 @@ mod macos_ptr {
                 let f_create = sym(h_cg, "CGEventCreate");
                 let f_loc = sym(h_cg, "CGEventGetLocation");
                 let f_mouse = sym(h_cg, "CGEventCreateMouseEvent");
+                let f_key = sym(h_cg, "CGEventCreateKeyboardEvent");
                 let f_set_int = sym(h_cg, "CGEventSetIntegerValueField");
                 let f_scroll = sym(h_cg, "CGEventCreateScrollWheelEvent");
                 let f_post = sym(h_cg, "CGEventPost");
@@ -217,6 +222,7 @@ mod macos_ptr {
                     create: std::mem::transmute(f_create),
                     get_loc: std::mem::transmute(f_loc),
                     mouse: std::mem::transmute(f_mouse),
+                    key: if f_key.is_null() { None } else { Some(std::mem::transmute(f_key)) },
                     set_int_field: if f_set_int.is_null() { None } else { Some(std::mem::transmute(f_set_int)) },
                     scroll: if f_scroll.is_null() { None } else { Some(std::mem::transmute(f_scroll)) },
                     post: std::mem::transmute(f_post),
@@ -316,6 +322,41 @@ mod macos_ptr {
         true
     }
 
+    pub fn current_cursor_location() -> Option<(f64, f64)> {
+        let api = load_api()?;
+        unsafe {
+            let ev = (api.create)(std::ptr::null());
+            if ev.is_null() {
+                return None;
+            }
+            let pt = (api.get_loc)(ev);
+            (api.release)(ev);
+            Some((pt.x, pt.y))
+        }
+    }
+
+    /// Sends a macOS virtual key tap (down + up) via CoreGraphics for Presentation controls.
+    pub fn send_key(keycode: u16) -> bool {
+        let Some(api) = load_api() else { return false };
+        let Some(key_fn) = api.key else { return false };
+        if !is_accessibility_trusted() {
+            return false;
+        }
+        unsafe {
+            let d = key_fn(std::ptr::null(), keycode, true);
+            let u = key_fn(std::ptr::null(), keycode, false);
+            if !d.is_null() {
+                (api.post)(0 /* kCGHIDEventTap */, d);
+                (api.release)(d);
+            }
+            if !u.is_null() {
+                (api.post)(0 /* kCGHIDEventTap */, u);
+                (api.release)(u);
+            }
+        }
+        true
+    }
+
     pub fn set_input_volume(vol: u8) {
         let _ = Command::new("/usr/bin/osascript")
             .args(["-e", &format!("set volume input volume {}", vol.min(100))])
@@ -345,8 +386,14 @@ mod macos_ptr {
     pub fn is_accessibility_trusted() -> bool { false }
     pub fn open_accessibility_prefs() {}
     pub fn apply_mouse(_dx: f64, _dy: f64, _click: u8, _scroll: i32) -> bool { false }
+    pub fn current_cursor_location() -> Option<(f64, f64)> { None }
+    pub fn send_key(_keycode: u16) -> bool { false }
     pub fn set_input_volume(_vol: u8) {}
     pub fn get_input_volume() -> u8 { 60 }
+}
+
+pub fn current_cursor_location() -> Option<(f64, f64)> {
+    macos_ptr::current_cursor_location()
 }
 
 pub fn new_state() -> PointerState {
@@ -359,6 +406,8 @@ pub fn new_state() -> PointerState {
             last_mode: String::new(),
             blocked_by_ax: false,
             last_emit: Instant::now() - Duration::from_secs(10),
+            rem_x: 0.0,
+            rem_y: 0.0,
         }),
     })
 }
@@ -394,9 +443,19 @@ pub fn handle_pointer_msg(app: &AppHandle, hub: &PointerHub, ty: &str, kv: &[(St
     let raw_dx = get_f("dx");
     let raw_dy = get_f("dy");
     let mag = (raw_dx * raw_dx + raw_dy * raw_dy).sqrt();
-    let gain = speed * (1.0 + accel * (mag / 18.0).min(1.5));
-    let dx = raw_dx * gain;
-    let dy = raw_dy * gain;
+    // Ergonomic precision-to-flick curve: slow finger drags stay 1:1 crisp, fast swipes span the screen.
+    let norm = (mag / 10.0).min(3.5);
+    let gain = speed * (0.85 + accel * 1.45 * norm.powf(1.25));
+    let (dx, dy) = {
+        let mut st = hub.stats.lock().unwrap();
+        let fx = raw_dx * gain + st.rem_x;
+        let fy = raw_dy * gain + st.rem_y;
+        let ix = fx.trunc();
+        let iy = fy.trunc();
+        st.rem_x = fx - ix;
+        st.rem_y = fy - iy;
+        (ix, iy)
+    };
     let click = kv.iter().find(|(a, _)| a == "c").and_then(|(_, v)| v.parse::<u8>().ok()).unwrap_or(0);
     let scroll = (get_f("sc") * (settings.scroll_speed as f64)).round() as i32;
     let applied = macos_ptr::apply_mouse(dx, dy, click, scroll);
@@ -417,6 +476,30 @@ pub fn handle_pointer_msg(app: &AppHandle, hub: &PointerHub, ty: &str, kv: &[(St
     if should_emit {
         let _ = app.emit("pointer", snapshot(hub));
     }
+}
+
+/// Handles `@pres a=next|prev|black|esc` from the AI Buddy Presentation app (no gyro).
+pub fn handle_presenter_msg(app: &AppHandle, hub: &PointerHub, kv: &[(String, String)]) {
+    let act = kv
+        .iter()
+        .find(|(k, _)| k == "a")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    let keycode = match act {
+        "next" => 124u16,  // kVK_RightArrow
+        "prev" => 123u16,  // kVK_LeftArrow
+        "black" => 11u16,  // kVK_ANSI_B
+        "esc" => 53u16,    // kVK_Escape
+        _ => return,
+    };
+    let ok = macos_ptr::send_key(keycode);
+    {
+        let mut st = hub.stats.lock().unwrap();
+        st.rx_count = st.rx_count.saturating_add(1);
+        st.last_mode = "pres".into();
+        st.blocked_by_ax = !ok;
+    }
+    let _ = app.emit("pointer", snapshot(hub));
 }
 
 /// Applies `@flip down=1|0` from device IMU on a background thread so BLE notifications never stall.
