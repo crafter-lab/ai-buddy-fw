@@ -23,6 +23,7 @@ mod sim;
 mod store;
 mod tailscale;
 mod tunnel_apps;
+mod voice_gw;
 
 use hub::{HubRegistry, ModuleStatus};
 use serde::{Deserialize, Serialize};
@@ -565,6 +566,7 @@ pub fn run() {
     let mac_controls_state = mac_controls::new_state();
     let agents_state = agents::new_state();
     let agent_router_state = agent_router::new_state();
+    let agent_router_for_setup = Arc::clone(&agent_router_state);
     let device_cfg_state = device_cfg::new_state();
     let pointer_state = pointer::new_state();
     let context_state = context::new_state();
@@ -742,6 +744,12 @@ pub fn run() {
             agents::start_watcher(
                 app.handle().clone(),
                 Arc::clone(&agents_for_setup),
+                Arc::clone(&link_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
+            voice_gw::start_server(
+                app.handle().clone(),
+                Arc::clone(&agent_router_for_setup),
                 Arc::clone(&link_for_setup),
                 Arc::clone(&stopping_for_setup),
             );

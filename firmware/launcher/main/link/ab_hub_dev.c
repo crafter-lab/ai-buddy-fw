@@ -45,6 +45,9 @@ typedef struct {
     ab_hub_chat_t chat;
     ab_hub_home_t home;
     ab_hub_uso_t  uso;
+    char voice_gw_url[96];
+    char voice_ag_id[24];
+    char voice_ag_name[32];
 } hub_ps_boxes_t;
 static hub_ps_boxes_t *s_pb;
 #define s_term_box (s_pb->term)
@@ -57,6 +60,7 @@ static volatile int s_read_dirty;
 static volatile int s_chat_dirty;
 static volatile int s_home_dirty;
 static volatile int s_uso_dirty;
+static volatile int s_voice_dirty;
 static volatile uint16_t s_agent_mask; /* 0.7.2: live active agents bitmask from Mac (@ag_mask) */
 static volatile int s_need_state;   /* send @state / @bat soon (session just came up) */
 
@@ -365,6 +369,25 @@ static void cb_msg(void *u, const char *type, const ab_kv_t *kv, int n)
         const char *m = ab_kv_get(kv, n, "m");
         if (m && m[0]) {
             s_agent_mask = (uint16_t)strtoul(m, NULL, 16);
+        }
+        return;
+    }
+    if (!strcmp(type, "voice_gw")) {   /* 0.8.2: Mac LAN Voice Gateway url=ws://<ip>:7434 */
+        if (s_pb) {
+            portENTER_CRITICAL(&s_ask_mux);
+            copy_kv(s_pb->voice_gw_url, sizeof s_pb->voice_gw_url, kv, n, "url");
+            s_voice_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
+        }
+        return;
+    }
+    if (!strcmp(type, "voice_ag")) {   /* 0.8.2: Active voice agent id=<fw_id> n=<display> */
+        if (s_pb) {
+            portENTER_CRITICAL(&s_ask_mux);
+            copy_kv(s_pb->voice_ag_id, sizeof s_pb->voice_ag_id, kv, n, "id");
+            copy_kv(s_pb->voice_ag_name, sizeof s_pb->voice_ag_name, kv, n, "n");
+            s_voice_dirty = 1;
+            portEXIT_CRITICAL(&s_ask_mux);
         }
         return;
     }
@@ -761,6 +784,17 @@ static int op_qr_payload(char *out, int cap)
     return (n > 0 && n < cap) ? n : 0;
 }
 static uint16_t op_agent_mask(void) { return s_agent_mask; }
+static int op_voice_poll(char *url_out, int url_cap, char *ag_id, int id_cap, char *ag_name, int nm_cap)
+{
+    if (!s_voice_dirty || !s_pb) { return 0; }
+    portENTER_CRITICAL(&s_ask_mux);
+    if (url_out && url_cap > 0) { snprintf(url_out, (size_t)url_cap, "%s", s_pb->voice_gw_url); }
+    if (ag_id && id_cap > 0) { snprintf(ag_id, (size_t)id_cap, "%s", s_pb->voice_ag_id); }
+    if (ag_name && nm_cap > 0) { snprintf(ag_name, (size_t)nm_cap, "%s", s_pb->voice_ag_name); }
+    s_voice_dirty = 0;
+    portEXIT_CRITICAL(&s_ask_mux);
+    return 1;
+}
 static void send_state(void)
 {
     int p = -1; bool chg = false;
@@ -837,14 +871,14 @@ void ab_hub_register(void)
         op_sync_poll, op_cfg_report, op_alarm_report, op_focus_report,
         op_term_poll, op_term_cmd, op_read_poll, op_read_req, op_read_nav,
         op_chat_poll, op_chat_act, op_home_poll, op_home_act,
-        op_uso_poll, op_uso_req, op_qr_payload, op_agent_mask
+        op_uso_poll, op_uso_req, op_qr_payload, op_agent_mask, op_voice_poll
     };
     s_mx = xSemaphoreCreateMutex();
     s_pb = (hub_ps_boxes_t *)heap_caps_calloc(1, sizeof(hub_ps_boxes_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_BT);
     char id[17]; snprintf(id, sizeof id, "ab%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     const ab_link_cb_t cb = { cb_send, cb_rand, cb_save, cb_event, cb_msg, NULL };
-    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.8.0", &cb);
+    ab_link_init(&s_l, AB_ROLE_DEV, id, "AI Buddy", "0.8.2", &cb);
     hub_store_t st; size_t n = sizeof st; nvs_handle_t h;
     if (nvs_open("ab_hub", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "pair", &st, &n) == ESP_OK && n == sizeof st && st.paired) {

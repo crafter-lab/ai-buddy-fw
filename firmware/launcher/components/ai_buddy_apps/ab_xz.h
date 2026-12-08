@@ -20,6 +20,8 @@ typedef struct { ab_xz_ev_kind_t kind; int state; int err; char text[160]; } ab_
 void ab_xz_boot_load(void);       /* app_main, internal stack: read nvs (uuid, websocket url/token) once */
 bool ab_xz_has_activation(void);
 void ab_xz_start(void);           /* open a conversation (no-op if one is open) */
+void ab_xz_start_agent(const char *agent_id); /* 0.8.2: talk to xiaozhi or any hub-routed agent via LAN Voice Gateway */
+void ab_xz_set_hub_gateway(const char *ws_url); /* 0.8.2: ws://<mac-ip>:7434 pushed over BLE (@voice_gw) */
 void ab_xz_tap(void);             /* listening: end my turn now; speaking: interrupt and listen again */
 void ab_xz_stop(void);            /* close the conversation */
 void ab_xz_debug_hook(void);      /* device: "xz start|stop|tap" over the USB console (bench tests) */

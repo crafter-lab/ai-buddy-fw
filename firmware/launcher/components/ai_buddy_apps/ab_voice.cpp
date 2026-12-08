@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "lvgl.h"
 #include "esp_lib_utils.h"
 #include "ab_voice.hpp"
@@ -19,10 +20,12 @@ LV_FONT_DECLARE(ab_font_hanken_22)
 namespace ai_buddy::voice {
 
 static constexpr int kSwipeMin = 60, kTapMax = 24;
-static lv_obj_t *s_root, *s_state_lbl, *s_text_lbl;
+static lv_obj_t *s_root, *s_agent_lbl, *s_state_lbl, *s_text_lbl;
 static lv_timer_t *s_poll, *s_close_tm;
 static Origin s_from = FROM_LOCK;
 static bool s_active;
+static char s_agent_id[24] = "xiaozhi";
+static char s_agent_name[32] = "xiaozhi";
 #if CONFIG_AB_SERIAL_SHOT
 static bool s_activation_message;
 extern "C" bool ab_shot_activation_visible() { return s_active && s_activation_message; }
@@ -30,7 +33,13 @@ extern "C" bool ab_shot_activation_visible() { return s_active && s_activation_m
 static int s_mood = AB_MOOD_HAPPY;
 static lv_point_t s_p0; static uint32_t s_t0;
 
-const char *home_agent() { return "xiaozhi"; }
+const char *home_agent() { return s_agent_id[0] ? s_agent_id : "xiaozhi"; }
+void set_agent(const char *id, const char *label)
+{
+    if (id && id[0]) { snprintf(s_agent_id, sizeof s_agent_id, "%s", id); }
+    if (label && label[0]) { snprintf(s_agent_name, sizeof s_agent_name, "%s", label); }
+    else if (id && id[0]) { snprintf(s_agent_name, sizeof s_agent_name, "%s", id); }
+}
 bool active() { return s_active; }
 
 static void hide_now()
@@ -147,6 +156,13 @@ void init()
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_PRESSED, nullptr);
     lv_obj_add_event_cb(s_root, on_input, LV_EVENT_RELEASED, nullptr);
 
+    s_agent_lbl = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_agent_lbl, &ab_font_hanken_16, 0);
+    lv_obj_set_style_text_color(s_agent_lbl, lv_color_hex(0x38BDF8), 0);
+    lv_obj_align(s_agent_lbl, LV_ALIGN_TOP_MID, 0, 34);
+    lv_label_set_text(s_agent_lbl, "");
+    lv_obj_add_flag(s_agent_lbl, LV_OBJ_FLAG_HIDDEN);
+
     s_text_lbl = lv_label_create(s_root);
     lv_obj_set_width(s_text_lbl, 300);
     lv_label_set_long_mode(s_text_lbl, LV_LABEL_LONG_DOT);
@@ -167,6 +183,12 @@ void init()
     s_poll = lv_timer_create(poll_cb, 50, nullptr);
 }
 
+void start_agent(Origin from, const char *id, const char *label)
+{
+    set_agent(id, label);
+    start(from);
+}
+
 void start(Origin from)
 {
     if (!s_root) { return; }
@@ -181,13 +203,21 @@ void start(Origin from)
     s_from = from; s_active = true; s_mood = AB_MOOD_HAPPY;
     ESP_UTILS_LOGI("voice: start with %s (from %s)", home_agent(), from == FROM_RING ? "ring" : "lock");
     lock::show_screen(sys::LOCK_FACE);          /* the Cara is the face of the conversation */
+    if (s_agent_lbl) {
+        if (strcmp(home_agent(), "xiaozhi") != 0) {
+            lv_label_set_text(s_agent_lbl, s_agent_name[0] ? s_agent_name : home_agent());
+            lv_obj_remove_flag(s_agent_lbl, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_agent_lbl, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     lv_label_set_text(s_text_lbl, "");
     lv_obj_set_style_text_color(s_text_lbl, lv_color_hex(0x9CA3AF), 0);
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
     show_state(AB_XZ_CONNECTING);
     ab_xz_set_volume(sys::volume());
-    ab_xz_start();
+    ab_xz_start_agent(home_agent());
 }
 
 void stop()

@@ -38,6 +38,8 @@ bool ab_xz_is_speaking(void) { return s_state == AB_XZ_SPEAKING; }
 void ab_xz_set_tts_cb(ab_xz_tts_cb_t cb) { s_tts_cb = cb; }
 static char s_act_code[16];
 static char *s_uuid, *s_url, *s_token;   /* PSRAM copies; s_token is secret */
+static char *s_hub_ws_url;               /* 0.8.2: PSRAM copy of Mac LAN Voice Gateway URL (ws://<ip>:7434) */
+static char s_agent_id[24] = "xiaozhi";  /* 0.8.2: active voice agent id ("xiaozhi" or hub-routed agent) */
 static int s_ws_version = 1;
 
 static void *ps_malloc(size_t n) { void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); return p ? p : malloc(n); }
@@ -102,10 +104,12 @@ bool ab_xz_poll(ab_xz_event_t *ev) { return s_evq && xQueueReceive(s_evq, ev, 0)
 const char *ab_xz_activation_code(void) { return s_act_code; }
 void ab_xz_set_volume(int pct) { ab_aout_set_volume(pct); }   /* 0.5.7: one volume for voice, Música and system sounds */
 int ab_xz_volume(void) { return ab_aout_volume(); }
+void ab_xz_set_hub_gateway(const char *ws_url) { ps_set(&s_hub_ws_url, (ws_url && ws_url[0]) ? ws_url : NULL); }
 
 #ifdef AB_QEMU
 /* ------------------------------------------------------------ QEMU: UI only, the scenario plays the server */
-void ab_xz_start(void) { ensure_queue(); if (s_state == AB_XZ_OFF) set_state(AB_XZ_CONNECTING); }
+void ab_xz_start(void) { snprintf(s_agent_id, sizeof s_agent_id, "%s", "xiaozhi"); ensure_queue(); if (s_state == AB_XZ_OFF) set_state(AB_XZ_CONNECTING); }
+void ab_xz_start_agent(const char *agent_id) { snprintf(s_agent_id, sizeof s_agent_id, "%s", (agent_id && agent_id[0]) ? agent_id : "xiaozhi"); ensure_queue(); if (s_state == AB_XZ_OFF) set_state(AB_XZ_CONNECTING); }
 void ab_xz_tap(void) { if (s_state == AB_XZ_LISTENING) set_state(AB_XZ_THINKING); else if (s_state == AB_XZ_SPEAKING) set_state(AB_XZ_LISTENING); }
 void ab_xz_stop(void) { set_state(AB_XZ_OFF); }
 void ab_xz_debug_hook(void) {}
@@ -417,16 +421,27 @@ out:
     return ret;
 }
 
+static bool is_hub_agent(void) { return s_agent_id[0] && strcmp(s_agent_id, "xiaozhi") != 0; }
+
 static bool ws_connect(void)
 {
     char *hdr = ps_malloc(512);
-    if (!hdr) return false;
-    const char *bearer = strchr(s_token ? s_token : "", ' ') ? "" : "Bearer ";
-    snprintf(hdr, 512, "Authorization: %s%s\r\nProtocol-Version: %d\r\nDevice-Id: %s\r\nClient-Id: %s\r\n", bearer, s_token ? s_token : "", s_ws_version, s_mac, s_uuid);
-    esp_websocket_client_config_t c = {.uri = s_url, .headers = hdr, .task_stack = 6144, .buffer_size = 2048, .network_timeout_ms = 10000,
-        .disable_auto_reconnect = true, .crt_bundle_attach = esp_crt_bundle_attach, .ping_interval_sec = 30};
+    char *uri = ps_malloc(256);
+    if (!hdr || !uri) { free(hdr); free(uri); return false; }
+    const bool hub = is_hub_agent();
+    if (hub) {
+        snprintf(uri, 256, "%s/voice?agent=%s", s_hub_ws_url ? s_hub_ws_url : "", s_agent_id);
+        snprintf(hdr, 512, "Agent-Id: %s\r\nProtocol-Version: 1\r\nDevice-Id: %s\r\n", s_agent_id, s_mac);
+    } else {
+        snprintf(uri, 256, "%s", s_url ? s_url : "");
+        const char *bearer = strchr(s_token ? s_token : "", ' ') ? "" : "Bearer ";
+        snprintf(hdr, 512, "Authorization: %s%s\r\nProtocol-Version: %d\r\nDevice-Id: %s\r\nClient-Id: %s\r\n", bearer, s_token ? s_token : "", s_ws_version, s_mac, s_uuid);
+    }
+    const bool use_tls = strncmp(uri, "wss://", 6) == 0;
+    esp_websocket_client_config_t c = {.uri = uri, .headers = hdr, .task_stack = 6144, .buffer_size = 2048, .network_timeout_ms = 10000,
+        .disable_auto_reconnect = true, .crt_bundle_attach = use_tls ? esp_crt_bundle_attach : NULL, .ping_interval_sec = 30};
     s_ws = esp_websocket_client_init(&c);
-    memset(hdr, 0, 512); free(hdr);
+    memset(hdr, 0, 512); free(hdr); free(uri);
     if (!s_ws) return false;
     esp_websocket_register_events(s_ws, WEBSOCKET_EVENT_ANY, ws_event, NULL);
     if (esp_websocket_client_start(s_ws) != ESP_OK) return false;
@@ -481,12 +496,17 @@ static void ctl_task(void *arg)
         case C_START: {
             if (s_state != AB_XZ_OFF) break;
             set_state(AB_XZ_CONNECTING);
-            if (!s_uuid) { fail(AB_XZ_ERR_NO_ACTIVATION); break; }
+            const bool hub = is_hub_agent();
             if (!wifi_up()) { fail(AB_XZ_ERR_NO_WIFI); break; }
             uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_STA);
             snprintf(s_mac, sizeof s_mac, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-            if (!s_ota_done) { int r = ota_check(); if (r == 1) { fail(AB_XZ_ERR_ACTIVATE); break; } if (r == 0) s_ota_done = true; }
-            if (!s_url) { fail(AB_XZ_ERR_CONNECT); break; }
+            if (hub) {
+                if (!s_hub_ws_url || !s_hub_ws_url[0]) { fail(AB_XZ_ERR_CONNECT); break; }
+            } else {
+                if (!s_uuid) { fail(AB_XZ_ERR_NO_ACTIVATION); break; }
+                if (!s_ota_done) { int r = ota_check(); if (r == 1) { fail(AB_XZ_ERR_ACTIVATE); break; } if (r == 0) s_ota_done = true; }
+                if (!s_url) { fail(AB_XZ_ERR_CONNECT); break; }
+            }
             if (!audio_open()) { fail(AB_XZ_ERR_AUDIO); break; }
             s_session[0] = 0; s_st_frames = s_st_fail = s_st_peak = s_st_rx_audio = 0;
             ps_off();
@@ -500,7 +520,7 @@ static void ctl_task(void *arg)
                     while (esp_timer_get_time() - w0 < wait_us) { if (xQueueReceive(s_cmd, &c, pdMS_TO_TICKS(200)) == pdTRUE && c == C_STOP) { stopped = true; break; } }
                     if (stopped) break;
                     if (!wifi_up()) { why = AB_XZ_ERR_NO_WIFI; break; }
-                    if (attempt == 2) { int r = ota_check(); if (r == 1) { why = AB_XZ_ERR_ACTIVATE; break; } }   /* token / url refresh */
+                    if (!hub && attempt == 2) { int r = ota_check(); if (r == 1) { why = AB_XZ_ERR_ACTIVATE; break; } }   /* token / url refresh */
                 }
                 s_session[0] = 0;
                 if (!ws_connect()) { ESP_LOGW(TAG, "websocket connect failed (try %d)", attempt + 1); ws_close(); why = AB_XZ_ERR_CONNECT; continue; }
@@ -598,14 +618,16 @@ void ab_xz_debug_hook(void)
     xTaskCreatePinnedToCoreWithCaps(dbg_task, "xz_dbg", 4096, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
 }
 
-void ab_xz_start(void)
+void ab_xz_start_agent(const char *agent_id)
 {
+    snprintf(s_agent_id, sizeof s_agent_id, "%s", (agent_id && agent_id[0]) ? agent_id : "xiaozhi");
     ab_music_yield_to_voice();   /* 0.5.7: pause (resumes after the conversation); 0.4.9: USB "xz start" also yields the speaker */
     ab_sfx_stop();     /* 0.4.8: one speaker, the conversation cuts any system sound at once */
     ensure_queue();
     if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }
     cmd(C_START);
 }
+void ab_xz_start(void) { ab_xz_start_agent("xiaozhi"); }
 void ab_xz_tap(void) { cmd(C_TAP); }
 void ab_xz_stop(void) { cmd(C_STOP); }
 #endif

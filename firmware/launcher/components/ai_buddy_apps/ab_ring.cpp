@@ -13,6 +13,7 @@
 #include "ab_hub_hook.h"
 #include <cstring>
 #include "ab_voice.hpp"
+#include "ab_xz.h"
 #include "ab_music_ui.hpp"
 #include "ab_escuchar_ui.hpp"
 #include "ab_icons.h"
@@ -636,9 +637,10 @@ static void open_hub()
 #if AB_V6_FLOW
 static void agent_talk()
 {
-    if (office_xiaozhi()) { voice::start(voice::FROM_RING); return; }
-    ab_sfx_play(AB_SFX_ERROR);
-    toast(tr(T_R_SOON));
+    const ab_pet_t *p = ab_pet(s_idx_ag);
+    const char *id = (p && p->id && p->id[0]) ? p->id : "xiaozhi";
+    const char *nm = pet_name(s_idx_ag);
+    voice::start_agent(voice::FROM_RING, id, (nm && nm[0]) ? nm : id);
 }
 static void office_cycle(int d)   /* t422u: next / previous office in patio door order, wrapping over the 16 */
 {
@@ -962,6 +964,13 @@ static void poll_cb(lv_timer_t *)
         }
     }
     gyro_poll();
+    if (const ab_hub_ops_t *ho = ab_hub_ops(); ho && ho->voice_poll) {
+        char url[96], aid[24], anm[32];
+        if (ho->voice_poll(url, sizeof url, aid, sizeof aid, anm, sizeof anm)) {
+            if (url[0]) { ab_xz_set_hub_gateway(url); }
+            if (aid[0]) { voice::set_agent(aid, anm[0] ? anm : aid); }
+        }
+    }
 #endif
 }
 

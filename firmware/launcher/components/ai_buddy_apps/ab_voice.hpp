@@ -9,10 +9,12 @@ namespace ai_buddy::voice {
 
 enum Origin { FROM_LOCK = 0, FROM_RING = 1 };
 void init();                     /* after lock::init(), LVGL lock held */
-void start(Origin from);         /* opens the conversation with the Home agent (xiaozhi) */
+void start(Origin from);         /* opens the conversation with the active voice agent */
+void start_agent(Origin from, const char *id, const char *label); /* 0.8.2: select & talk to any of the 16 agents */
+void set_agent(const char *id, const char *label);                /* 0.8.2: switch default active voice agent */
 void stop();                     /* hang up and close the layer */
 bool active();
-const char *home_agent();        /* "xiaozhi" (the only voice agent so far) */
+const char *home_agent();        /* active voice agent id (defaults to "xiaozhi") */
 void on_gesture(int dx, int dy, int dt_ms);   /* also used by the QEMU scenario */
 
 } // namespace ai_buddy::voice
