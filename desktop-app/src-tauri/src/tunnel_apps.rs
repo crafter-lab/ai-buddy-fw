@@ -62,6 +62,8 @@ pub struct BeeperMsgItem {
     pub sender: String,
     pub text: String,
     pub timestamp: String,
+    #[serde(default)]
+    pub is_sender: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1224,7 +1226,8 @@ pub fn parse_beeper_messages_text(raw: &str) -> Vec<BeeperMsgItem> {
                     .chars()
                     .take(19)
                     .collect();
-                out.push(BeeperMsgItem { sender, text, timestamp: ts });
+                let is_sender = m.get("isSender").and_then(|x| x.as_bool()).unwrap_or(false);
+                out.push(BeeperMsgItem { sender, text, timestamp: ts, is_sender });
             }
             return out;
         }
@@ -1236,12 +1239,14 @@ pub fn parse_beeper_messages_text(raw: &str) -> Vec<BeeperMsgItem> {
                 sender: who.trim().chars().take(24).collect(),
                 text: body.trim().chars().take(140).collect(),
                 timestamp: String::new(),
+                is_sender: false,
             });
         } else {
             out.push(BeeperMsgItem {
                 sender: "Mensaje".into(),
                 text: clean.chars().take(140).collect(),
                 timestamp: String::new(),
+                is_sender: false,
             });
         }
     }

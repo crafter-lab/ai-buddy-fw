@@ -150,12 +150,12 @@ pub fn default_route_for(agent_id: &str) -> AgentRouteConfig {
     let id = normalize_agent_id(agent_id);
     let (kind, maritime_agent, omniroute_model) = match id.as_str() {
         "xiaozhi" => ("xiaozhi", "", ""),
-        "claude_code" => ("claude_cli", "", "claude-sonnet"),
-        "codex" => ("codex_cli", "", "gpt-5.4"),
+        "claude_code" => ("claude_cli", "", "auto/smart"),
+        "codex" => ("codex_cli", "", "auto/smart"),
         "hermes_pana" => ("omniroute", "", "auto/smart"),
         "instinct" => ("beeper_chat", "", "auto/smart"),
         "cue" => ("beeper_chat", "", "auto/smart"),
-        "grok_bot" => ("beeper_chat", "", "grok-4.6"),
+        "grok_bot" => ("beeper_chat", "", "auto/smart"),
         "meta_muse" => ("beeper_chat", "", "auto/smart"),
         "openclaw" => ("maritime", "OpenClaw Agent", "auto/smart"),
         _ => ("omniroute", "", "auto/smart"),
@@ -240,7 +240,7 @@ pub fn new_state() -> AgentRouterState {
     })
 }
 
-/// Resolves the local Omniroute API key purely in memory (Keychain -> env -> local `.env` -> local SQLite).
+/// Resolves the local Omniroute API key purely in memory (Keychain -> local SQLite -> env -> local `.env`).
 /// NEVER logs, persists, or transmits this key off-host.
 pub fn resolve_omniroute_key() -> Option<String> {
     if let Some(raw) = crate::platform::secret_get(OMNIROUTE_KC_SERVICE, OMNIROUTE_KC_ACCOUNT) {
@@ -251,29 +251,7 @@ pub fn resolve_omniroute_key() -> Option<String> {
             }
         }
     }
-    for var in ["OMNIROUTE_API_KEY", "HERMES_CUSTOM_OMNIROUTE_LOCAL_API_KEY", "HERMES_CUSTOM_OMNIROUTE_API_KEY"] {
-        if let Ok(val) = std::env::var(var) {
-            let t = val.trim().to_string();
-            if !t.is_empty() {
-                return Some(t);
-            }
-        }
-    }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let hermes_env = PathBuf::from(&home).join(".hermes").join(".env");
-    if let Ok(raw) = fs::read_to_string(&hermes_env) {
-        for key_name in ["HERMES_CUSTOM_OMNIROUTE_LOCAL_API_KEY=", "HERMES_CUSTOM_OMNIROUTE_API_KEY="] {
-            for line in raw.lines() {
-                let l = line.trim();
-                if let Some(val) = l.strip_prefix(key_name) {
-                    let clean = val.trim().trim_matches(['"', '\'']).to_string();
-                    if !clean.is_empty() {
-                        return Some(clean);
-                    }
-                }
-            }
-        }
-    }
     let omni_db = PathBuf::from(&home).join(".omniroute").join("storage.sqlite");
     if omni_db.exists() {
         if let Ok(out) = Command::new("/usr/bin/sqlite3")
@@ -287,6 +265,28 @@ pub fn resolve_omniroute_key() -> Option<String> {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
                     return Some(s);
+                }
+            }
+        }
+    }
+    for var in ["OMNIROUTE_API_KEY", "HERMES_CUSTOM_OMNIROUTE_LOCAL_API_KEY", "HERMES_CUSTOM_OMNIROUTE_API_KEY"] {
+        if let Ok(val) = std::env::var(var) {
+            let t = val.trim().to_string();
+            if !t.is_empty() {
+                return Some(t);
+            }
+        }
+    }
+    let hermes_env = PathBuf::from(&home).join(".hermes").join(".env");
+    if let Ok(raw) = fs::read_to_string(&hermes_env) {
+        for key_name in ["HERMES_CUSTOM_OMNIROUTE_LOCAL_API_KEY=", "HERMES_CUSTOM_OMNIROUTE_API_KEY="] {
+            for line in raw.lines() {
+                let l = line.trim();
+                if let Some(val) = l.strip_prefix(key_name) {
+                    let clean = val.trim().trim_matches(['"', '\'']).to_string();
+                    if !clean.is_empty() {
+                        return Some(clean);
+                    }
                 }
             }
         }
@@ -374,6 +374,19 @@ pub fn call_omniroute_chat(agent_name: &str, model: &str, prompt: &str) -> Resul
     }
 }
 
+fn enriched_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/nuevousuario".into());
+    let cur = std::env::var("PATH").unwrap_or_default();
+    let extra = format!(
+        "{home}/.local/bin:{home}/.npm-global/bin:{home}/.hermes/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    );
+    if cur.is_empty() {
+        extra
+    } else {
+        format!("{extra}:{cur}")
+    }
+}
+
 fn call_claude_cli(prompt: &str) -> Result<String, String> {
     let bin = find_bin(&[
         "$HOME/.local/bin/claude",
@@ -385,6 +398,7 @@ fn call_claude_cli(prompt: &str) -> Result<String, String> {
         "[AI Buddy voz: responde en español en 1 a 3 frases cortas para escuchar por altavoz] {prompt}"
     );
     let out = Command::new(bin)
+        .env("PATH", enriched_path())
         .args(["-p", &framed, "--output-format", "text"])
         .stderr(Stdio::piped())
         .output()
@@ -409,6 +423,7 @@ fn call_codex_cli(prompt: &str) -> Result<String, String> {
         "Responde en español en 1 a 3 frases cortas para escuchar por voz: {prompt}"
     );
     let out = Command::new(bin)
+        .env("PATH", enriched_path())
         .args(["exec", &framed])
         .stderr(Stdio::piped())
         .output()
@@ -417,7 +432,7 @@ fn call_codex_cli(prompt: &str) -> Result<String, String> {
     if out.status.success() && !txt.is_empty() {
         Ok(txt)
     } else {
-        call_omniroute_chat("Codex", "gpt-5.4", prompt)
+        call_omniroute_chat("Codex", "auto/smart", prompt)
     }
 }
 
@@ -432,12 +447,12 @@ fn call_beeper_agent_chat(chat_id: &str, prompt: &str) -> Result<String, String>
 
     crate::tunnel_apps::beeper_send_message_public(cid, prompt)?;
 
-    // Poll Beeper MCP for the bot/agent's reply up to 35 seconds.
+    // Poll Beeper MCP for the bot/agent's reply up to 35 seconds (ignoring our own outgoing message).
     let deadline = Instant::now() + Duration::from_secs(35);
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1600));
         if let Ok(msgs) = crate::tunnel_apps::beeper_list_messages_public(cid) {
-            if let Some(latest) = msgs.first() {
+            if let Some(latest) = msgs.iter().find(|m| !m.is_sender) {
                 let is_different = latest.timestamp != prev_ts || latest.text != prev_txt;
                 let is_not_echo = latest.text.trim() != prompt.trim();
                 if is_different && is_not_echo && !latest.text.trim().is_empty() {
@@ -454,6 +469,7 @@ fn call_maritime_agent(agent_name: &str, prompt: &str) -> Result<String, String>
     let target = if agent_name.trim().is_empty() { "OpenClaw Agent" } else { agent_name.trim() };
     // Wake remote VM if sleeping (cheap status check first).
     if let Ok(st) = Command::new(&bin)
+        .env("PATH", enriched_path())
         .args(["status", target, "--json"])
         .stderr(Stdio::null())
         .output()
@@ -461,12 +477,14 @@ fn call_maritime_agent(agent_name: &str, prompt: &str) -> Result<String, String>
         let s = String::from_utf8_lossy(&st.stdout).to_ascii_lowercase();
         if s.contains("sleeping") || s.contains("stopped") {
             let _ = Command::new(&bin)
+                .env("PATH", enriched_path())
                 .args(["start", target, "--json"])
                 .stderr(Stdio::null())
                 .output();
         }
     }
     let out = Command::new(&bin)
+        .env("PATH", enriched_path())
         .args(["chat", target, prompt])
         .stderr(Stdio::piped())
         .output()
@@ -487,6 +505,7 @@ fn call_custom_cmd(agent_id: &str, cmd_tpl: &str, prompt: &str) -> Result<String
     }
     // Pass prompt via env var AI_BUDDY_PROMPT (never interpolated into shell syntax).
     let out = Command::new("/bin/zsh")
+        .env("PATH", enriched_path())
         .args(["-lc", cmd])
         .env("AI_BUDDY_PROMPT", prompt)
         .env("AI_BUDDY_AGENT", agent_id)
@@ -520,7 +539,7 @@ pub fn dispatch_to_agent(
     let name = display_name_for(&id);
 
     let reply = match route.kind.as_str() {
-        "claude_cli" => call_claude_cli(prompt).or_else(|_| call_omniroute_chat(name, "claude-sonnet", prompt)),
+        "claude_cli" => call_claude_cli(prompt).or_else(|_| call_omniroute_chat(name, "auto/smart", prompt)),
         "codex_cli" => call_codex_cli(prompt),
         "beeper_chat" => call_beeper_agent_chat(&route.beeper_chat_id, prompt),
         "maritime" => call_maritime_agent(&route.maritime_agent, prompt),

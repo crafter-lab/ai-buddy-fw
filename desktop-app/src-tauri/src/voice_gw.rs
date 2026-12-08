@@ -288,12 +288,32 @@ fn ffmpeg_bin() -> &'static str {
     }
 }
 
+fn voice_log(msg: &str) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let dir = PathBuf::from(home).join(".aibuddy");
+    let _ = fs::create_dir_all(&dir);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("voice-gw.log"))
+    {
+        let _ = writeln!(f, "[{ts}] {msg}");
+    }
+}
+
 fn temp_file(prefix: &str, ext: &str) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    let dir = PathBuf::from(home).join(".aibuddy").join("tmp");
+    let _ = fs::create_dir_all(&dir);
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("aibuddy-{prefix}-{ns}.{ext}"))
+    dir.join(format!("aibuddy-{prefix}-{ns}.{ext}"))
 }
 
 fn stt_transcribe_opus(frames: &[Vec<u8>]) -> Result<String, String> {
@@ -341,39 +361,50 @@ fn stt_transcribe_opus(frames: &[Vec<u8>]) -> Result<String, String> {
     let key = crate::agent_router::resolve_omniroute_key()
         .ok_or_else(|| "Sin clave local de Omniroute para STT.".to_string())?;
     let base = crate::agent_router::OMNIROUTE_BASE_URL;
-    let out = Command::new("/usr/bin/curl")
-        .args([
-            "-sS",
-            "--max-time",
-            "20",
-            "-X",
-            "POST",
-            &format!("{base}/v1/audio/transcriptions"),
-            "-H",
-            &format!("Authorization: Bearer {key}"),
-            "-F",
-            &format!("file=@{}", wav_path.to_string_lossy()),
-            "-F",
-            "model=whisper-1",
-            "-F",
-            "language=es",
-        ])
-        .output();
-    let _ = fs::remove_file(&wav_path);
-    let o = out.map_err(|e| format!("curl STT error: {e}"))?;
-    let body = String::from_utf8_lossy(&o.stdout).to_string();
-    if let Ok(v) = serde_json::from_str::<Value>(&body) {
-        if let Some(txt) = v.get("text").and_then(|x| x.as_str()) {
-            let clean = txt.trim().to_string();
-            if !clean.is_empty() {
-                return Ok(clean);
+    let mut last_err = "No se pudo transcribir el audio.".to_string();
+    for model in [
+        "openrouter/openai/whisper-1",
+        "openrouter/deepgram/nova-3",
+        "whisper-1",
+    ] {
+        let out = Command::new("/usr/bin/curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "18",
+                "-X",
+                "POST",
+                &format!("{base}/v1/audio/transcriptions"),
+                "-H",
+                &format!("Authorization: Bearer {key}"),
+                "-F",
+                &format!("file=@{}", wav_path.to_string_lossy()),
+                "-F",
+                &format!("model={model}"),
+                "-F",
+                "language=es",
+            ])
+            .output();
+        if let Ok(o) = out {
+            let body = String::from_utf8_lossy(&o.stdout).to_string();
+            if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                if let Some(txt) = v.get("text").and_then(|x| x.as_str()) {
+                    let clean = txt.trim().to_string();
+                    if !clean.is_empty() {
+                        let _ = fs::remove_file(&wav_path);
+                        voice_log(&format!("stt ok via {model} ({} chars)", clean.chars().count()));
+                        return Ok(clean);
+                    }
+                }
+                if let Some(err) = v.get("error").and_then(|e| e.get("message")).and_then(|x| x.as_str()) {
+                    last_err = format!("STT ({model}): {}", err.chars().take(120).collect::<String>());
+                }
             }
         }
-        if let Some(err) = v.get("error").and_then(|e| e.get("message")).and_then(|x| x.as_str()) {
-            return Err(format!("STT Omniroute: {}", err.chars().take(120).collect::<String>()));
-        }
     }
-    Err("No se pudo transcribir el audio.".into())
+    let _ = fs::remove_file(&wav_path);
+    voice_log(&format!("stt failed: {last_err}"));
+    Err(last_err)
 }
 
 fn tts_to_opus_packets(text: &str) -> Result<Vec<Vec<u8>>, String> {
@@ -413,15 +444,20 @@ fn tts_to_opus_packets(text: &str) -> Result<Vec<Vec<u8>>, String> {
         }
     }
 
-    // 2) Graceful local fallback: macOS native `say` (Spanish voice).
+    // 2) Graceful local fallback: natural macOS Spanish voice (`Paulina` / `Mónica`).
     #[cfg(target_os = "macos")]
     if !got_audio {
         let aiff = temp_file("tts-say", "aiff");
         let say_ok = Command::new("/usr/bin/say")
-            .args(["-v", "Eddy (Spanish (Mexico))", "-o", &aiff.to_string_lossy(), &clean])
+            .args(["-v", "Paulina", "-o", &aiff.to_string_lossy(), &clean])
             .status()
             .map(|s| s.success())
             .unwrap_or(false)
+            || Command::new("/usr/bin/say")
+                .args(["-v", "Mónica", "-o", &aiff.to_string_lossy(), &clean])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
             || Command::new("/usr/bin/say")
                 .args(["-o", &aiff.to_string_lossy(), &clean])
                 .status()
@@ -537,6 +573,8 @@ fn handle_voice_client(
         return;
     }
     let agent_id = parse_agent_from_upgrade(&req_line, agent_hdr.as_deref());
+    let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_else(|_| "?".into());
+    voice_log(&format!("ws connect peer={peer} agent={agent_id}"));
     let accept = ws_accept_key(&ws_key);
     let handshake = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
@@ -674,13 +712,16 @@ fn handle_voice_client(
             }
 
             if let Ok(pkts) = tts_to_opus_packets(&reply_text) {
+                voice_log(&format!("tts streaming {} opus pkts for agent={agent_id}", pkts.len()));
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(5)));
                 for pkt in pkts {
                     if stopping.load(Ordering::SeqCst) {
                         break;
                     }
-                    // Check quickly if user tapped to interrupt (`abort`)
+                    // Non-blocking check if user tapped to interrupt (`abort`)
                     if let Ok(WsFrame::Text(t)) = ws_read_frame(&mut stream) {
                         if t.contains("\"abort\"") {
+                            voice_log("tts aborted by user tap");
                             break;
                         }
                     }
@@ -689,6 +730,7 @@ fn handle_voice_client(
                     }
                     std::thread::sleep(Duration::from_millis(45));
                 }
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
             }
             let tts_stop = serde_json::json!({"type":"tts","session_id":sid,"state":"stop"}).to_string();
             if ws_send_text(&mut stream, &tts_stop).is_err() {
