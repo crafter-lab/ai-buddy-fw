@@ -8,6 +8,8 @@ namespace ai_buddy::desk {
 void open(int stop);          /* 0..9, the ring order; LVGL lock held */
 void hide();
 bool visible();
+bool gyro_nav_allowed();      /* 0.8.0: true on dial/scroll screens where flat gyro turn maps to rotate() */
+void step(int d);             /* 0.8.0: +1 / -1 step from gyro with tick sound */
 void on_gesture(int dx, int dy, int dt_ms);
 /* QEMU scenario helpers */
 void sim_hub(int st, unsigned pin);   /* host sim: fake hub backend in link state st with this Bluetooth PIN */

@@ -923,12 +923,18 @@ static void gyro_poll()
     const float bias = sys::gyro_bias_dps(), dead = sys::gyro_dead_dps();
     if (s_gnav.bias != bias || s_gnav.dead != dead) { ab_gyro_nav_init(&s_gnav, bias, dead); }
     if (dt <= 0.0f || dt > 0.25f) { dt = 0.05f; }
-    const bool want = s_vis && is_selector() && !approve_visible() && !lock::locked() && sys::gyro_enabled() && sys::gyro_nav();
+    const bool desk_gyro = desk::gyro_nav_allowed();
+    const bool want = (desk_gyro || (s_vis && (is_selector() || s_level == PATIO || s_level == POKEPET))) && !approve_visible() && !lock::locked() && sys::gyro_enabled() && sys::gyro_nav();
     float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
     const bool ok = want && ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz);
     const int steps = ab_gyro_nav_feed(&s_gnav, ax, ay, az, gz, dt, ok ? 1 : 0);
-    const bool tick = sys::gyro_tick();
+    const bool tick = sys::gyro_tick() || ab_sfx_enabled();
     if (steps != 0) { lv_display_trigger_activity(nullptr); }   /* 0.5.9-b: a turn of the body is activity (no dimming under the hand) */
+    if (desk_gyro) {
+        if (steps > 0) { for (int i = 0; i < steps; i++) { desk::step(+1); } }
+        else if (steps < 0) { for (int i = 0; i < -steps; i++) { desk::step(-1); } }
+        return;
+    }
     if (steps > 0) { for (int i = 0; i < steps; i++) { step_ex(+1, tick); } }
     else if (steps < 0) { for (int i = 0; i < -steps; i++) { step_ex(-1, tick); } }
 }

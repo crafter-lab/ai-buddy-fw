@@ -444,8 +444,142 @@ fn scan_local_claude_usage() -> (u64, f64, usize) {
     (total_tok, est_cost, sessions)
 }
 
-/// Refreshes live running agents + real local `~/.claude` usage and pushes compact summaries
-/// (`@usage_tot`, `@usage_a`) to the AI Buddy (0 keys/tokens on device).
+#[derive(Default, Clone, Debug)]
+struct MultiSourceUsage {
+    by_agent_tokens: HashMap<String, u64>,
+    by_agent_cost: HashMap<String, f64>,
+    by_agent_reqs: HashMap<String, u64>,
+    total_tokens: u64,
+    total_cost: f64,
+    claude_sessions: usize,
+    sources_found: Vec<&'static str>,
+}
+
+/// Runs a read-only sqlite3 query (`sqlite3 -readonly`) against a local DB without opening write locks.
+fn sqlite_readonly_query(db_path: &PathBuf, sql: &str) -> Option<String> {
+    if !db_path.exists() {
+        return None;
+    }
+    let out = Command::new("/usr/bin/sqlite3")
+        .args(["-readonly", "-separator", "|"])
+        .arg(db_path)
+        .arg(sql)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).to_string())
+    } else {
+        None
+    }
+}
+
+/// Parses `provider|reqs|in_tok|out_tok` rows from Omniroute `usage_history`.
+pub fn parse_omniroute_usage_rows(raw: &str) -> HashMap<String, (u64, u64)> {
+    let mut map: HashMap<String, (u64, u64)> = HashMap::new();
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.trim().split('|').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let prov = parts[0].trim().to_ascii_lowercase();
+        let reqs = parts[1].trim().parse::<u64>().unwrap_or(0);
+        let inp = parts[2].trim().parse::<u64>().unwrap_or(0);
+        let out = parts[3].trim().parse::<u64>().unwrap_or(0);
+        let tok = inp.saturating_add(out);
+        let agent_id = if prov.contains("codex") || prov.contains("openai") {
+            "codex"
+        } else if prov.contains("claude") || prov.contains("anthropic") {
+            "claude_code"
+        } else if prov.contains("antigravity") || prov.contains("gemini") {
+            "antigravity"
+        } else if prov.contains("grok") || prov.contains("xai") {
+            "grok_bot"
+        } else if prov.contains("cursor") || prov.contains("kilocode") || prov.contains("auto") {
+            "hermes_pana"
+        } else {
+            continue;
+        };
+        let entry = map.entry(agent_id.to_string()).or_insert((0, 0));
+        entry.0 = entry.0.saturating_add(tok);
+        entry.1 = entry.1.saturating_add(reqs);
+    }
+    map
+}
+
+fn scan_multi_source_usage() -> MultiSourceUsage {
+    let mut res = MultiSourceUsage::default();
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+
+    // 1) Local Claude Code JSONL sessions (last 30d)
+    let (c_tok, c_cost, c_sess) = scan_local_claude_usage();
+    res.claude_sessions = c_sess;
+    if c_tok > 0 || c_sess > 0 {
+        res.sources_found.push("Claude");
+        *res.by_agent_tokens.entry("claude_code".into()).or_insert(0) += c_tok;
+        *res.by_agent_cost.entry("claude_code".into()).or_insert(0.0) += c_cost;
+        *res.by_agent_reqs.entry("claude_code".into()).or_insert(0) += c_sess as u64;
+    }
+
+    // 2) Omniroute local usage_history SQLite (read-only)
+    let omni_db = PathBuf::from(&home).join(".omniroute").join("storage.sqlite");
+    if let Some(raw) = sqlite_readonly_query(
+        &omni_db,
+        "SELECT provider, COUNT(*), COALESCE(SUM(tokens_input),0), COALESCE(SUM(tokens_output),0) FROM usage_history GROUP BY provider;",
+    ) {
+        let parsed = parse_omniroute_usage_rows(&raw);
+        if !parsed.is_empty() {
+            res.sources_found.push("Omniroute");
+            for (aid, (tok, reqs)) in parsed {
+                // Avoid double-counting claude_code if Omniroute has a larger counter, take max
+                let cur_t = res.by_agent_tokens.entry(aid.clone()).or_insert(0);
+                *cur_t = (*cur_t).max(tok);
+                let cur_r = res.by_agent_reqs.entry(aid.clone()).or_insert(0);
+                *cur_r = cur_r.saturating_add(reqs);
+                // Conservative blended estimate ($1.50/M) when provider cost is not stored separately
+                let est = (tok as f64) * 1.5e-6;
+                let cur_c = res.by_agent_cost.entry(aid).or_insert(0.0);
+                if *cur_c < est {
+                    *cur_c = est;
+                }
+            }
+        }
+    }
+
+    // 3) Hermes local state.db (session_model_usage, read-only)
+    let hermes_db = PathBuf::from(&home).join(".hermes").join("state.db");
+    if let Some(raw) = sqlite_readonly_query(
+        &hermes_db,
+        "SELECT COALESCE(SUM(api_call_count),0), COALESCE(SUM(input_tokens + output_tokens),0), COALESCE(SUM(CASE WHEN actual_cost_usd > 0 THEN actual_cost_usd ELSE estimated_cost_usd END),0) FROM session_model_usage;",
+    ) {
+        let parts: Vec<&str> = raw.trim().split('|').collect();
+        if parts.len() >= 3 {
+            let calls = parts[0].trim().parse::<u64>().unwrap_or(0);
+            let h_tok = parts[1].trim().parse::<u64>().unwrap_or(0);
+            let h_cost = parts[2].trim().parse::<f64>().unwrap_or(0.0);
+            if calls > 0 || h_tok > 0 {
+                res.sources_found.push("Hermes");
+                let cur_t = res.by_agent_tokens.entry("hermes_pana".into()).or_insert(0);
+                *cur_t = (*cur_t).max(h_tok);
+                let cur_r = res.by_agent_reqs.entry("hermes_pana".into()).or_insert(0);
+                *cur_r = (*cur_r).max(calls);
+                let cur_c = res.by_agent_cost.entry("hermes_pana".into()).or_insert(0.0);
+                *cur_c = if h_cost > 0.0 { h_cost } else { (*cur_c).max((h_tok as f64) * 1.2e-6) };
+            }
+        }
+    }
+
+    for &t in res.by_agent_tokens.values() {
+        res.total_tokens = res.total_tokens.saturating_add(t);
+    }
+    for &c in res.by_agent_cost.values() {
+        res.total_cost += c;
+    }
+    res
+}
+
+/// Refreshes live running agents + real local usage (Omniroute + Hermes + Claude Code) and pushes
+/// compact summaries (`@ag_mask`, `@usage_tot`, `@usage_a`) to the AI Buddy (0 keys/tokens on device).
 pub fn refresh_live_and_push(
     app: &AppHandle,
     hub: &AgentsHub,
@@ -461,12 +595,15 @@ pub fn refresh_live_and_push(
     if !fresh_sprites.is_empty() {
         *hub.custom_sprites.lock().unwrap() = fresh_sprites;
     }
-    let (tok, cost, sessions) = scan_local_claude_usage();
+    let multi = scan_multi_source_usage();
     let active_cnt = running.len();
-    // Monthly quota reference: $50 est. or 25M tokens (clamped 0..100).
-    let claude_pct = ((cost / 50.0) * 100.0).round().clamp(0.0, 100.0) as u8;
-    let tok_label = format_tokens_compact(tok);
-    let cost_label = format!("${:.2}", cost);
+    let total_tok = multi.total_tokens;
+    let total_cost = multi.total_cost;
+    let sessions = multi.claude_sessions;
+    // Reference bar: $100 est. across all combined local engines (clamped 0..100).
+    let total_pct = ((total_cost / 100.0) * 100.0).round().clamp(0.0, 100.0) as u8;
+    let tok_label = format_tokens_compact(total_tok);
+    let cost_label = format!("${:.2}", total_cost);
 
     let uso_order = [
         "claude_code",
@@ -489,6 +626,7 @@ pub fn refresh_live_and_push(
             ag_mask |= 1u16 << bit;
         }
     }
+    let max_agent_tok = multi.by_agent_tokens.values().copied().max().unwrap_or(1).max(1);
     let mut slot_rows: Vec<(usize, u8, String, String, u8, u8)> = Vec::new();
     {
         let mut list = hub.agents.lock().unwrap();
@@ -518,9 +656,15 @@ pub fn refresh_live_and_push(
             } else {
                 "No detectado".into()
             };
-            if a.id == "claude_code" && sessions > 0 {
-                a.usage_pct = claude_pct;
-                a.usage_label = format!("{tok_label} · {cost_label}");
+            let a_tok = multi.by_agent_tokens.get(&a.id).copied().unwrap_or(0);
+            let a_reqs = multi.by_agent_reqs.get(&a.id).copied().unwrap_or(0);
+            let a_cost = multi.by_agent_cost.get(&a.id).copied().unwrap_or(0.0);
+            if a_tok > 0 {
+                a.usage_pct = ((a_tok as f64 / max_agent_tok as f64) * 100.0).round().clamp(1.0, 100.0) as u8;
+                a.usage_label = format!("{} · ${:.2}", format_tokens_compact(a_tok), a_cost);
+            } else if a_reqs > 0 {
+                a.usage_pct = ((a_reqs as f64 / 500.0) * 100.0).round().clamp(1.0, 100.0) as u8;
+                a.usage_label = format!("{a_reqs} reqs");
             } else if is_run {
                 a.usage_label = "activo ahora".into();
             } else if is_cfg {
@@ -544,8 +688,13 @@ pub fn refresh_live_and_push(
                     _ => 0,
                 };
                 let share = ((a.usage_pct as u32 * 100) / denom).min(100) as u8;
-                let (at, ac) = if *id == "claude_code" && sessions > 0 {
-                    (tok_label.clone(), cost_label.clone())
+                let a_tok = multi.by_agent_tokens.get(*id).copied().unwrap_or(0);
+                let a_reqs = multi.by_agent_reqs.get(*id).copied().unwrap_or(0);
+                let a_cost = multi.by_agent_cost.get(*id).copied().unwrap_or(0.0);
+                let (at, ac) = if a_tok > 0 {
+                    (format_tokens_compact(a_tok), format!("${:.2}", a_cost))
+                } else if a_reqs > 0 {
+                    (format!("{a_reqs} req"), "Omni".into())
                 } else if st_code == 1 {
                     ("activo".into(), "Mac".into())
                 } else {
@@ -555,23 +704,28 @@ pub fn refresh_live_and_push(
             }
         }
     }
+    let src_str = if multi.sources_found.is_empty() {
+        "local".to_string()
+    } else {
+        multi.sources_found.join(" + ")
+    };
     {
         let mut u = hub.usage.lock().unwrap();
         u.live = true;
-        u.quota_pct = claude_pct;
+        u.quota_pct = total_pct;
         u.total_tokens_label = tok_label.clone();
         u.est_cost_label = cost_label.clone();
         u.active_agents_count = active_cnt;
         u.sessions_scanned = sessions;
         u.source_note = format!(
-            "{active_cnt} agentes activos · {sessions} sesiones Claude (30 d) · 0 llaves en aparato"
+            "{active_cnt} activos · fuentes reales: {src_str} · 0 llaves en aparato"
         );
     }
 
     if crate::link::session_is_up(link) {
         let mask_hex = format!("{ag_mask:04x}");
         let _ = crate::link::send_msg(app, link, "ag_mask", &[("m", &mask_hex)]);
-        let pct_s = claude_pct.to_string();
+        let pct_s = total_pct.to_string();
         let act_s = active_cnt.to_string();
         let _ = crate::link::send_msg(
             app,
@@ -584,7 +738,7 @@ pub fn refresh_live_and_push(
                 ("act", &act_s),
             ],
         );
-        for (idx, pct, at, ac, sh, stc) in slot_rows.iter().take(5) {
+        for (idx, pct, at, ac, sh, stc) in slot_rows.iter().take(8) {
             let is = idx.to_string();
             let ps = pct.to_string();
             let shs = sh.to_string();
@@ -840,5 +994,11 @@ mod tests {
         let (inp, out, cw, cr) = parse_jsonl_usage_line(line).unwrap();
         assert_eq!((inp, out, cw, cr), (1200, 300, 0, 5000));
         assert_eq!(format_tokens_compact(1_500_000), "1.5 M");
+
+        let omni = "codex|100|500000|20000\nclaude|50|100000|5000\ngrok-cli|12|0|0\n";
+        let parsed = parse_omniroute_usage_rows(omni);
+        assert_eq!(parsed.get("codex"), Some(&(520_000, 100)));
+        assert_eq!(parsed.get("claude_code"), Some(&(105_000, 50)));
+        assert_eq!(parsed.get("grok_bot"), Some(&(0, 12)));
     }
 }

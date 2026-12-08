@@ -21,7 +21,7 @@ bool ab_sfx_busy(void) { return false; }
 #include "ab_music.h"
 #include "ab_audio_out.h"
 
-#define SFX_TICK_GAP_MS 55       /* 0.5.8: TICK / CATEGORY at most this often, so fast scrolling never machine-guns */
+#define SFX_TICK_GAP_MS 35       /* 0.8.0: below 50 ms gyro_poll so consecutive gyro steps never drop ticks */
 #define SFX_RATE 16000
 #define SFX_CHUNK 160            /* 10 ms: the voice check runs between chunks */
 #define SFX_HOLD_MS 1500

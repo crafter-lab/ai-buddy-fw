@@ -1046,7 +1046,7 @@ fn beeper_mcp_call_tool(token: &str, tool_name: &str, args: Value) -> Result<Str
     extract_mcp_tool_text(&parsed)
 }
 
-/// Parses Beeper `search_chats` tool output (supports JSON array/items or formatted text fallback).
+/// Parses Beeper `search_chats` tool output (supports JSON array/items and Beeper Desktop MCP Markdown).
 pub fn parse_beeper_chats_text(raw: &str) -> Vec<BeeperChatItem> {
     let mut out = Vec::new();
     if let Ok(v) = serde_json::from_str::<Value>(raw.trim()) {
@@ -1055,7 +1055,7 @@ pub fn parse_beeper_chats_text(raw: &str) -> Vec<BeeperChatItem> {
             .or_else(|| v.get("items").and_then(|x| x.as_array()))
             .or_else(|| v.get("chats").and_then(|x| x.as_array()));
         if let Some(items) = arr {
-            for c in items.iter().take(12) {
+            for c in items.iter().take(24) {
                 let id = c
                     .get("id")
                     .or_else(|| c.get("chatID"))
@@ -1095,10 +1095,82 @@ pub fn parse_beeper_chats_text(raw: &str) -> Vec<BeeperChatItem> {
             return out;
         }
     }
-    // Text/Markdown fallback if Beeper MCP returns formatted lines (e.g. `- **Title** (WhatsApp) [id: !abc]`)
+    // Beeper Desktop MCP Markdown format:
+    //   ## <Title> (chatID: <id>)
+    //   Chat on <Network> (<account>) with ... It has <N> unread messages.
+    //   **Type**: single|group
+    //   **Last Activity**: 2026-...
+    if raw.contains("\n## ") || raw.starts_with("## ") {
+        let mut cur: Option<BeeperChatItem> = None;
+        for line in raw.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("## ") {
+                if let Some(prev) = cur.take() {
+                    out.push(prev);
+                    if out.len() >= 30 {
+                        break;
+                    }
+                }
+                let (title_raw, cid) = if let Some((left, right)) = rest.rsplit_once("(chatID:") {
+                    (
+                        left.trim(),
+                        right.trim().trim_end_matches(')').trim().to_string(),
+                    )
+                } else {
+                    (rest.trim(), String::new())
+                };
+                if !cid.is_empty() {
+                    cur = Some(BeeperChatItem {
+                        chat_id: cid,
+                        title: title_raw.chars().take(36).collect(),
+                        network: "Beeper".into(),
+                        preview: String::new(),
+                        unread: 0,
+                    });
+                }
+            } else if let Some(ref mut item) = cur {
+                if let Some(after) = t.strip_prefix("Chat on ") {
+                    let net = after
+                        .split('(')
+                        .next()
+                        .unwrap_or("Beeper")
+                        .trim();
+                    if !net.is_empty() {
+                        item.network = net.chars().take(18).collect();
+                    }
+                    if let Some(u_part) = t.split("It has ").nth(1) {
+                        if let Some(num_s) = u_part.split_whitespace().next() {
+                            item.unread = num_s.parse::<u32>().unwrap_or(0);
+                        }
+                    }
+                    if item.preview.is_empty() {
+                        item.preview = if item.unread > 0 {
+                            format!("{} · {} sin leer", item.network, item.unread)
+                        } else {
+                            format!("Chat en {}", item.network)
+                        };
+                    }
+                } else if let Some(act) = t.strip_prefix("**Last Activity**:") {
+                    let date = act.trim().chars().take(16).collect::<String>();
+                    if !date.is_empty() && item.unread == 0 {
+                        item.preview = format!("{} · {}", item.network, date.replace('T', " "));
+                    }
+                }
+            }
+        }
+        if let Some(last) = cur {
+            if out.len() < 30 {
+                out.push(last);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    // Generic text fallback if a custom MCP bridge returns plain bullets
     for (idx, line) in raw.lines().filter(|l| !l.trim().is_empty()).take(10).enumerate() {
         let clean = line.trim().trim_start_matches(['-', '*', ' ']).replace("**", "");
-        if clean.len() < 3 {
+        if clean.len() < 3 || clean.starts_with('#') || clean.starts_with("Found ") || clean.starts_with("Next page") || clean.starts_with("Previous page") {
             continue;
         }
         let cid = clean
@@ -1300,6 +1372,42 @@ pub fn handle_device_chat_msg(
     }
 }
 
+/// Public helpers so the Agent Router and Voice Gateway can reuse the Keychain-backed Beeper MCP client.
+pub fn beeper_token_saved_public() -> bool {
+    beeper_token().is_some()
+}
+
+pub fn beeper_search_chats_public(query: &str, limit: u32) -> Result<Vec<BeeperChatItem>, String> {
+    let Some(tok) = beeper_token() else {
+        return Err("Falta el token de Beeper Desktop MCP en el Llavero.".into());
+    };
+    let mut args = serde_json::json!({ "limit": limit.clamp(1, 50) });
+    if !query.trim().is_empty() {
+        args["query"] = Value::String(query.trim().to_string());
+    }
+    let raw = beeper_mcp_call_tool(&tok, "search_chats", args)?;
+    Ok(parse_beeper_chats_text(&raw))
+}
+
+pub fn beeper_list_messages_public(chat_id: &str) -> Result<Vec<BeeperMsgItem>, String> {
+    let Some(tok) = beeper_token() else {
+        return Err("Falta el token de Beeper Desktop MCP en el Llavero.".into());
+    };
+    let raw = beeper_mcp_call_tool(&tok, "list_messages", serde_json::json!({ "chatID": chat_id }))?;
+    Ok(parse_beeper_messages_text(&raw))
+}
+
+pub fn beeper_send_message_public(chat_id: &str, text: &str) -> Result<String, String> {
+    let Some(tok) = beeper_token() else {
+        return Err("Falta el token de Beeper Desktop MCP en el Llavero.".into());
+    };
+    beeper_mcp_call_tool(
+        &tok,
+        "send_message",
+        serde_json::json!({ "chatID": chat_id, "text": text }),
+    )
+}
+
 #[tauri::command]
 pub fn tunnel_beeper_configure(
     app: AppHandle,
@@ -1356,7 +1464,7 @@ pub fn tunnel_beeper_sync(
     let raw = beeper_mcp_call_tool(
         &tok,
         "search_chats",
-        serde_json::json!({ "inbox": "primary", "limit": 10 }),
+        serde_json::json!({ "inbox": "primary", "limit": 15 }),
     );
     match raw {
         Ok(txt) => {
@@ -1890,5 +1998,15 @@ mod tests {
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0].title, "Equipo");
         assert_eq!(chats[0].network, "WhatsApp");
+
+        let md = "# Chats\n\nFound 2 chats\n\n## Cue (chatID: 823)\nChat on Telegram (telegram.1) with Cue. It has 3 unread messages.\n**Type**: single\n\n## Instinct (chatID: 84)\nChat on WhatsApp (whatsapp.1) with Instinct.\n**Last Activity**: 2026-12-07T20:51:26.000Z\n";
+        let md_chats = parse_beeper_chats_text(md);
+        assert_eq!(md_chats.len(), 2);
+        assert_eq!(md_chats[0].chat_id, "823");
+        assert_eq!(md_chats[0].title, "Cue");
+        assert_eq!(md_chats[0].network, "Telegram");
+        assert_eq!(md_chats[0].unread, 3);
+        assert_eq!(md_chats[1].chat_id, "84");
+        assert_eq!(md_chats[1].network, "WhatsApp");
     }
 }

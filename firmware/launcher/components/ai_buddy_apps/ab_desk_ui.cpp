@@ -122,7 +122,18 @@ static void hide_glow()
     if (s_trk_glow) { lv_obj_add_flag(s_trk_glow, LV_OBJ_FLAG_HIDDEN); }
 }
 
+static void rotate(int d);
 bool visible() { return s_root && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
+bool gyro_nav_allowed()
+{
+    if (!visible()) { return false; }
+    return s_scr == S_DIAL || s_scr == S_TERM || s_scr == S_READ || s_scr == S_CHAT || s_scr == S_PAIR;
+}
+void step(int d)
+{
+    if (!gyro_nav_allowed()) { return; }
+    rotate(d > 0 ? +1 : -1);
+}
 static void show(lv_obj_t *o, bool on) { if (on) { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } }
 static void paint();
 
