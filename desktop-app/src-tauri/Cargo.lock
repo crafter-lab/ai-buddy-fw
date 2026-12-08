@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "ai-buddy-hub"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "ab-link",
  "base64 0.22.1",

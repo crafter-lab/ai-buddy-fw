@@ -735,15 +735,78 @@ fn handle_voice_client(
             })
             .to_string();
             if ws_send_text(&mut stream, &stt_msg).is_err() {
+                voice_log(&format!("ws closed before stt send peer={peer}"));
                 break;
             }
 
-            let reply_text = match crate::agent_router::dispatch_to_agent(&router, &agent_id, &user_text) {
-                Ok(r) => {
-                    let _ = app.emit("agent_router", crate::agent_router::snapshot(&router));
-                    r.reply
+            // 0.8.5+: Run agent dispatch on a worker thread so the WebSocket loop keeps answering
+            // ESP32 Pings and stays alive across slow agents (Claude CLI, Maritime VM, Beeper).
+            let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+            let router_bg = router.clone();
+            let app_bg = app.clone();
+            let agent_bg = agent_id.clone();
+            let prompt_bg = user_text.clone();
+            std::thread::spawn(move || {
+                let res = match crate::agent_router::dispatch_to_agent(&router_bg, &agent_bg, &prompt_bg) {
+                    Ok(r) => {
+                        let _ = app_bg.emit("agent_router", crate::agent_router::snapshot(&router_bg));
+                        Ok(r.reply)
+                    }
+                    Err(e) => Err(e),
+                };
+                let _ = tx.send(res);
+            });
+
+            let mut reply_text_opt: Option<String> = None;
+            let mut client_gone = false;
+            let mut last_keepalive = Instant::now();
+            while !stopping.load(Ordering::SeqCst) {
+                match rx.try_recv() {
+                    Ok(Ok(r)) => {
+                        reply_text_opt = Some(r);
+                        break;
+                    }
+                    Ok(Err(e)) => {
+                        reply_text_opt = Some(e);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        reply_text_opt = Some("El agente cerró sin responder.".into());
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 }
-                Err(e) => e,
+                match ws_read_frame(&mut stream, Duration::from_millis(180)) {
+                    Ok(WsFrame::Ping(p)) => {
+                        let _ = ws_write_frame(&mut stream, 0x0A, &p);
+                    }
+                    Ok(WsFrame::Text(t)) if t.contains("\"abort\"") => {
+                        voice_log("agent dispatch aborted by user tap");
+                        client_gone = false;
+                        break;
+                    }
+                    Ok(WsFrame::Close) => {
+                        voice_log(&format!("ws closed while waiting for agent={agent_id}"));
+                        client_gone = true;
+                        break;
+                    }
+                    Err(e) => {
+                        voice_log(&format!("ws read err while waiting for agent={agent_id}: {e}"));
+                        client_gone = true;
+                        break;
+                    }
+                    _ => {}
+                }
+                if last_keepalive.elapsed() >= Duration::from_secs(4) {
+                    last_keepalive = Instant::now();
+                    let _ = ws_write_frame(&mut stream, 0x09, b"hb");
+                }
+            }
+            if client_gone {
+                break;
+            }
+            let Some(reply_text) = reply_text_opt else {
+                continue;
             };
 
             let emo = serde_json::json!({"type":"llm","session_id":sid,"emotion":"happy"}).to_string();
@@ -751,6 +814,7 @@ fn handle_voice_client(
             if ws_send_text(&mut stream, &emo).is_err()
                 || ws_send_text(&mut stream, &tts_start).is_err()
             {
+                voice_log(&format!("ws closed before tts_start agent={agent_id}"));
                 break;
             }
 
@@ -761,12 +825,17 @@ fn handle_voice_client(
                 if stopping.load(Ordering::SeqCst) || aborted {
                     break;
                 }
-                let Ok(pkts) = tts_to_opus_packets(&sent) else {
-                    continue;
+                let pkts = match tts_to_opus_packets(&sent) {
+                    Ok(p) if !p.is_empty() => p,
+                    Ok(_) => {
+                        voice_log(&format!("tts empty pkts agent={agent_id}"));
+                        continue;
+                    }
+                    Err(e) => {
+                        voice_log(&format!("tts err agent={agent_id}: {e}"));
+                        continue;
+                    }
                 };
-                if pkts.is_empty() {
-                    continue;
-                }
                 let tts_sent = serde_json::json!({
                     "type": "tts",
                     "session_id": sid,
