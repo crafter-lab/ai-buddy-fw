@@ -743,6 +743,47 @@
               </div>
             </div>
             <div class="modules-wrap" id="inspMcpsWrap"></div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Canal real de conversación y voz</div>
+                <div class="row-sub" id="inspRouteStatus">Configura cómo responde este agente (CLI local, Omniroute, chat de Beeper, Maritime VM o comando custom).</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag mono" id="inspVoiceBadge">Agente voz</span>
+                <button class="btn" id="btnSetVoiceAgent" type="button">Usar para voz</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-actions">
+                <select class="select-input" id="inspRouteKind" aria-label="Canal del agente">
+                  <option value="xiaozhi">Xiaozhi (directo en aparato)</option>
+                  <option value="claude_cli">Claude Code CLI local</option>
+                  <option value="codex_cli">Codex CLI local</option>
+                  <option value="omniroute">Omniroute / Hermes local</option>
+                  <option value="beeper_chat">Chat de Beeper (WhatsApp / Telegram)</option>
+                  <option value="maritime">Maritime VM remota</option>
+                  <option value="custom_cmd">Comando custom (AI_BUDDY_PROMPT)</option>
+                </select>
+                <input class="text-input" id="inspRouteTarget" type="text" placeholder="Modelo Omniroute, chatID Beeper, agente Maritime o comando..." aria-label="Destino del canal del agente" />
+                <button class="btn btn-primary" id="btnSaveAgentRoute" type="button">Guardar canal</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-actions">
+                <input class="text-input" id="inspBeeperQuery" type="text" placeholder="Buscar chat de Beeper (Instinct, Cue, Grok, Hermesto...)" aria-label="Buscar chat en Beeper" />
+                <button class="btn" id="btnSearchBeeperChats" type="button">Buscar chat Beeper</button>
+              </div>
+            </div>
+            <div class="modules-wrap" id="inspBeeperResults"></div>
+            <div class="row">
+              <div class="row-actions">
+                <input class="text-input" id="inspTestPrompt" type="text" placeholder="Probar mensaje con este agente ahora..." aria-label="Mensaje de prueba para el agente" />
+                <button class="btn" id="btnTestAgentMsg" type="button">Enviar</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-sub mono" id="inspTestReply">Sin mensajes de prueba todavía.</div>
+            </div>
           </div>
 
           <h2 class="section-heading">PokePET</h2>

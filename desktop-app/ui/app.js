@@ -132,6 +132,15 @@
       custom_sprites_loaded: false,
       custom_sprites: {},
     },
+    agentRouter: {
+      active_voice_agent: "xiaozhi",
+      omniroute_reachable: false,
+      omniroute_key_ready: false,
+      beeper_ready: false,
+      maritime_installed: false,
+      routes: {},
+      beeperMatches: [],
+    },
     deviceCfg: {
       brightness: 80,
       volume: 65,
@@ -499,6 +508,101 @@
     $("btnDevFocusToggle").textContent = C.focus_active ? "Detener Focus" : "Iniciar Focus";
   }
 
+  function renderBeeperPickerResults() {
+    const wrap = $("inspBeeperResults");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    const matches = appState.agentRouter.beeperMatches || [];
+    if (!matches.length) return;
+    const aid = appState.agents.selected_agent_id || "instinct";
+    for (const ch of matches.slice(0, 12)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = `${ch.title} · ${ch.network} (#${ch.chat_id})`;
+      btn.addEventListener("click", async () => {
+        if (!invoke) return;
+        const prev = (appState.agentRouter.routes && appState.agentRouter.routes[aid]) || {
+          agent_id: aid,
+          kind: "beeper_chat",
+          beeper_chat_id: "",
+          beeper_chat_label: "",
+          maritime_agent: "",
+          omniroute_model: "auto/smart",
+          custom_cmd: "",
+          last_reply: "",
+          last_status: "",
+        };
+        const cfg = Object.assign({}, prev, {
+          agent_id: aid,
+          kind: "beeper_chat",
+          beeper_chat_id: ch.chat_id,
+          beeper_chat_label: `${ch.title} · ${ch.network}`,
+        });
+        try {
+          const ar = await invoke("agent_router_set_route", { config: cfg });
+          Object.assign(appState.agentRouter, ar);
+          appState.agentRouter.beeperMatches = [];
+          renderAgentsView();
+        } catch (err) {
+          if ($("inspTestReply")) $("inspTestReply").textContent = String(err);
+        }
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  function renderAgentRouteInspector(selected) {
+    const AR = appState.agentRouter || {};
+    const r = (AR.routes && AR.routes[selected.id]) || { kind: "omniroute", omniroute_model: "auto/smart" };
+    const isVoice = AR.active_voice_agent === selected.id;
+    const badge = $("inspVoiceBadge");
+    if (badge) {
+      badge.textContent = isVoice ? "Voz activa en aparato" : "Voz en oficina";
+      badge.className = "tag mono " + (isVoice ? "ok" : "");
+    }
+    const kindSel = $("inspRouteKind");
+    if (kindSel && document.activeElement !== kindSel) {
+      kindSel.value = r.kind || "omniroute";
+    }
+    const targetInp = $("inspRouteTarget");
+    if (targetInp && document.activeElement !== targetInp) {
+      if (r.kind === "beeper_chat") targetInp.value = r.beeper_chat_id || "";
+      else if (r.kind === "maritime") targetInp.value = r.maritime_agent || "OpenClaw Agent";
+      else if (r.kind === "custom_cmd") targetInp.value = r.custom_cmd || "";
+      else targetInp.value = r.omniroute_model || "auto/smart";
+    }
+    const stEl = $("inspRouteStatus");
+    if (stEl) {
+      let detail = "Listo para voz desde la oficina del aparato";
+      if (r.kind === "beeper_chat") {
+        detail = r.beeper_chat_id
+          ? `Vinculado a Beeper: ${r.beeper_chat_label || ("chatID " + r.beeper_chat_id)} (lista blanca de agente)`
+          : "Sin chat vinculado: usa Buscar chat Beeper para elegir el chatID exacto (WhatsApp / Telegram)";
+      } else if (r.kind === "maritime") {
+        detail = `Maritime VM: ${r.maritime_agent || "OpenClaw Agent"} · ${AR.maritime_installed ? "CLI listo" : "CLI no detectado"}`;
+      } else if (r.kind === "omniroute") {
+        detail = `Omniroute (${r.omniroute_model || "auto/smart"}) · ${AR.omniroute_reachable ? "en línea :20128" : "sin conexión"}`;
+      } else if (r.kind === "xiaozhi") {
+        detail = "Voz directa integrada en el AI Buddy (xiaozhi.me)";
+      } else if (r.kind === "claude_cli") {
+        detail = "Claude Code CLI local con tus MCPs (fallback Omniroute)";
+      } else if (r.kind === "codex_cli") {
+        detail = "Codex CLI local (fallback Omniroute)";
+      } else if (r.kind === "custom_cmd") {
+        detail = r.custom_cmd ? `Comando custom: ${r.custom_cmd}` : "Escribe un comando que lea $AI_BUDDY_PROMPT";
+      }
+      stEl.textContent = detail;
+    }
+    const repEl = $("inspTestReply");
+    if (repEl && r.last_reply) {
+      repEl.textContent = `${r.last_status || "OK"}: ${r.last_reply}`;
+    } else if (repEl && !repEl.textContent.startsWith("Esperando")) {
+      repEl.textContent = "Sin mensajes de prueba todavía.";
+    }
+    renderBeeperPickerResults();
+  }
+
   /* ---- Render: 16 Agents, Patio, PokePET & Usage (0.6.0) ---- */
   function renderAgentsView() {
     const AG = appState.agents;
@@ -580,6 +684,7 @@
       $("btnAgWait").classList.toggle("active", selected.status === "wait");
       $("inspUsageSlider").value = String(selected.usage_pct ?? 0);
       $("inspUsageVal").textContent = (selected.usage_pct ?? 0) + " %";
+      renderAgentRouteInspector(selected);
     }
 
     const pet = AG.pet || {};
@@ -1429,6 +1534,11 @@
       renderAgentsView();
     } catch (_) {}
     try {
+      const ar = await invoke("agent_router_snapshot");
+      Object.assign(appState.agentRouter, ar);
+      renderAgentsView();
+    } catch (_) {}
+    try {
       const cfg = await invoke("device_cfg_get");
       Object.assign(appState.deviceCfg, cfg);
       renderDeviceCfgSection();
@@ -1994,8 +2104,97 @@
         try {
           const snap = await invoke("agents_refresh_live");
           Object.assign(appState.agents, snap);
+          const ar = await invoke("agent_router_snapshot");
+          Object.assign(appState.agentRouter, ar);
           renderAgentsView();
         } catch (_) {}
+      });
+    }
+    const btnSetVoice = $("btnSetVoiceAgent");
+    if (btnSetVoice) {
+      btnSetVoice.addEventListener("click", async () => {
+        if (!invoke) return;
+        const aid = appState.agents.selected_agent_id || "xiaozhi";
+        try {
+          const ar = await invoke("agent_router_set_active_voice", { agentId: aid });
+          Object.assign(appState.agentRouter, ar);
+          renderAgentsView();
+        } catch (_) {}
+      });
+    }
+    const btnSaveRoute = $("btnSaveAgentRoute");
+    if (btnSaveRoute) {
+      btnSaveRoute.addEventListener("click", async () => {
+        if (!invoke) return;
+        const aid = appState.agents.selected_agent_id || "claude_code";
+        const kind = $("inspRouteKind").value;
+        const target = ($("inspRouteTarget").value || "").trim();
+        const prev = (appState.agentRouter.routes && appState.agentRouter.routes[aid]) || {
+          agent_id: aid,
+          kind,
+          beeper_chat_id: "",
+          beeper_chat_label: "",
+          maritime_agent: "",
+          omniroute_model: "auto/smart",
+          custom_cmd: "",
+          last_reply: "",
+          last_status: "",
+        };
+        const cfg = Object.assign({}, prev, { agent_id: aid, kind });
+        if (kind === "beeper_chat") {
+          cfg.beeper_chat_id = target;
+          if (!cfg.beeper_chat_label || prev.beeper_chat_id !== target) {
+            cfg.beeper_chat_label = target ? `chatID ${target}` : "";
+          }
+        } else if (kind === "maritime") {
+          cfg.maritime_agent = target || "OpenClaw Agent";
+        } else if (kind === "custom_cmd") {
+          cfg.custom_cmd = target;
+        } else if (kind === "omniroute") {
+          cfg.omniroute_model = target || "auto/smart";
+        }
+        try {
+          const ar = await invoke("agent_router_set_route", { config: cfg });
+          Object.assign(appState.agentRouter, ar);
+          renderAgentsView();
+        } catch (err) {
+          if ($("inspTestReply")) $("inspTestReply").textContent = String(err);
+        }
+      });
+    }
+    const btnSearchBeeper = $("btnSearchBeeperChats");
+    if (btnSearchBeeper) {
+      btnSearchBeeper.addEventListener("click", async () => {
+        if (!invoke) return;
+        const sel = (appState.agents.agents || []).find((a) => a.id === appState.agents.selected_agent_id);
+        const q = ($("inspBeeperQuery").value || "").trim() || (sel ? sel.name.split(" ")[0] : "");
+        const wrap = $("inspBeeperResults");
+        if (wrap) wrap.innerHTML = `<span class="tag">Buscando "${escapeHtml(q)}" en Beeper...</span>`;
+        try {
+          const chats = await invoke("agent_router_search_beeper", { query: q });
+          appState.agentRouter.beeperMatches = Array.isArray(chats) ? chats : [];
+          renderBeeperPickerResults();
+        } catch (err) {
+          if (wrap) wrap.innerHTML = `<span class="tag warn">${escapeHtml(String(err))}</span>`;
+        }
+      });
+    }
+    const btnTestAgent = $("btnTestAgentMsg");
+    if (btnTestAgent) {
+      btnTestAgent.addEventListener("click", async () => {
+        if (!invoke) return;
+        const aid = appState.agents.selected_agent_id || "claude_code";
+        const prompt = ($("inspTestPrompt").value || "").trim();
+        if (!prompt) return;
+        const out = $("inspTestReply");
+        if (out) out.textContent = "Esperando respuesta del agente...";
+        try {
+          const res = await invoke("agent_router_send_message", { agentId: aid, prompt });
+          if (out) out.textContent = `[${res.kind} · ${res.latency_ms} ms] ${res.reply}`;
+          $("inspTestPrompt").value = "";
+        } catch (err) {
+          if (out) out.textContent = "Error: " + String(err);
+        }
       });
     }
 
@@ -2301,6 +2500,12 @@
     listen("agents", ({ payload }) => {
       if (!payload) return;
       Object.assign(appState.agents, payload);
+      renderAgentsView();
+    });
+
+    listen("agent_router", ({ payload }) => {
+      if (!payload) return;
+      Object.assign(appState.agentRouter, payload);
       renderAgentsView();
     });
 

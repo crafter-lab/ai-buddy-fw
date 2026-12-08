@@ -1,3 +1,4 @@
+mod agent_router;
 mod agents;
 mod ai_envs;
 mod approve;
@@ -563,6 +564,7 @@ pub fn run() {
     let control_state = control::new_state();
     let mac_controls_state = mac_controls::new_state();
     let agents_state = agents::new_state();
+    let agent_router_state = agent_router::new_state();
     let device_cfg_state = device_cfg::new_state();
     let pointer_state = pointer::new_state();
     let context_state = context::new_state();
@@ -591,6 +593,7 @@ pub fn run() {
         .manage(control_state)
         .manage(mac_controls_state)
         .manage(agents_state)
+        .manage(agent_router_state)
         .manage(device_cfg_state)
         .manage(pointer_state)
         .manage(context_state)
@@ -679,6 +682,11 @@ pub fn run() {
             tunnel_apps::tunnel_home_remove_action,
             tunnel_apps::tunnel_home_list_shortcuts,
             tunnel_apps::tunnel_home_toggle,
+            agent_router::agent_router_snapshot,
+            agent_router::agent_router_set_route,
+            agent_router::agent_router_set_active_voice,
+            agent_router::agent_router_search_beeper,
+            agent_router::agent_router_send_message,
             mcp_apps::mcp_apps_get,
             mcp_apps::mcp_sync_live,
             mcp_apps::mcp_connector_toggle,
