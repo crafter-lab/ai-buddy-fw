@@ -1,1 +1,1 @@
-ai-buddy-launcher-0.8.2
+ai-buddy-launcher-0.8.5

@@ -35,6 +35,8 @@ pub struct AgentRouteConfig {
     pub last_reply: String,
     #[serde(default)]
     pub last_status: String,
+    #[serde(default)]
+    pub history_turns: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,7 +67,11 @@ pub struct AgentReplyResult {
 pub struct AgentRouterHub {
     pub active_voice_agent: Mutex<String>,
     pub routes: Mutex<HashMap<String, AgentRouteConfig>>,
+    pub history: Mutex<HashMap<String, Vec<(String, String)>>>,
+    pub claude_sessions: Mutex<HashMap<String, String>>,
 }
+
+const MAX_HISTORY_MSGS: usize = 16;
 
 pub type AgentRouterState = Arc<AgentRouterHub>;
 
@@ -170,6 +176,7 @@ pub fn default_route_for(agent_id: &str) -> AgentRouteConfig {
         custom_cmd: String::new(),
         last_reply: String::new(),
         last_status: String::new(),
+        history_turns: 0,
     }
 }
 
@@ -237,7 +244,27 @@ pub fn new_state() -> AgentRouterState {
     Arc::new(AgentRouterHub {
         active_voice_agent: Mutex::new(active),
         routes: Mutex::new(routes),
+        history: Mutex::new(HashMap::new()),
+        claude_sessions: Mutex::new(HashMap::new()),
     })
+}
+
+/// Cleans markdown markers and formatting so TTS reads natural spoken prose.
+pub fn strip_markdown_for_speech(raw: &str) -> String {
+    let mut s = raw
+        .replace('\r', " ")
+        .replace('\n', " ")
+        .replace("**", "")
+        .replace("__", "")
+        .replace("```", " ")
+        .replace('`', "");
+    // Remove leading markdown bullets/headers cleanly
+    let tokens: Vec<&str> = s
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "-" | "*" | "•" | "#" | "##" | "###"))
+        .collect();
+    s = tokens.join(" ");
+    s.trim().to_string()
 }
 
 /// Resolves the local Omniroute API key purely in memory (Keychain -> local SQLite -> env -> local `.env`).
@@ -332,22 +359,30 @@ pub fn snapshot(hub: &AgentRouterHub) -> AgentRouterSnapshot {
     }
 }
 
-/// Calls Omniroute OpenAI-compatible `/v1/chat/completions` for fast voice/agent responses.
-pub fn call_omniroute_chat(agent_name: &str, model: &str, prompt: &str) -> Result<String, String> {
+/// Calls Omniroute OpenAI-compatible `/v1/chat/completions` with multi-turn memory for natural voice chats.
+pub fn call_omniroute_chat(
+    agent_name: &str,
+    model: &str,
+    history: &[(String, String)],
+    prompt: &str,
+) -> Result<String, String> {
     let key = resolve_omniroute_key()
         .ok_or_else(|| "No se encontró clave local de Omniroute.".to_string())?;
     let m = if model.trim().is_empty() { "auto/smart" } else { model.trim() };
     let sys_prompt = format!(
-        "Eres {agent_name}, el agente de voz de AI Buddy. Responde en español, claro, directo y en 1 a 3 frases cortas pensadas para escucharse por altavoz."
+        "Eres {agent_name}, el agente de voz de AI Buddy. Sostienes una conversación hablada continua en español. Responde natural, claro y sin markdown ni asteriscos, en 1 a 4 frases pensadas para escucharse por altavoz."
     );
+    let mut msgs = Vec::with_capacity(history.len() + 2);
+    msgs.push(serde_json::json!({ "role": "system", "content": sys_prompt }));
+    for (role, content) in history {
+        msgs.push(serde_json::json!({ "role": role, "content": content }));
+    }
+    msgs.push(serde_json::json!({ "role": "user", "content": prompt }));
     let body = serde_json::json!({
         "model": m,
-        "messages": [
-            { "role": "system", "content": sys_prompt },
-            { "role": "user", "content": prompt }
-        ],
-        "max_tokens": 220,
-        "temperature": 0.6
+        "messages": msgs,
+        "max_tokens": 360,
+        "temperature": 0.65
     });
     let resp = ureq::post(&format!("{OMNIROUTE_BASE_URL}/v1/chat/completions"))
         .set("Authorization", &format!("Bearer {key}"))
@@ -387,7 +422,7 @@ fn enriched_path() -> String {
     }
 }
 
-fn call_agy_cli(prompt: &str) -> Result<String, String> {
+fn call_agy_cli(history: &[(String, String)], prompt: &str) -> Result<String, String> {
     let bin = find_bin(&[
         "$HOME/.local/bin/agy",
         "/opt/homebrew/bin/agy",
@@ -395,7 +430,7 @@ fn call_agy_cli(prompt: &str) -> Result<String, String> {
     ])
     .ok_or_else(|| "CLI de Antigravity (agy) no encontrado en el Mac.".to_string())?;
     let framed = format!(
-        "[AI Buddy voz: responde en español en 1 a 3 frases cortas para escuchar por altavoz] {prompt}"
+        "[AI Buddy voz: responde natural en español sin markdown, en 1 a 4 frases para escuchar por altavoz] {prompt}"
     );
     let out = Command::new(bin)
         .env("PATH", enriched_path())
@@ -417,11 +452,11 @@ fn call_agy_cli(prompt: &str) -> Result<String, String> {
     if out.status.success() && !txt.is_empty() {
         Ok(txt)
     } else {
-        call_omniroute_chat("Antigravity", "auto/smart", prompt)
+        call_omniroute_chat("Antigravity", "auto/smart", history, prompt)
     }
 }
 
-fn call_claude_cli(prompt: &str) -> Result<String, String> {
+fn call_claude_cli(hub: &AgentRouterHub, agent_id: &str, prompt: &str) -> Result<String, String> {
     let bin = find_bin(&[
         "$HOME/.local/bin/claude",
         "/opt/homebrew/bin/claude",
@@ -429,33 +464,57 @@ fn call_claude_cli(prompt: &str) -> Result<String, String> {
     ])
     .ok_or_else(|| "CLI de Claude Code no encontrado en el Mac.".to_string())?;
     let framed = format!(
-        "[AI Buddy voz: responde en español en 1 a 3 frases cortas para escuchar por altavoz] {prompt}"
+        "[AI Buddy voz: conversación continua en español sin markdown, responde en 1 a 4 frases claras para altavoz] {prompt}"
     );
-    let out = Command::new(bin)
+    let existing_sid = hub.claude_sessions.lock().unwrap().get(agent_id).cloned();
+    let (flag, sid) = if let Some(s) = existing_sid {
+        ("--resume", s)
+    } else {
+        ("--session-id", uuid::Uuid::new_v4().to_string())
+    };
+    let out = Command::new(&bin)
         .env("PATH", enriched_path())
-        .args(["-p", &framed, "--output-format", "text"])
+        .args([flag, &sid, "-p", &framed, "--output-format", "text"])
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("Error ejecutando Claude Code: {e}"))?;
     let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() && !txt.is_empty() {
+        hub.claude_sessions
+            .lock()
+            .unwrap()
+            .insert(agent_id.to_string(), sid);
         Ok(txt)
     } else {
+        // If resume failed (e.g. expired session), drop stale session id and retry fresh once.
+        if flag == "--resume" {
+            hub.claude_sessions.lock().unwrap().remove(agent_id);
+        }
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Err(format!("Claude Code no respondió: {}", err.chars().take(120).collect::<String>()))
     }
 }
 
-fn call_codex_cli(prompt: &str) -> Result<String, String> {
+fn call_codex_cli(history: &[(String, String)], prompt: &str) -> Result<String, String> {
     let bin = find_bin(&[
         "$HOME/.npm-global/bin/codex",
         "/opt/homebrew/bin/codex",
         "/usr/local/bin/codex",
     ])
     .ok_or_else(|| "CLI de Codex no encontrado en el Mac.".to_string())?;
-    let framed = format!(
-        "Responde en español en 1 a 3 frases cortas para escuchar por voz: {prompt}"
-    );
+    let ctx: String = history
+        .iter()
+        .rev()
+        .take(6)
+        .rev()
+        .map(|(r, c)| format!("{r}: {c}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let framed = if ctx.is_empty() {
+        format!("Responde en español sin markdown en 1 a 4 frases para voz: {prompt}")
+    } else {
+        format!("Contexto reciente:\n{ctx}\n\nResponde en español sin markdown en 1 a 4 frases para voz: {prompt}")
+    };
     let out = Command::new(bin)
         .env("PATH", enriched_path())
         .args(["exec", &framed])
@@ -466,7 +525,7 @@ fn call_codex_cli(prompt: &str) -> Result<String, String> {
     if out.status.success() && !txt.is_empty() {
         Ok(txt)
     } else {
-        call_omniroute_chat("Codex", "auto/smart", prompt)
+        call_omniroute_chat("Codex", "auto/smart", history, prompt)
     }
 }
 
@@ -572,29 +631,45 @@ pub fn dispatch_to_agent(
     let t0 = Instant::now();
     let name = display_name_for(&id);
 
+    let history_snapshot: Vec<(String, String)> = hub
+        .history
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .unwrap_or_default();
+
     let reply = match route.kind.as_str() {
-        "claude_cli" => call_claude_cli(prompt).or_else(|_| call_omniroute_chat(name, "auto/smart", prompt)),
-        "codex_cli" => call_codex_cli(prompt),
-        "agy_cli" => call_agy_cli(prompt),
+        "claude_cli" => call_claude_cli(hub, &id, prompt)
+            .or_else(|_| call_omniroute_chat(name, "auto/smart", &history_snapshot, prompt)),
+        "codex_cli" => call_codex_cli(&history_snapshot, prompt),
+        "agy_cli" => call_agy_cli(&history_snapshot, prompt),
         "beeper_chat" => call_beeper_agent_chat(&route.beeper_chat_id, prompt),
         "maritime" => call_maritime_agent(&route.maritime_agent, prompt),
         "custom_cmd" => call_custom_cmd(&id, &route.custom_cmd, prompt),
-        "xiaozhi" => call_omniroute_chat("xiaozhi", "auto/smart", prompt),
-        _ => call_omniroute_chat(name, &route.omniroute_model, prompt),
+        "xiaozhi" => call_omniroute_chat("xiaozhi", "auto/smart", &history_snapshot, prompt),
+        _ => call_omniroute_chat(name, &route.omniroute_model, &history_snapshot, prompt),
     }?;
 
-    let clean_reply: String = reply
-        .replace('\r', " ")
-        .replace('\n', " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let clean_reply = strip_markdown_for_speech(&reply);
     let latency_ms = t0.elapsed().as_millis() as u64;
+    let turns = {
+        let mut hmap = hub.history.lock().unwrap();
+        let entry = hmap.entry(id.clone()).or_default();
+        entry.push(("user".into(), prompt.trim().to_string()));
+        entry.push(("assistant".into(), clean_reply.clone()));
+        if entry.len() > MAX_HISTORY_MSGS {
+            let drain = entry.len() - MAX_HISTORY_MSGS;
+            entry.drain(0..drain);
+        }
+        entry.len() / 2
+    };
     {
         let mut map = hub.routes.lock().unwrap();
         if let Some(entry) = map.get_mut(&id) {
             entry.last_reply = clean_reply.chars().take(180).collect();
-            entry.last_status = format!("OK · {latency_ms} ms");
+            entry.last_status = format!("OK · {latency_ms} ms · {turns} turnos");
+            entry.history_turns = turns;
         }
     }
     save_persisted(hub);
@@ -680,6 +755,26 @@ pub fn agent_router_search_beeper(query: String) -> Result<Vec<crate::tunnel_app
 }
 
 #[tauri::command]
+pub fn agent_router_clear_history(
+    app: AppHandle,
+    st: State<'_, AgentRouterState>,
+    agent_id: String,
+) -> AgentRouterSnapshot {
+    let id = normalize_agent_id(&agent_id);
+    st.history.lock().unwrap().remove(&id);
+    st.claude_sessions.lock().unwrap().remove(&id);
+    if let Some(entry) = st.routes.lock().unwrap().get_mut(&id) {
+        entry.history_turns = 0;
+        entry.last_status = "Nueva conversación".into();
+        entry.last_reply.clear();
+    }
+    save_persisted(&st);
+    let snap = snapshot(&st);
+    let _ = app.emit("agent_router", &snap);
+    snap
+}
+
+#[tauri::command]
 pub fn agent_router_send_message(
     app: AppHandle,
     st: State<'_, AgentRouterState>,
@@ -721,5 +816,9 @@ mod tests {
         assert_eq!(map["openclaw"].kind, "maritime");
         assert_eq!(map["claude_code"].kind, "claude_cli");
         assert_eq!(map["hermes_pana"].kind, "omniroute");
+        assert_eq!(
+            strip_markdown_for_speech("## Hola **Ignacio**\n- todo `listo`"),
+            "Hola Ignacio todo listo"
+        );
     }
 }

@@ -689,6 +689,7 @@ pub fn run() {
             agent_router::agent_router_set_active_voice,
             agent_router::agent_router_search_beeper,
             agent_router::agent_router_send_message,
+            agent_router::agent_router_clear_history,
             mcp_apps::mcp_apps_get,
             mcp_apps::mcp_sync_live,
             mcp_apps::mcp_connector_toggle,

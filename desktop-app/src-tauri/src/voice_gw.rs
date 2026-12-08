@@ -110,18 +110,24 @@ enum WsFrame {
     Timeout,
 }
 
-fn ws_read_frame(stream: &mut TcpStream) -> std::io::Result<WsFrame> {
-    let mut hdr = [0u8; 2];
-    match stream.read_exact(&mut hdr) {
-        Ok(()) => {}
+fn ws_read_frame(stream: &mut TcpStream, idle_timeout: Duration) -> std::io::Result<WsFrame> {
+    let _ = stream.set_read_timeout(Some(idle_timeout));
+    let mut b0 = [0u8; 1];
+    match stream.read(&mut b0) {
+        Ok(0) => return Ok(WsFrame::Close),
+        Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
             return Ok(WsFrame::Timeout);
         }
         Err(e) => return Err(e),
     }
-    let opcode = hdr[0] & 0x0F;
-    let masked = (hdr[1] & 0x80) != 0;
-    let mut len = (hdr[1] & 0x7F) as usize;
+    // Once byte 0 of a frame arrived, give up to 3 s for the remainder of the frame over Wi-Fi.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let mut b1 = [0u8; 1];
+    stream.read_exact(&mut b1)?;
+    let opcode = b0[0] & 0x0F;
+    let masked = (b1[0] & 0x80) != 0;
+    let mut len = (b1[0] & 0x7F) as usize;
     if len == 126 {
         let mut ext = [0u8; 2];
         stream.read_exact(&mut ext)?;
@@ -152,6 +158,7 @@ fn ws_read_frame(stream: &mut TcpStream) -> std::io::Result<WsFrame> {
         0x02 => Ok(WsFrame::Bin(payload)),
         0x08 => Ok(WsFrame::Close),
         0x09 => Ok(WsFrame::Ping(payload)),
+        0x0A => Ok(WsFrame::Timeout), // Pong
         _ => Ok(WsFrame::Timeout),
     }
 }
@@ -407,6 +414,33 @@ fn stt_transcribe_opus(frames: &[Vec<u8>]) -> Result<String, String> {
     Err(last_err)
 }
 
+/// Splits a spoken reply into natural short sentences (<= 170 chars each) so subtitles on the
+/// AMOLED advance in exact lockstep with TTS playback and no unspoken text flashes ahead.
+pub fn split_into_sentences(text: &str) -> Vec<String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in clean.chars() {
+        cur.push(ch);
+        let at_end = matches!(ch, '.' | '!' | '?' | ';');
+        if (at_end && cur.chars().count() >= 12) || cur.chars().count() >= 155 {
+            let trimmed = cur.trim().to_string();
+            if !trimmed.is_empty() {
+                out.push(trimmed);
+            }
+            cur.clear();
+        }
+    }
+    let tail = cur.trim().to_string();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
 fn tts_to_opus_packets(text: &str) -> Result<Vec<Vec<u8>>, String> {
     let clean: String = text.trim().chars().take(480).collect();
     if clean.is_empty() {
@@ -539,6 +573,10 @@ fn handle_voice_client(
     app: AppHandle,
     stopping: Arc<AtomicBool>,
 ) {
+    // macOS inherits O_NONBLOCK from the non-blocking TcpListener; switch back to blocking so
+    // read_exact() respects read_timeout instead of failing mid-frame on fragmented TCP packets.
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -589,12 +627,14 @@ fn handle_voice_client(
     let sid = format!("vgw-{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(1));
     let mut listening = false;
     let mut opus_frames: Vec<Vec<u8>> = Vec::new();
+    let mut speech_frames: usize = 0;
     let mut listen_started = Instant::now();
-    let mut last_audio_at = Instant::now();
+    let mut last_speech_at = Instant::now();
+    const SPEECH_PKT_MIN_BYTES: usize = 14; // Opus DTX silence packets are 1..4 B; real speech is 20..120 B.
 
     while !stopping.load(Ordering::SeqCst) {
         let mut finish_turn = false;
-        match ws_read_frame(&mut stream) {
+        match ws_read_frame(&mut stream, Duration::from_millis(200)) {
             Ok(WsFrame::Text(txt)) => {
                 if let Ok(v) = serde_json::from_str::<Value>(&txt) {
                     let kind = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
@@ -621,8 +661,9 @@ fn handle_voice_client(
                             if st == "start" {
                                 listening = true;
                                 opus_frames.clear();
+                                speech_frames = 0;
                                 listen_started = Instant::now();
-                                last_audio_at = Instant::now();
+                                last_speech_at = Instant::now();
                             } else if st == "stop" && listening {
                                 listening = false;
                                 finish_turn = true;
@@ -631,15 +672,19 @@ fn handle_voice_client(
                         "abort" => {
                             listening = false;
                             opus_frames.clear();
+                            speech_frames = 0;
                         }
                         _ => {}
                     }
                 }
             }
             Ok(WsFrame::Bin(pkt)) => {
-                if listening && !pkt.is_empty() && opus_frames.len() < 220 {
+                if listening && !pkt.is_empty() && opus_frames.len() < 750 {
+                    if pkt.len() >= SPEECH_PKT_MIN_BYTES {
+                        speech_frames += 1;
+                        last_speech_at = Instant::now();
+                    }
                     opus_frames.push(pkt);
-                    last_audio_at = Instant::now();
                 }
             }
             Ok(WsFrame::Ping(p)) => {
@@ -647,24 +692,30 @@ fn handle_voice_client(
             }
             Ok(WsFrame::Close) => break,
             Ok(WsFrame::Timeout) => {
-                // Auto-turn safety: if user spoke (>= 20 frames) and audio paused 1.5 s, or max 10 s reached.
+                // 0.8.5 Opus DTX-aware VAD: allow up to 45 s per spoken turn, auto-submit after 1.6 s of silence following speech.
                 if listening && !opus_frames.is_empty() {
-                    let quiet = last_audio_at.elapsed() >= Duration::from_millis(1500) && opus_frames.len() >= 18;
-                    let max_len = listen_started.elapsed() >= Duration::from_secs(10);
-                    if quiet || max_len {
+                    let quiet_after_speech =
+                        speech_frames >= 6 && last_speech_at.elapsed() >= Duration::from_millis(1600);
+                    let max_len = listen_started.elapsed() >= Duration::from_secs(45);
+                    if quiet_after_speech || max_len {
                         listening = false;
                         finish_turn = true;
                     }
                 }
             }
-            Err(_) => break,
+            Err(e) => {
+                voice_log(&format!("ws read closed peer={peer}: {e}"));
+                break;
+            }
         }
 
         if finish_turn {
             let captured = std::mem::take(&mut opus_frames);
+            speech_frames = 0;
             let user_text = match stt_transcribe_opus(&captured) {
                 Ok(t) => t,
                 Err(e) => {
+                    let _ = ws_send_text(&mut stream, &serde_json::json!({"type":"tts","session_id":sid,"state":"start"}).to_string());
                     let msg = serde_json::json!({
                         "type": "tts",
                         "session_id": sid,
@@ -697,40 +748,53 @@ fn handle_voice_client(
 
             let emo = serde_json::json!({"type":"llm","session_id":sid,"emotion":"happy"}).to_string();
             let tts_start = serde_json::json!({"type":"tts","session_id":sid,"state":"start"}).to_string();
-            let tts_sent = serde_json::json!({
-                "type": "tts",
-                "session_id": sid,
-                "state": "sentence_start",
-                "text": reply_text.chars().take(150).collect::<String>()
-            })
-            .to_string();
             if ws_send_text(&mut stream, &emo).is_err()
                 || ws_send_text(&mut stream, &tts_start).is_err()
-                || ws_send_text(&mut stream, &tts_sent).is_err()
             {
                 break;
             }
 
-            if let Ok(pkts) = tts_to_opus_packets(&reply_text) {
-                voice_log(&format!("tts streaming {} opus pkts for agent={agent_id}", pkts.len()));
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(5)));
+            // 0.8.5: Stream sentence-by-sentence so every subtitle shown on screen is actually spoken aloud in lockstep.
+            let sentences = split_into_sentences(&reply_text);
+            let mut aborted = false;
+            for sent in sentences {
+                if stopping.load(Ordering::SeqCst) || aborted {
+                    break;
+                }
+                let Ok(pkts) = tts_to_opus_packets(&sent) else {
+                    continue;
+                };
+                if pkts.is_empty() {
+                    continue;
+                }
+                let tts_sent = serde_json::json!({
+                    "type": "tts",
+                    "session_id": sid,
+                    "state": "sentence_start",
+                    "text": sent.chars().take(150).collect::<String>()
+                })
+                .to_string();
+                if ws_send_text(&mut stream, &tts_sent).is_err() {
+                    return;
+                }
+                voice_log(&format!("tts sentence ({} opus pkts) agent={agent_id}", pkts.len()));
                 for pkt in pkts {
                     if stopping.load(Ordering::SeqCst) {
+                        aborted = true;
                         break;
                     }
-                    // Non-blocking check if user tapped to interrupt (`abort`)
-                    if let Ok(WsFrame::Text(t)) = ws_read_frame(&mut stream) {
+                    if let Ok(WsFrame::Text(t)) = ws_read_frame(&mut stream, Duration::from_millis(5)) {
                         if t.contains("\"abort\"") {
                             voice_log("tts aborted by user tap");
+                            aborted = true;
                             break;
                         }
                     }
                     if ws_send_bin(&mut stream, &pkt).is_err() {
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(45));
+                    std::thread::sleep(Duration::from_millis(54));
                 }
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
             }
             let tts_stop = serde_json::json!({"type":"tts","session_id":sid,"state":"stop"}).to_string();
             if ws_send_text(&mut stream, &tts_stop).is_err() {
@@ -829,5 +893,10 @@ mod tests {
             parse_agent_from_upgrade("GET /voice HTTP/1.1", Some("metamuse")),
             "meta_muse"
         );
+        let sents = split_into_sentences("Primera frase clara. Segunda frase muy natural! ¿Todo bien?");
+        assert_eq!(sents.len(), 3);
+        assert_eq!(sents[0], "Primera frase clara.");
+        assert_eq!(sents[1], "Segunda frase muy natural!");
+        assert_eq!(sents[2], "¿Todo bien?");
     }
 }

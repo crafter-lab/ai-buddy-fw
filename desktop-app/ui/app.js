@@ -2199,6 +2199,18 @@
         }
       });
     }
+    const btnClearHist = $("btnClearAgentHistory");
+    if (btnClearHist) {
+      btnClearHist.addEventListener("click", async () => {
+        if (!invoke) return;
+        const aid = appState.agents.selected_agent_id || "claude_code";
+        try {
+          const ar = await invoke("agent_router_clear_history", { agentId: aid });
+          Object.assign(appState.agentRouter, ar);
+          renderAgentsView();
+        } catch (_) {}
+      });
+    }
 
     /* QR Pairing validation & optional camera scan (0.5.0, #26) */
     let qrStream = null;

@@ -139,15 +139,17 @@ void ab_xz_apply_volume(void *dev) { (void)dev; }
 #define OTA_URL "https://api.tenclass.net/xiaozhi/ota/"
 #define RATE 16000
 #define FRAME_SAMPLES (RATE / 1000 * 60)
-#define LISTEN_IDLE_US (12 * 1000000LL)   /* no words for 12 s while listening -> close (back to rest) */
+#define LISTEN_IDLE_US (30 * 1000000LL)   /* 0.8.5: 30 s idle timeout; active speech resets timer for long turns */
+#define MIC_SPEECH_PEAK 700
 /* 0.4.3: esp_websocket_client aborts the whole connection when a TLS write times out (transport poll_write == 0), so a short
  * send timeout turned any Wi-Fi hiccup into "Conversación cerrada". Writes now wait up to 3 s (xiaozhi itself blocks). */
 #define SEND_TIMEOUT_MS 3000
 
 typedef enum { C_START = 1, C_TAP, C_STOP, C_HELLO, C_TTS_START, C_TTS_STOP, C_STT, C_DRAINED, C_CLOSED } cmd_t;
-typedef struct { uint16_t len; uint8_t data[]; } pkt_t;
+typedef struct { uint16_t len; uint8_t is_text; uint8_t data[]; } pkt_t; /* 0.8.5: in-band subtitle sync with Opus audio */
 
 static QueueHandle_t s_cmd, s_playq;
+static SemaphoreHandle_t s_ws_mx;        /* 0.8.5: serialises ws send_bin/send_text against ws_close() destroy */
 static esp_websocket_client_handle_t s_ws;
 static esp_codec_dev_handle_t s_spk;
 static void *s_enc, *s_dec;
@@ -166,8 +168,10 @@ static void cmd(cmd_t c) { if (s_cmd) xQueueSend(s_cmd, &c, pdMS_TO_TICKS(50)); 
 static void flush_play(void) { pkt_t *p; while (s_playq && xQueueReceive(s_playq, &p, 0) == pdTRUE) free(p); }
 static void send_text(const char *s)
 {
+    if (!s_ws_mx || xSemaphoreTake(s_ws_mx, pdMS_TO_TICKS(500)) != pdTRUE) return;
     if (s_ws && esp_websocket_client_is_connected(s_ws) && esp_websocket_client_send_text(s_ws, s, strlen(s), pdMS_TO_TICKS(SEND_TIMEOUT_MS)) < 0)
         ESP_LOGW(TAG, "send text failed (%d bytes)", (int)strlen(s));
+    xSemaphoreGive(s_ws_mx);
 }
 static const char *msg_name(int t)
 {
@@ -185,7 +189,20 @@ static void on_json(const char *js, int n)
     case XZ_MSG_STT: post(AB_XZ_EV_USER_TEXT, s_state, 0, m.text); cmd(C_STT); break;
     case XZ_MSG_LLM: post(AB_XZ_EV_EMOTION, s_state, xz_emotion_mood(m.emotion), m.emotion); break;
     case XZ_MSG_TTS_START: cmd(C_TTS_START); break;
-    case XZ_MSG_TTS_SENTENCE: post(AB_XZ_EV_BOT_TEXT, s_state, 0, m.text); break;
+    case XZ_MSG_TTS_SENTENCE: {
+        /* 0.8.5: queue subtitle in-band with Opus packets so text only appears as it is actually spoken */
+        const size_t tl = strlen(m.text);
+        if (tl > 0 && s_playq) {
+            pkt_t *tp = ps_malloc(sizeof(pkt_t) + tl + 1);
+            if (tp) {
+                tp->len = (uint16_t)tl;
+                tp->is_text = 1;
+                memcpy(tp->data, m.text, tl + 1);
+                if (xQueueSend(s_playq, &tp, 0) != pdTRUE) { free(tp); }
+            }
+        }
+        break;
+    }
     case XZ_MSG_TTS_STOP: cmd(C_TTS_STOP); break;
     case XZ_MSG_MCP: if (m.mcp_reply[0]) send_text(m.mcp_reply); break;
     case XZ_MSG_GOODBYE: cmd(C_CLOSED); break;
@@ -222,9 +239,9 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     memcpy(s_rx + s_rx_len, d->data_ptr, d->data_len); s_rx_len += d->data_len;
     if (s_rx_len < total) return;
     if (op == 1 || (op == 0 && s_rx[0] == '{')) { s_rx[s_rx_len] = 0; on_json(s_rx, s_rx_len); }
-    else if (s_state == AB_XZ_SPEAKING || s_state == AB_XZ_THINKING) {   /* Opus packet from the TTS */
+    else if (s_state != AB_XZ_OFF && s_state != AB_XZ_CONNECTING) {   /* 0.8.5: never drop leading Opus packets before C_TTS_START runs */
         pkt_t *p = ps_malloc(sizeof(pkt_t) + s_rx_len);
-        if (p) { p->len = s_rx_len; memcpy(p->data, s_rx, s_rx_len); s_st_rx_audio++; if (xQueueSend(s_playq, &p, 0) != pdTRUE) free(p); }
+        if (p) { p->len = s_rx_len; p->is_text = 0; memcpy(p->data, s_rx, s_rx_len); s_st_rx_audio++; if (xQueueSend(s_playq, &p, 0) != pdTRUE) free(p); }
     }
     s_rx_len = 0;
 }
@@ -346,11 +363,17 @@ static void mic_task(void *arg)
         }
         if (got_samps < need_samps || !s_mic_on) continue;
         if (max_pk > s_st_peak) s_st_peak = max_pk;
+        if (max_pk > MIC_SPEECH_PEAK) s_listen_since = esp_timer_get_time(); /* 0.8.5: keep long turns alive while user is speaking */
         esp_audio_enc_in_frame_t in = {.buffer = (uint8_t *)pcm, .len = in_size};
         esp_audio_enc_out_frame_t out = {.buffer = opus, .len = out_size};
-        if (esp_opus_enc_process(s_enc, &in, &out) == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0 && s_ws && esp_websocket_client_is_connected(s_ws)) {
-            if (esp_websocket_client_send_bin(s_ws, (const char *)opus, out.encoded_bytes, pdMS_TO_TICKS(SEND_TIMEOUT_MS)) < 0) s_st_fail++;
-            else s_st_frames++;
+        if (esp_opus_enc_process(s_enc, &in, &out) == ESP_AUDIO_ERR_OK && out.encoded_bytes > 0) {
+            if (s_ws_mx && xSemaphoreTake(s_ws_mx, pdMS_TO_TICKS(200)) == pdTRUE) {
+                if (s_mic_on && s_ws && esp_websocket_client_is_connected(s_ws)) {
+                    if (esp_websocket_client_send_bin(s_ws, (const char *)opus, out.encoded_bytes, pdMS_TO_TICKS(1500)) < 0) s_st_fail++;
+                    else s_st_frames++;
+                }
+                xSemaphoreGive(s_ws_mx);
+            }
         }
     }
 }
@@ -359,8 +382,13 @@ static void play_task(void *arg)
     int16_t *pcm = ps_malloc(FRAME_SAMPLES * 2 * 2);   /* room for a 120 ms frame */
     for (;;) {
         pkt_t *p = NULL;
-        if (xQueueReceive(s_playq, &p, pdMS_TO_TICKS(100)) != pdTRUE) {
+        if (xQueueReceive(s_playq, &p, pdMS_TO_TICKS(250)) != pdTRUE) {
             if (s_tts_stopping) { s_tts_stopping = false; cmd(C_DRAINED); }
+            continue;
+        }
+        if (p->is_text) {
+            post(AB_XZ_EV_BOT_TEXT, s_state, 0, (const char *)p->data);
+            free(p);
             continue;
         }
         if (s_audio_open && s_dec) {
@@ -450,10 +478,15 @@ static bool ws_connect(void)
 }
 static void ws_close(void)
 {
-    if (!s_ws) return;
-    esp_websocket_client_handle_t w = s_ws; s_ws = NULL;
-    if (esp_websocket_client_is_connected(w)) esp_websocket_client_close(w, pdMS_TO_TICKS(1000));
-    esp_websocket_client_destroy(w);
+    if (!s_ws_mx) return;
+    xSemaphoreTake(s_ws_mx, portMAX_DELAY);
+    esp_websocket_client_handle_t w = s_ws;
+    s_ws = NULL;
+    if (w) {
+        if (esp_websocket_client_is_connected(w)) esp_websocket_client_close(w, pdMS_TO_TICKS(1000));
+        esp_websocket_client_destroy(w);
+    }
+    xSemaphoreGive(s_ws_mx);
 }
 
 static void ps_off(void)
@@ -554,10 +587,11 @@ static void ctl_task(void *arg)
 static bool ensure_tasks(void)
 {
     if (s_cmd) return true;
-    s_cmd = xQueueCreateWithCaps(12, sizeof(cmd_t), MALLOC_CAP_SPIRAM);
-    s_playq = xQueueCreateWithCaps(40, sizeof(pkt_t *), MALLOC_CAP_SPIRAM);
+    s_cmd = xQueueCreateWithCaps(16, sizeof(cmd_t), MALLOC_CAP_SPIRAM);
+    s_playq = xQueueCreateWithCaps(320, sizeof(pkt_t *), MALLOC_CAP_SPIRAM); /* 0.8.5: 19.2 s PSRAM Opus + subtitle queue */
     s_wr_mx = xSemaphoreCreateMutex();
-    if (!s_cmd || !s_playq) return false;
+    s_ws_mx = xSemaphoreCreateMutex();
+    if (!s_cmd || !s_playq || !s_ws_mx) return false;
     /* PSRAM stacks: these tasks never write flash. The Opus encoder needs a deep stack. */
     if (xTaskCreatePinnedToCoreWithCaps(ctl_task, "xz_ctl", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;
     if (xTaskCreatePinnedToCoreWithCaps(mic_task, "xz_mic", 32768, NULL, 5, &s_mic_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) return false;
@@ -597,6 +631,7 @@ static void dbg_task(void *arg)
             if (b[i] == '\n' || b[i] == '\r') {
                 line[n] = 0;
                 if (!strcmp(line, "xz start")) { ESP_LOGI(TAG, "serial: start"); ab_xz_start(); }
+                else if (!strncmp(line, "xz agent ", 9)) { ESP_LOGI(TAG, "serial: start agent %s", line + 9); ab_xz_start_agent(line + 9); }
                 else if (!strcmp(line, "xz stop")) { ESP_LOGI(TAG, "serial: stop"); ab_xz_stop(); }
                 else if (!strcmp(line, "xz tap")) { ESP_LOGI(TAG, "serial: tap"); ab_xz_tap(); }
 #if CONFIG_AB_SERIAL_SHOT
