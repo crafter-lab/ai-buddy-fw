@@ -25,7 +25,7 @@ impl Default for PointerSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            flip_to_mute: true,
+            flip_to_mute: false,
             air_speed: 1.0,
             air_accel: 0.4,
             pad_speed: 1.0,
@@ -594,10 +594,18 @@ pub fn pointer_get(st: State<'_, PointerState>) -> PointerSnapshot {
 #[tauri::command]
 pub fn pointer_set(app: AppHandle, st: State<'_, PointerState>, settings: PointerSettings) -> PointerSnapshot {
     let clean = clamp_settings(settings);
+    let restore_mic = !clean.flip_to_mute && *st.mic_muted.lock().unwrap();
     {
         let mut g = st.lock_settings();
         *g = clean;
         save_settings(&g);
+    }
+    if restore_mic {
+        *st.mic_muted.lock().unwrap() = false;
+        let prev = *st.prev_input_vol.lock().unwrap();
+        std::thread::spawn(move || {
+            macos_ptr::set_input_volume(prev.max(70));
+        });
     }
     let snap = snapshot(&st);
     let _ = app.emit("pointer", &snap);
@@ -636,7 +644,7 @@ mod tests {
     fn pointer_settings_clamp_bounds_and_default_disabled() {
         let def = PointerSettings::default();
         assert!(!def.enabled);
-        assert!(def.flip_to_mute);
+        assert!(!def.flip_to_mute);
         let wild = clamp_settings(PointerSettings {
             enabled: true,
             flip_to_mute: true,

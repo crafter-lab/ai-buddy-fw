@@ -589,6 +589,8 @@
         detail = "Claude Code CLI local con tus MCPs (fallback Omniroute)";
       } else if (r.kind === "codex_cli") {
         detail = "Codex CLI local (fallback Omniroute)";
+      } else if (r.kind === "agy_cli") {
+        detail = "Antigravity CLI local (agy -p, fallback Omniroute)";
       } else if (r.kind === "custom_cmd") {
         detail = r.custom_cmd ? `Comando custom: ${r.custom_cmd}` : "Escribe un comando que lea $AI_BUDDY_PROMPT";
       }

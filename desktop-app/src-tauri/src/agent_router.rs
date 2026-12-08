@@ -387,6 +387,40 @@ fn enriched_path() -> String {
     }
 }
 
+fn call_agy_cli(prompt: &str) -> Result<String, String> {
+    let bin = find_bin(&[
+        "$HOME/.local/bin/agy",
+        "/opt/homebrew/bin/agy",
+        "/usr/local/bin/agy",
+    ])
+    .ok_or_else(|| "CLI de Antigravity (agy) no encontrado en el Mac.".to_string())?;
+    let framed = format!(
+        "[AI Buddy voz: responde en español en 1 a 3 frases cortas para escuchar por altavoz] {prompt}"
+    );
+    let out = Command::new(bin)
+        .env("PATH", enriched_path())
+        .args([
+            "-p",
+            &framed,
+            "--effort",
+            "low",
+            "--disable-slash-commands",
+            "--output-format",
+            "text",
+            "--print-timeout",
+            "30s",
+        ])
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Error ejecutando agy: {e}"))?;
+    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && !txt.is_empty() {
+        Ok(txt)
+    } else {
+        call_omniroute_chat("Antigravity", "auto/smart", prompt)
+    }
+}
+
 fn call_claude_cli(prompt: &str) -> Result<String, String> {
     let bin = find_bin(&[
         "$HOME/.local/bin/claude",
@@ -541,6 +575,7 @@ pub fn dispatch_to_agent(
     let reply = match route.kind.as_str() {
         "claude_cli" => call_claude_cli(prompt).or_else(|_| call_omniroute_chat(name, "auto/smart", prompt)),
         "codex_cli" => call_codex_cli(prompt),
+        "agy_cli" => call_agy_cli(prompt),
         "beeper_chat" => call_beeper_agent_chat(&route.beeper_chat_id, prompt),
         "maritime" => call_maritime_agent(&route.maritime_agent, prompt),
         "custom_cmd" => call_custom_cmd(&id, &route.custom_cmd, prompt),
@@ -601,6 +636,7 @@ pub fn agent_router_set_route(
         "xiaozhi",
         "claude_cli",
         "codex_cli",
+        "agy_cli",
         "omniroute",
         "beeper_chat",
         "maritime",

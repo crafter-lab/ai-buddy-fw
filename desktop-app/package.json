@@ -1,6 +1,6 @@
 {
   "name": "ai-buddy-hub",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "description": "AI Buddy multiplatform Hub (Tauri 2: macOS, Windows, Android, iOS)",
   "scripts": {
