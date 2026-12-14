@@ -1,0 +1,37 @@
+/* AI Buddy Hub design tokens. Values measured on sheet 08 (desktop_hub v4, "Fase 4 · comparación con la referencia",
+   reference column = macOS System Settings at 1x), snapped to a 4 px grid where noted. See hub/app/DESIGN-TOKENS.md. */
+:root {
+  /* palette */
+  --paper: #FBFAF6;          /* sheet: Papel #FBFAF6 */
+  --surface: #FFFEFB;        /* cards, sampled */
+  --sidebar: #F1EFE9;        /* sidebar paper, sampled ~ #F0EEE8 */
+  --ink: #1D1D1F;
+  --ink-2: rgba(29, 29, 31, .66);   /* secondary text: 5.3:1 on paper, 5.1:1 on sidebar */
+  --ink-3: rgba(29, 29, 31, .64);   /* group titles: sheet says 55 % (3.8:1, fails AA); 64 % = 5.0:1 paper, 4.8:1 sidebar */
+  --line: rgba(0, 0, 0, .09);       /* sheet: border 1 px white 9 % in dark, black 9 % here */
+  --accent: #14705C;         /* sheet: Acento bosque #14705C */
+  --accent-soft: #E3ECE6;
+  --warn: #9A5B00;           /* example-data amber, AA on paper */
+  --danger: #B3261E;
+  --tl-red: #FF5F57; --tl-yellow: #FEBC2E; --tl-green: #28C840;
+  /* type scale (px): 11.5 caption · 13 body · 15 title · 20 window title (serif) · 44 SAS numbers (mono) */
+  --fs-cap: 11.5px; --fs-group: 12px; --fs-body: 13px; --fs-title: 15px; --fs-window: 20px; --fs-num: 44px;
+  --lh-cap: 16px; --lh-body: 18px; --lh-title: 20px; --lh-window: 28px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-serif: "Newsreader", ui-serif, "New York", Georgia, serif;   /* window titles only */
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  /* spacing: 4 px grid */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
+  /* sizes */
+  --sidebar-w: 200px;        /* sheet ref 200 px */
+  --row-h: 44px;             /* sheet ref min 44 */
+  --item-h: 28px;            /* sidebar item: 6/8 padding + 16 line */
+  --chip: 22px;              /* sidebar icon chip 22, radius 5.5 */
+  --r-card: 10px; --r-item: 7px; --r-chip: 5.5px; --r-btn: 7px;
+  --switch-w: 38px; --switch-h: 22px; --knob: 18px;
+  /* motion (Emil Kowalski's rules: ease-out for enter/exit, ease-in-out for on-screen moves, < 300 ms, press = scale .97) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --t-press: 100ms; --t-fast: 160ms; --t-base: 200ms; --t-view: 240ms;
+}
+@media (prefers-reduced-motion: reduce) { :root { --t-press: 0ms; --t-fast: 0ms; --t-base: 0ms; --t-view: 0ms; } }

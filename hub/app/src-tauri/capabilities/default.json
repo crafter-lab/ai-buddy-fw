@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core events only (no shell, no fs, no http)",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "hub-controls"]
 }

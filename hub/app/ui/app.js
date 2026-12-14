@@ -63,6 +63,12 @@ listen("link", (e) => {
 });
 function step(n, done) { ["#st1", "#st2", "#st3"].forEach((s, i) => { $(s).className = "step" + (i + 1 === n ? " on" : i + 1 < n || done ? " done" : ""); }); }
 
+function openPatio(command) {
+  if (T) return invoke(command).catch((error) => toast(String(error)));
+  window.open("https://ai-buddy-patio.lovable.app", "_blank", "noopener,noreferrer");
+}
+$("#b-patio").onclick = () => openPatio("open_patio");
+$("#b-patio-browser").onclick = () => openPatio("open_patio_browser");
 $("#b-connect").onclick = async () => { try { await invoke("connect_sim", { port: 7421 }); } catch (e) { toast(String(e)); } };
 $("#b-hello").onclick = () => invoke("hello").catch((e) => toast(String(e)));
 $("#b-pair").onclick = () => { step(1); invoke("pair").catch((e) => toast(String(e))); };

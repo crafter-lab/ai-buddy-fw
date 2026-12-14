@@ -1,6 +1,8 @@
 //! AI Buddy Hub core: owns the hub link (Mac role) and one transport.
 //! Transport today: TCP to the device simulator on 127.0.0.1 (`hub/sim`). Next: BLE NUS (#29) and the LAN socket (#23),
 //! both carrying the same lines. The pairing key stays in this process (Keychain in 2.0-b); it never reaches the UI.
+mod patio;
+
 use ab_link::{os_rng, Event, Link, Pairing, Role};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -156,7 +158,7 @@ pub fn run() {
             app.manage(Arc::new(Hub { link: Mutex::new(link), conn: Mutex::new(None) }) as HubState);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_sim, pair, hello, unpair, send_remote])
+        .invoke_handler(tauri::generate_handler![connect_sim, pair, hello, unpair, send_remote, patio::open_patio, patio::open_patio_browser, patio::cache_private_art])
         .run(tauri::generate_context!())
         .expect("error while running AI Buddy Hub");
 }

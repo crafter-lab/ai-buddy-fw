@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "hub-controls"
+description = "Local hub controls and the two fixed Patio launch actions."
+commands.allow = ["connect_sim", "pair", "hello", "unpair", "send_remote", "open_patio", "open_patio_browser"]
+
+[[permission]]
+identifier = "cache-private-art"
+description = "Refresh one owner-authorized Patio image."
+commands.allow = ["cache_private_art"]
