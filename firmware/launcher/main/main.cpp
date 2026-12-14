@@ -29,6 +29,9 @@
 #include "ab_xz.h"
 #include "ab_voice.hpp"
 #include "ab_ring.hpp"
+#ifdef AB_PATIO_FEED
+#include "ab_patio_feed.h"
+#endif
 #ifdef AB_QEMU
 #include "qemu/ab_qemu.h"
 #endif
@@ -209,6 +212,9 @@ extern "C" void app_main(void)
     ab_hub_register();
 #endif
     ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
+#ifdef AB_PATIO_FEED
+    ab_patio_feed_init();               /* Phase C: web Patio feed poller (no-op without a provisioned token) */
+#endif
 
     {
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL

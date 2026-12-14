@@ -621,6 +621,9 @@ static void fx_cmd(const char *a)
     ESP_LOGI(TAG, "serial: fx %s", a);
 }
 extern void ab_escuchar_serial_cmd(const char *arg);
+#if defined(AB_PATIO_FEED)
+extern void ab_patio_feed_serial_cmd(const char *arg);
+#endif
 static void dbg_task(void *arg)
 {
     char line[256]; int n = 0;
@@ -639,6 +642,9 @@ static void dbg_task(void *arg)
 #endif
                 else if (!strncmp(line, "fx ", 3)) { fx_cmd(line + 3); }
                 else if (!strncmp(line, "esc ", 4)) { ab_escuchar_serial_cmd(line + 4); }
+#if defined(AB_PATIO_FEED)
+                else if (!strncmp(line, "patio ", 6)) { ab_patio_feed_serial_cmd(line + 6); }
+#endif
                 ab_zeroize(line, sizeof line);   /* scrub any provisioned secret from RAM */
                 n = 0;
             } else if (n < (int)sizeof line - 1) line[n++] = (char)b[i];

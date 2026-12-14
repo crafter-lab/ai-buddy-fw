@@ -29,7 +29,10 @@ ab_wui_scene_t ab_wui_scene(void);
 void ab_wui_set_accent(uint32_t rgb);
 int ab_wui_pet_index(const char *id);          /* roster index of a pet id, -1 */
 
-/* Patio: `sel` = door index (0..15). title e.g. "8. PATIO"; hint_fmt e.g. "toca puerta %d o mascota"; door_fmt "Pta %d". */
+/* Patio: `sel` = door index (0..15). title e.g. "8. PATIO"; hint_fmt e.g. "toca puerta %d o mascota"; door_fmt "Pta %d".
+ * Phase C: when a Patio feed snapshot is available (ab_patio_feed), each bot gets a status dot in its
+ * world colour (busy/wait/idle) and agents with unread owner DMs a small amber badge at their feet;
+ * a "needs you" chip appears under the title. Without the feature or a feed, the Patio is unchanged. */
 void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const char *door_fmt);
 void ab_wui_patio_step(int d);                 /* bezel: next / previous door, the view pans to keep it in sight */
 void ab_wui_patio_drift(bool on);   /* 0.6.0-d: ambient camera drift (lock/home Patio page), hides the selection */

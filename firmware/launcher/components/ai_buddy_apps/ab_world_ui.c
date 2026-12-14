@@ -12,6 +12,10 @@
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #endif
+#ifdef AB_PATIO_FEED
+#include "ab_patio_feed.h"
+const char *ab_i18n_patio_needs_c(void);   /* Phase C: "N te necesitan" / "N need you" */
+#endif
 void lv_image_cache_drop(const void *src);   /* lv_image_cache.h is not part of lvgl.h for C units */
 
 LV_FONT_DECLARE(ab_font_hanken_14)
@@ -35,6 +39,71 @@ static int s_sel, s_ox, s_ox_target;
 static bool s_drift; static float s_drift_ph; static uint32_t s_drift_last;
 #define DRIFT_PERIOD_MS 48000.0f
 static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble, *s_bubble_l, *s_bubble_tip;
+#ifdef AB_PATIO_FEED
+/* Phase C: "needs you" chip (patio, under the title) and the office status dot / unread-DM badge */
+static lv_obj_t *s_needs, *s_off_dot, *s_off_dm, *s_off_dml;
+static char s_needs_txt[40];
+static ab_patio_feed_t s_feed_view;
+static uint32_t s_feed_view_gen;
+/* Latest feed for the world layer: re-snaps only when the poller fetched new data. */
+static const ab_patio_feed_t *patio_feed_view(void)
+{
+    const uint32_t g = ab_patio_feed_generation();
+    if (g != s_feed_view_gen) {
+        s_feed_view_gen = g;
+        if (ab_patio_feed_snapshot(&s_feed_view) && s_feed_view.n_agents > 0) { return &s_feed_view; }
+        memset(&s_feed_view, 0, sizeof s_feed_view);
+    }
+    return s_feed_view.valid && s_feed_view.n_agents > 0 ? &s_feed_view : NULL;
+}
+/* A small filled disc with a dark rim in the RGB565 world buffer (Patio status dot / DM badge). */
+static void patio_disc(uint16_t *w, int cx, int cy, int r, uint32_t rgb)
+{
+    const uint16_t fill = (uint16_t)(((rgb >> 19) & 31) << 11 | ((rgb >> 10) & 63) << 5 | ((rgb >> 3) & 31));
+    const uint16_t rim = (uint16_t)(fill >> 2);
+    for (int dy = -r - 1; dy <= r + 1; dy++) {
+        int y = cy + dy;
+        if (y < 0 || y >= AB_PATIO_H) { continue; }
+        for (int dx = -r - 1; dx <= r + 1; dx++) {
+            int x = cx + dx;
+            if (x < 0 || x >= AB_PATIO_W) { continue; }
+            const int d2 = dx * dx + dy * dy;
+            if (d2 <= r * r) { w[y * AB_PATIO_W + x] = fill; }
+            else if (d2 <= (r + 1) * (r + 1)) { w[y * AB_PATIO_W + x] = rim; }
+        }
+    }
+}
+static void patio_needs_paint(void)
+{
+    const ab_patio_feed_t *fv = patio_feed_view();
+    if (fv && fv->needs_owner_total > 0) {
+        lv_label_set_text_fmt(s_needs_l, ab_i18n_patio_needs_c(), fv->needs_owner_total > 99 ? 99 : fv->needs_owner_total);
+        hide(s_needs, false);
+    } else {
+        hide(s_needs, true);
+    }
+}
+static void office_feed_paint(int idx)
+{
+    const ab_patio_feed_t *fv = patio_feed_view();
+    const ab_pet_t *p = ab_pet(idx);
+    int fi = fv && p ? ab_patio_feed_find_pet(fv, p->id) : -1;
+    if (fi >= 0) {
+        const ab_patio_agent_t *ag = &fv->agents[fi];
+        lv_obj_set_style_bg_color(s_off_dot, lv_color_hex(ab_patio_status_rgb(ag->status)), 0);
+        hide(s_off_dot, false);
+        if (ag->unread_dms_owner > 0) {
+            lv_label_set_text_fmt(s_off_dml, "%d", ag->unread_dms_owner > 99 ? 99 : ag->unread_dms_owner);
+            hide(s_off_dm, false);
+        } else {
+            hide(s_off_dm, true);
+        }
+    } else {
+        hide(s_off_dot, true);
+        hide(s_off_dm, true);
+    }
+}
+#endif
 static const char *s_door_fmt = "%d";
 static char s_hint_fmt[48];
 /* office */
@@ -205,6 +274,23 @@ static void patio_draw(void)
     for (int i = 0; i < n; i++) { b[i].i = i; ab_world_bot_at(i, ms, &b[i].x, &b[i].y, &b[i].f); }
     qsort(b, n, sizeof(b[0]), cmp_y);
     for (int i = 0; i < n; i++) { ab_world_blit_pet(s_wbuf, ab_wui_pet_index(pk->bots[b[i].i].id), b[i].x, b[i].y, b[i].f); }
+#ifdef AB_PATIO_FEED
+    /* Phase C: agent status dots and unread-DM badges above the bots (only when a feed snapshot exists) */
+    const ab_patio_feed_t *fv = patio_feed_view();
+    if (fv) {
+        for (int i = 0; i < n; i++) {
+            const int pi = ab_wui_pet_index(pk->bots[b[i].i].id);
+            const int fi = ab_patio_feed_find_pet(fv, pi >= 0 ? pk->bots[b[i].i].id : NULL);
+            if (fi < 0) { continue; }
+            const ab_patio_agent_t *ag = &fv->agents[fi];
+            const int hx = b[i].x, hy = b[i].y - 27;   /* head line */
+            patio_disc(s_wbuf, hx, hy, 2, ab_patio_status_rgb(ag->status));
+            if (ag->unread_dms_owner > 0) {
+                patio_disc(s_wbuf, hx + 7, hy, 2, 0xFFFFFF);   /* white disc, dark rim: unread DM */
+            }
+        }
+    }
+#endif
     view_up(s_wbuf, AB_PATIO_W, AB_PATIO_H, 3, s_ox, 7);
     /* selection: door outline + chip, the agent's bot with its accent ring and name bubble */
     const float dx = AB_PATIO_DOOR_X(s_sel);
@@ -270,6 +356,9 @@ static void show_only(ab_wui_scene_t sc)
     const bool pa = sc == AB_WUI_PATIO, of = sc == AB_WUI_OFFICE, pp = sc == AB_WUI_POKEPET;
     hide(s_view, !(pa || of));
     hide(s_door_hl, !pa); hide(s_door_chip, !pa); hide(s_pet_ring, !pa); hide(s_bubble, !pa); hide(s_bubble_tip, !pa);
+#ifdef AB_PATIO_FEED
+    hide(s_needs, !pa); hide(s_off_dot, !of); hide(s_off_dm, !of);
+#endif
     hide(s_off_pet, !of); hide(s_off_shadow, !of); hide(s_sub, !of); hide(s_badge, !of);
     hide(s_off_arc, !of);
     for (int i = 0; i < 4; i++) { hide(s_btn[i], !of); hide(s_stat_l[i], !(of && s_stats_on)); }
@@ -329,6 +418,21 @@ void ab_wui_init(lv_obj_t *parent)
     s_bubble_l = mk_label(s_bubble, &ab_font_hanken_14, 0x111111);
     s_bubble_tip = mk_box(s_root, 10, 8, 0xFFFFFF, 0);
     lv_obj_set_style_transform_rotation(s_bubble_tip, 450, 0);
+
+    /* Phase C: the "needs you" chip (Patio, under the title) and the office status dot / unread-DM badge */
+#ifdef AB_PATIO_FEED
+    s_needs = mk_box(s_root, LV_SIZE_CONTENT, LV_SIZE_CONTENT, 0x0B1A16, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_width(s_needs, 2, 0);
+    lv_obj_set_style_border_color(s_needs, lv_color_hex(kAmber), 0);
+    lv_obj_set_style_pad_hor(s_needs, 12, 0); lv_obj_set_style_pad_ver(s_needs, 4, 0);
+    s_needs_l = mk_label(s_needs, &ab_font_hanken_14, kAmber);
+    s_off_dot = mk_box(s_root, 14, 14, 0x6B7280, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_width(s_off_dot, 2, 0);
+    lv_obj_set_style_border_color(s_off_dot, lv_color_hex(0x0B0C0E), 0);
+    s_off_dm = mk_box(s_root, LV_SIZE_CONTENT, LV_SIZE_CONTENT, kAmber, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_pad_hor(s_off_dm, 8, 0); lv_obj_set_style_pad_ver(s_off_dm, 3, 0);
+    s_off_dml = mk_label(s_off_dm, &ab_font_hanken_14, 0x1A1200);
+#endif
 
     /* office (sheet 10 office screen) */
     s_off_shadow = mk_box(s_root, 102, 16, 0x000000, LV_RADIUS_CIRCLE);
@@ -499,6 +603,13 @@ void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const c
     place_title(title, 75);
     patio_hint();
     patio_draw();
+#ifdef AB_PATIO_FEED
+    patio_needs_paint();
+    if (s_needs && !lv_obj_has_flag(s_needs, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(s_needs);
+        lv_obj_set_pos(s_needs, C - lv_obj_get_width(s_needs) / 2, 105 - lv_obj_get_height(s_needs) / 2);
+    }
+#endif
 }
 void ab_wui_patio_step(int d)
 {
@@ -559,6 +670,12 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     hide(s_badge, !alert);
     lv_label_set_text(s_btn_l[1], initial ? initial : "");
     lv_obj_center(s_btn_l[1]);
+#ifdef AB_PATIO_FEED
+    /* Phase C: live status dot and unread-DM badge for this agent (from the web feed, when mapped) */
+    lv_obj_set_pos(s_off_dot, C + 88, 208);
+    lv_obj_set_pos(s_off_dm, C + 104, 190);
+    office_feed_paint(idx);
+#endif
 }
 void ab_wui_office_care(ab_pokepet_t *pp, const char *status)
 {
