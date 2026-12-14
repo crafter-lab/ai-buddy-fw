@@ -42,7 +42,8 @@ static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble
 #ifdef AB_PATIO_FEED
 /* Phase C: "needs you" chip (patio, under the title) and the office status dot / unread-DM badge */
 static lv_obj_t *s_needs, *s_off_dot, *s_off_dm, *s_off_dml;
-static char s_needs_txt[40];
+static lv_obj_t *s_needs_l;
+static char s_needs_txt[40];   /* reserved, currently unused (feed chip text set via lv_label_set_text_fmt) */
 static ab_patio_feed_t s_feed_view;
 static uint32_t s_feed_view_gen;
 /* Latest feed for the world layer: re-snaps only when the poller fetched new data. */
@@ -73,6 +74,7 @@ static void patio_disc(uint16_t *w, int cx, int cy, int r, uint32_t rgb)
         }
     }
 }
+static void hide(lv_obj_t *o, bool h);
 static void patio_needs_paint(void)
 {
     const ab_patio_feed_t *fv = patio_feed_view();
