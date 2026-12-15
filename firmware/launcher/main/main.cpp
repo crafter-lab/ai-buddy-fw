@@ -211,10 +211,10 @@ extern "C" void app_main(void)
 #ifdef AB_HUB_LINK
     ab_hub_register();
 #endif
-    ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 #ifdef AB_PATIO_FEED
     ab_patio_feed_init();               /* Phase C: web Patio feed poller (no-op without a provisioned token) */
 #endif
+    ab_xz_debug_hook();                  /* USB console bench commands ("xz ...", "fx ...", "esc ...") */
 
     {
         // When operating on non-GUI tasks, should acquire a lock before operating on LVGL

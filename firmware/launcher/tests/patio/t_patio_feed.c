@@ -29,11 +29,16 @@ int main(void)
     /* 2. truncated / broken JSON is rejected and leaves the output zeroed */
     assert(!ab_patio_feed_parse(kFeed, strlen(kFeed) / 2, &f));
     assert(!f.valid && f.n_agents == 0);
-    assert(!ab_patio_feed_parse("{\"agents\":[{\"fw_id\":\"claude\"", 28, &f));
+    assert(!ab_patio_feed_parse("{\"agents\":[{\"fw_id\":\"claude\"", sizeof("{\"agents\":[{\"fw_id\":\"claude\"") - 1, &f));
     assert(!ab_patio_feed_parse("not json", 8, &f));
     assert(!ab_patio_feed_parse("", 0, &f));
     assert(!ab_patio_feed_parse(NULL, 0, &f));
     assert(!ab_patio_feed_parse(kFeed, strlen(kFeed), NULL));
+
+    const char *broken[] = {"{}junk", "{\"extra\":[[[[[[[[[]]]]]]]]]}", "{\"agents\":[{\"id\":}]}"};
+    for (size_t i = 0; i < sizeof broken / sizeof broken[0]; i++) {
+        assert(!ab_patio_feed_parse(broken[i], strlen(broken[i]), &f));
+    }
 
     /* 3. empty object and empty arrays are valid */
     assert(ab_patio_feed_parse("{}", 2, &f) && f.valid && f.n_agents == 0 && f.n_posts == 0);
@@ -80,11 +85,11 @@ int main(void)
     /* 7. more agents than the cap: extras skipped, parse still succeeds */
     char many[2048];
     char *w = many;
-    w += sprintf(w, "{\"agents\":[");
+    w += snprintf(w, (size_t)(many + sizeof many - w), "{\"agents\":[");
     for (int i = 0; i < AB_PATIO_MAX_AGENTS + 7; i++) {
-        w += sprintf(w, "%s{\"id\":\"a%d\",\"fw_id\":\"f%d\",\"status\":\"idle\",\"unread_dms_owner\":0}", i ? "," : "", i, i);
+        w += snprintf(w, (size_t)(many + sizeof many - w), "%s{\"id\":\"a%d\",\"fw_id\":\"f%d\",\"status\":\"idle\",\"unread_dms_owner\":0}", i ? "," : "", i, i);
     }
-    w += sprintf(w, "]}");
+    w += snprintf(w, (size_t)(many + sizeof many - w), "]}");
     assert(ab_patio_feed_parse(many, (size_t)(w - many), &f));
     assert(f.n_agents == AB_PATIO_MAX_AGENTS);
 
@@ -102,7 +107,7 @@ int main(void)
     /* 8. status colours and token shape */
     assert(ab_patio_status_rgb(AB_PATIO_ST_BUSY) != ab_patio_status_rgb(AB_PATIO_ST_WAIT));
     assert(ab_patio_status_rgb(AB_PATIO_ST_WAIT) != ab_patio_status_rgb(AB_PATIO_ST_IDLE));
-    char tok[65];
+    char tok[66] = {0};
     memset(tok, 'a', 64); tok[64] = 0;
     assert(ab_patio_token_valid(tok));
     memset(tok, 'A', 64);

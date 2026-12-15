@@ -1,3 +1,7 @@
 config AB_SERIAL_SHOT
     bool "Enable USB serial screenshot command"
     default y
+
+config AB_PATIO_FEED
+    bool "Enable the owner-authenticated Patio feed"
+    default n

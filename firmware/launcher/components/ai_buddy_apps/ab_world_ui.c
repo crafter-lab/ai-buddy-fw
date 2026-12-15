@@ -43,19 +43,14 @@ static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble
 /* Phase C: "needs you" chip (patio, under the title) and the office status dot / unread-DM badge */
 static lv_obj_t *s_needs, *s_off_dot, *s_off_dm, *s_off_dml;
 static lv_obj_t *s_needs_l;
-static char s_needs_txt[40];   /* reserved, currently unused (feed chip text set via lv_label_set_text_fmt) */
 static ab_patio_feed_t s_feed_view;
 static uint32_t s_feed_view_gen;
 /* Latest feed for the world layer: re-snaps only when the poller fetched new data. */
 static const ab_patio_feed_t *patio_feed_view(void)
 {
     const uint32_t g = ab_patio_feed_generation();
-    if (g != s_feed_view_gen) {
-        s_feed_view_gen = g;
-        if (ab_patio_feed_snapshot(&s_feed_view) && s_feed_view.n_agents > 0) { return &s_feed_view; }
-        memset(&s_feed_view, 0, sizeof s_feed_view);
-    }
-    return s_feed_view.valid && s_feed_view.n_agents > 0 ? &s_feed_view : NULL;
+    if (g != s_feed_view_gen && ab_patio_feed_snapshot(&s_feed_view)) { s_feed_view_gen = g; }
+    return s_feed_view.valid ? &s_feed_view : NULL;
 }
 /* A small filled disc with a dark rim in the RGB565 world buffer (Patio status dot / DM badge). */
 static void patio_disc(uint16_t *w, int cx, int cy, int r, uint32_t rgb)
@@ -81,6 +76,8 @@ static void patio_needs_paint(void)
     if (fv && fv->needs_owner_total > 0) {
         lv_label_set_text_fmt(s_needs_l, ab_i18n_patio_needs_c(), fv->needs_owner_total > 99 ? 99 : fv->needs_owner_total);
         hide(s_needs, false);
+        lv_obj_update_layout(s_needs);
+        lv_obj_set_pos(s_needs, C - lv_obj_get_width(s_needs) / 2, 105 - lv_obj_get_height(s_needs) / 2);
     } else {
         hide(s_needs, true);
     }
@@ -323,6 +320,12 @@ static void anim_cb(lv_timer_t *t)
 {
     (void)t;
     if (ab_energy_is_sleeping()) { s_drift_last = 0; return; }   /* 0.7.0: save battery while screen is dark/off */
+#ifdef AB_PATIO_FEED
+    if (ab_patio_feed_generation() != s_feed_view_gen) {
+        if (s_scene == AB_WUI_PATIO) { patio_needs_paint(); }
+        if (s_scene == AB_WUI_OFFICE) { office_feed_paint(s_off_idx); }
+    }
+#endif
     if (s_scene == AB_WUI_PATIO && s_drift) {
         const uint32_t now = lv_tick_get();
         uint32_t el = s_drift_last ? lv_tick_diff(now, s_drift_last) : 0; if (el > 500) { el = 500; }
@@ -607,10 +610,6 @@ void ab_wui_show_patio(int sel, const char *title, const char *hint_fmt, const c
     patio_draw();
 #ifdef AB_PATIO_FEED
     patio_needs_paint();
-    if (s_needs && !lv_obj_has_flag(s_needs, LV_OBJ_FLAG_HIDDEN)) {
-        lv_obj_update_layout(s_needs);
-        lv_obj_set_pos(s_needs, C - lv_obj_get_width(s_needs) / 2, 105 - lv_obj_get_height(s_needs) / 2);
-    }
 #endif
 }
 void ab_wui_patio_step(int d)

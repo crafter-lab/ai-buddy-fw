@@ -32,6 +32,9 @@ option(AB_AGENT_OFFICE "Open agent offices from the agent selector" ON)
 # Phase C (patio feed): OFF by default so release builds do not change; -DAB_PATIO_FEED=ON enables the
 # HTTPS poller (ab_patio_feed.c ESP part) and the Patio/office status dots. The pure-C parser always builds.
 option(AB_PATIO_FEED "Consume the owner-authenticated web Patio feed on the device" OFF)
+if(CONFIG_AB_PATIO_FEED)
+    set(AB_PATIO_FEED ON)
+endif()
 foreach(feature AB_V6_FLOW AB_AGENT_OFFICE AB_PATIO_FEED)
     if(${feature})
         target_compile_definitions(${COMPONENT_LIB} PUBLIC ${feature}=1)

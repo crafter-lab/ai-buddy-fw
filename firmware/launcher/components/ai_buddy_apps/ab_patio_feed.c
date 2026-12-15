@@ -5,6 +5,7 @@
  * Patio lives on the public web, not the LAN. */
 #include "ab_patio_feed.h"
 #include <string.h>
+#include <ctype.h>
 
 #if defined(ESP_PLATFORM) && defined(AB_PATIO_FEED)
 #include "ab_sys_c.h"
@@ -22,14 +23,14 @@ static const char *kNvsOn = "patio_on";
 #define AB_PATIO_HTTP_CAP (6u * 1024u)   /* the compact feed is < 4 KB; 6 KB bounds abuse */
 static SemaphoreHandle_t s_mx;
 static TaskHandle_t s_task;
-static volatile uint32_t s_gen;
+static uint32_t s_gen; /* accessed with atomic builtins */
 static char s_token[65];
 static bool s_token_set;
 static ab_patio_feed_t s_feed;   /* guarded by s_mx */
 #endif
 
 /* ------------------------------------------------------------------ scanner */
-typedef struct { const char *p, *end; } scan_t;
+typedef struct { const char *p, *end; unsigned depth; } scan_t;
 
 static void skip_ws(scan_t *s)
 {
@@ -55,12 +56,13 @@ static bool scan_string(scan_t *s, char *out, size_t cap)
         if (s->p >= s->end) { return false; }
         char c = *s->p++;
         if (c == '"') { break; }
+        if ((unsigned char)c < 32) { return false; }
         if (c == '\\') {
             if (s->p >= s->end) { return false; }
             char e = *s->p++;
             if (e == 'u') {
                 for (int i = 0; i < 4; i++) {
-                    if (s->p >= s->end) { return false; }
+                    if (s->p >= s->end || !isxdigit((unsigned char)*s->p)) { return false; }
                     s->p++;
                 }
                 c = '?';
@@ -69,7 +71,8 @@ static bool scan_string(scan_t *s, char *out, size_t cap)
             else if (e == 'r') { c = '\r'; }
             else if (e == 'b') { c = '\b'; }
             else if (e == 'f') { c = '\f'; }
-            else { c = e; }   /* \" \\ \/ and anything else: keep the escaped char */
+            else if (e == '"' || e == '/' || e == '\\') { c = e; }
+            else { return false; }   /* \" \\ \/ and anything else: keep the escaped char */
         }
         if (cap && n + 1 < cap) { out[n++] = c; }
     }
@@ -99,11 +102,31 @@ static bool skip_value(scan_t *s)
     skip_ws(s);
     if (s->p >= s->end) { return false; }
     char c = *s->p;
-    if (c == '{') { return skip_container(s, '{', '}'); }
-    if (c == '[') { return skip_container(s, '[', ']'); }
+    if (c == '{' || c == '[') {
+        if (s->depth >= 8) { return false; }
+        s->depth++;
+        bool ok = skip_container(s, c, c == '{' ? '}' : ']');
+        s->depth--;
+        return ok;
+    }
     if (c == '"') { char tmp[4]; return scan_string(s, tmp, sizeof tmp); }
     if (c == '-' || (c >= '0' && c <= '9')) {
-        while (s->p < s->end && strchr("0123456789.eE+-", *s->p)) { s->p++; }
+        if (c == '-') { s->p++; }
+        if (s->p == s->end || !isdigit((unsigned char)*s->p)) { return false; }
+        if (*s->p++ != '0') {
+            while (s->p < s->end && isdigit((unsigned char)*s->p)) { s->p++; }
+        }
+        if (s->p < s->end && *s->p == '.') {
+            s->p++;
+            if (s->p == s->end || !isdigit((unsigned char)*s->p)) { return false; }
+            while (s->p < s->end && isdigit((unsigned char)*s->p)) { s->p++; }
+        }
+        if (s->p < s->end && (*s->p == 'e' || *s->p == 'E')) {
+            s->p++;
+            if (s->p < s->end && (*s->p == '+' || *s->p == '-')) { s->p++; }
+            if (s->p == s->end || !isdigit((unsigned char)*s->p)) { return false; }
+            while (s->p < s->end && isdigit((unsigned char)*s->p)) { s->p++; }
+        }
         return true;
     }
     /* true / false / null */
@@ -182,12 +205,15 @@ bool ab_patio_feed_parse(const char *json, size_t len, ab_patio_feed_t *out)
     if (!out) { return false; }
     memset(out, 0, sizeof *out);
     if (!json || !len) { return false; }
-    scan_t s = { json, json + len };
+    scan_t check = { json, json + len, 0 };
+    if (!skip_value(&check)) { return false; }
+    skip_ws(&check);
+    if (check.p != check.end) { return false; }
+    scan_t s = { json, json + len, 0 };
     if (!eat(&s, '{')) { return false; }
-    ab_patio_feed_t tmp;
-    memset(&tmp, 0, sizeof tmp);
+
     bool ok = true;
-    if (eat(&s, '}')) { *out = tmp; out->valid = true; return true; }   /* empty object: valid, no agents */
+    if (eat(&s, '}')) { out->valid = true; return true; }   /* empty object: valid, no agents */
     for (;;) {
         char key[32];
         if (!scan_string(&s, key, sizeof key) || !eat(&s, ':')) { ok = false; break; }
@@ -207,7 +233,7 @@ bool ab_patio_feed_parse(const char *json, size_t len, ab_patio_feed_t *out)
                         }
                         if (!ok) { break; }
                     }
-                    if (tmp.n_agents < AB_PATIO_MAX_AGENTS) { tmp.agents[tmp.n_agents++] = a; }
+                    if (out->n_agents < AB_PATIO_MAX_AGENTS) { out->agents[out->n_agents++] = a; }
                     if (eat(&s, ',')) { continue; }
                     if (eat(&s, ']')) { break; }
                     ok = false; break;
@@ -216,7 +242,7 @@ bool ab_patio_feed_parse(const char *json, size_t len, ab_patio_feed_t *out)
             }
         } else if (!strcmp(key, "needs_owner_total")) {
             int v;
-            if (scan_int(&s, &v)) { tmp.needs_owner_total = v < 0 ? 0 : v; }
+            if (scan_int(&s, &v)) { out->needs_owner_total = v < 0 ? 0 : v; }
             else if (!skip_value(&s)) { ok = false; break; }
         } else if (!strcmp(key, "latest_posts")) {
             if (!eat(&s, '[')) { ok = false; break; }
@@ -234,7 +260,7 @@ bool ab_patio_feed_parse(const char *json, size_t len, ab_patio_feed_t *out)
                         }
                         if (!ok) { break; }
                     }
-                    if (tmp.n_posts < AB_PATIO_MAX_POSTS) { tmp.posts[tmp.n_posts++] = p; }
+                    if (out->n_posts < AB_PATIO_MAX_POSTS) { out->posts[out->n_posts++] = p; }
                     if (eat(&s, ',')) { continue; }
                     if (eat(&s, ']')) { break; }
                     ok = false; break;
@@ -247,8 +273,7 @@ bool ab_patio_feed_parse(const char *json, size_t len, ab_patio_feed_t *out)
         ok = false; break;
     }
     if (!ok) { memset(out, 0, sizeof *out); return false; }
-    tmp.valid = true;
-    *out = tmp;
+    out->valid = true;
     return true;
 }
 
@@ -345,10 +370,10 @@ static int http_get_feed(const char *token, char *buf, size_t cap)
     if (!h) { return -1; }
     char auth[8 + 64 + 1];   /* "Bearer " + token + NUL; never logged */
     snprintf(auth, sizeof auth, "%s%s", AB_PATIO_AUTH_PREFIX, token);
-    esp_http_client_set_header(h, "Authorization", auth);
+    esp_err_t header = esp_http_client_set_header(h, "Authorization", auth);
     ab_zeroize(auth, sizeof auth);
     int status = -1;
-    if (esp_http_client_open(h, 0) == ESP_OK) {
+    if (header == ESP_OK && esp_http_client_open(h, 0) == ESP_OK) {
         if (esp_http_client_fetch_headers(h) >= 0) {
             status = esp_http_client_get_status_code(h);
             size_t got = 0;
@@ -356,6 +381,7 @@ static int http_get_feed(const char *token, char *buf, size_t cap)
             while (got + 1 < cap && (r = esp_http_client_read(h, buf + got, (int)(cap - 1 - got))) > 0) {
                 got += (size_t)r;
             }
+            if (status == 200 && (!esp_http_client_is_complete_data_received(h) || memchr(buf, 0, got))) { status = -1; }
             buf[got] = 0;
         }
     }
@@ -370,28 +396,27 @@ static void poll_once(void)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     if (s_token_set) { snprintf(token, sizeof token, "%s", s_token); }
     xSemaphoreGive(s_mx);
-    if (!token[0] || !ab_sys_wifi_connected()) { ab_zeroize(token, sizeof token); return; }
-
-    char *buf = heap_caps_malloc(AB_PATIO_HTTP_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!buf) { ab_zeroize(token, sizeof token); ESP_LOGW(TAG, "no PSRAM for feed buffer"); return; }
-    int status = http_get_feed(token, buf, AB_PATIO_HTTP_CAP);
-    if (status == 200) {
-        ab_patio_feed_t parsed;
-        if (ab_patio_feed_parse(buf, strlen(buf), &parsed)) {
-            xSemaphoreTake(s_mx, portMAX_DELAY);
-            s_feed = parsed;
-            xSemaphoreGive(s_mx);
-            s_gen++;
-        } else {
-            ESP_LOGW(TAG, "feed parse failed (http 200, %u B)", (unsigned)strlen(buf));
+    if (!token[0]) { return; }
+    /* Owned solely by the poller. Keep both large objects off its TLS stack. */
+    static ab_patio_feed_t parsed;
+    bool valid = false;
+    if (ab_sys_wifi_connected()) {
+        char *buf = heap_caps_malloc(AB_PATIO_HTTP_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (buf) {
+            int status = http_get_feed(token, buf, AB_PATIO_HTTP_CAP);
+            valid = status == 200 && ab_patio_feed_parse(buf, strlen(buf), &parsed);
+            if (!valid) { ESP_LOGW(TAG, "feed unavailable (http %d)", status); }
+            ab_zeroize(buf, AB_PATIO_HTTP_CAP);
+            heap_caps_free(buf);
         }
-    } else if (status == 401 || status == 403) {
-        ESP_LOGW(TAG, "feed rejected (http %d): check the device token", status);
-    } else {
-        ESP_LOGW(TAG, "feed fetch failed (http %d)", status);
     }
-    ab_zeroize(buf, AB_PATIO_HTTP_CAP);
-    heap_caps_free(buf);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (s_token_set && !strcmp(token, s_token)) {
+        if (valid) { s_feed = parsed; }
+        else { memset(&s_feed, 0, sizeof s_feed); }
+        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
+    }
+    xSemaphoreGive(s_mx);
     ab_zeroize(token, sizeof token);
 }
 
@@ -401,7 +426,7 @@ static void poll_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(5000));   /* let Wi-Fi settle after boot */
     for (;;) {
         poll_once();
-        vTaskDelay(pdMS_TO_TICKS(AB_PATIO_POLL_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(AB_PATIO_POLL_MS));
     }
 }
 
@@ -422,6 +447,8 @@ void ab_patio_feed_init(void)
         low[64] = 0;
         xSemaphoreTake(s_mx, portMAX_DELAY);
         snprintf(s_token, sizeof s_token, "%s", low);
+        memset(&s_feed, 0, sizeof s_feed);
+        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
         s_token_set = true;
         xSemaphoreGive(s_mx);
         ab_zeroize(low, sizeof low);
@@ -431,7 +458,7 @@ void ab_patio_feed_init(void)
     }
     ab_zeroize(tok, sizeof tok);
     if (!s_task) {
-        if (xTaskCreatePinnedToCoreWithCaps(poll_task, "patio_net", 6144, NULL, 1, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        if (xTaskCreatePinnedToCoreWithCaps(poll_task, "patio_net", 12288, NULL, 1, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
             ESP_LOGW(TAG, "poll task create failed");
             s_task = NULL;
         }
@@ -443,13 +470,13 @@ bool ab_patio_feed_snapshot(ab_patio_feed_t *out)
     if (!out) { return false; }
     memset(out, 0, sizeof *out);
     if (!s_mx) { return false; }
-    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (!xSemaphoreTake(s_mx, 0)) { return false; }
     *out = s_feed;
-    bool ok = s_gen > 0;
+    bool ok = true; /* Includes an invalidated snapshot. */
     xSemaphoreGive(s_mx);
     return ok;
 }
-uint32_t ab_patio_feed_generation(void) { return s_gen; }
+uint32_t ab_patio_feed_generation(void) { return __atomic_load_n(&s_gen, __ATOMIC_ACQUIRE); }
 
 bool ab_patio_feed_set_token(const char *token_hex64)
 {
@@ -472,6 +499,8 @@ bool ab_patio_feed_set_token(const char *token_hex64)
     if (s_mx) {
         xSemaphoreTake(s_mx, portMAX_DELAY);
         snprintf(s_token, sizeof s_token, "%s", low);
+        memset(&s_feed, 0, sizeof s_feed);
+        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
         s_token_set = true;
         xSemaphoreGive(s_mx);
     }
@@ -482,16 +511,18 @@ bool ab_patio_feed_set_token(const char *token_hex64)
 }
 bool ab_patio_feed_clear_token(void)
 {
-    ab_sys_ext_erase(kNvsToken);
-    ab_sys_ext_erase(kNvsOn);
+    bool disabled = ab_sys_ext_set_str(kNvsOn, "0");
+    bool erased = ab_sys_ext_erase(kNvsToken);
     if (s_mx) {
         xSemaphoreTake(s_mx, portMAX_DELAY);
         ab_zeroize(s_token, sizeof s_token);
+        memset(&s_feed, 0, sizeof s_feed);
+        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
         s_token_set = false;
         xSemaphoreGive(s_mx);
     }
-    ESP_LOGI(TAG, "patio device token cleared");
-    return true;
+    ESP_LOGI(TAG, "patio clear: %s", disabled && erased ? "ok" : "NVS write failed");
+    return disabled && erased;
 }
 bool ab_patio_feed_has_token(void)
 {
@@ -519,7 +550,7 @@ void ab_patio_feed_serial_cmd(const char *arg)
     } else if (!strcmp(arg, "clear")) {
         ab_patio_feed_clear_token();
     } else if (!strcmp(arg, "status")) {
-        ESP_LOGI(TAG, "patio: token=%s gen=%u", ab_patio_feed_has_token() ? "set" : "unset", (unsigned)s_gen);
+        ESP_LOGI(TAG, "patio: token=%s gen=%u", ab_patio_feed_has_token() ? "set" : "unset", (unsigned)ab_patio_feed_generation());
     } else {
         ESP_LOGW(TAG, "usage: patio token <64hex> | patio clear | patio status");
     }
