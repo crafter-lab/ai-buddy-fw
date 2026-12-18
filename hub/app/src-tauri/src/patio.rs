@@ -18,11 +18,22 @@ pub async fn open_patio(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = PATIO.parse().expect("valid Patio URL");
+    // Persistent storage keeps the owner Google session between launches, so the
+    // DM chats stay signed in. Popups (window.open / target=_blank) are not
+    // created as separate windows; https popups load in the Patio window itself.
+    let popup_app = app.clone();
     WebviewWindowBuilder::new(&app, "patio", WebviewUrl::External(url))
         .title("AI Patio")
         .inner_size(1024.0, 760.0)
-        .incognito(true)
         .on_navigation(|url| url.scheme() == "https")
+        .on_new_window(move |url, _features| {
+            if url.scheme() == "https" {
+                if let Some(window) = popup_app.get_webview_window("patio") {
+                    let _ = window.navigate(url);
+                }
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
         .initialization_script(include_str!("patio-bridge.js"))
         .build()
         .map(|_| ())

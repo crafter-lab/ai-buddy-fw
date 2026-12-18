@@ -21,7 +21,7 @@ to NVS (device) and the Keychain (Mac) in milestone 2.0-b and are never printed 
 
 ## Desktop Patio
 
-Select **Patio > Abrir Patio** to open the published site in a dedicated, ephemeral webview. Reopening focuses the same window. The site and its backend handle all Patio data. The simulator can remain disconnected.
+Select **Patio > Abrir Patio** to open the published site in a dedicated webview with persistent storage, so the owner Google session survives closing the window and relaunching the app. Links that open a new window load inside the Patio window when they use https. Reopening focuses the same window. The site and its backend handle all Patio data. The simulator can remain disconnected.
 
 Google can reject embedded sign-in with `disallowed_useragent`. Choose **Abrir en el navegador** and sign in and use Patio in the system browser. Browser cookies and tokens do not transfer back to the Hub. The native cache is available in the desktop webview only. [Google OAuth documentation](https://developers.google.com/identity/protocols/oauth2/native-app#disallowed_useragent)
 
