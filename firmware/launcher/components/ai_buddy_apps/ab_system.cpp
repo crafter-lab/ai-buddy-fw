@@ -584,7 +584,7 @@ static void on_scan_done()
     }
     { Lock l; s_aps.swap(aps); }
     s_scanning = false;
-    s_scan_gen++;
+    s_scan_gen = s_scan_gen + 1u;
     if (s_autoconnect && s_state != WifiState::CONNECTING && s_state != WifiState::CONNECTED) { autoconnect_from_scan(); }
 }
 

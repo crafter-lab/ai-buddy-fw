@@ -14,6 +14,7 @@ const ab_patch_t *ab_sfx_patch(ab_sfx_t id);                 /* NULL for the mu-
 uint32_t ab_synth_samples(const ab_patch_t *p);              /* length at 16 kHz */
 void ab_synth_render(const ab_patch_t *p, uint32_t pos, int16_t *out, int n);   /* samples [pos, pos+n); zero past the end */
 void ab_synth_mix(const ab_patch_t *p, uint32_t pos, int16_t *io, int n);       /* adds the same samples into io (music overlay) */
+float ab_synth_sin_lookup(uint32_t ph);                                         /* 0.8.9.1: quarter-wave const flash sine table lookup */
 #ifdef __cplusplus
 }
 #endif

@@ -8,3 +8,5 @@ cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_wave1.c "$src/ab_pokepet.c" "$
 "$tmp/t_wave1"
 cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_089.c "$src/ab_calc_model.c" "$src/ab_radar_model.c" -lm -o "$tmp/t_089"
 "$tmp/t_089"
+cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_0891.c "$src/ab_sfx_synth.c" "$src/ab_gyro.c" -lm -o "$tmp/t_0891"
+"$tmp/t_0891"

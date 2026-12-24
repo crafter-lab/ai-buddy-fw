@@ -245,12 +245,25 @@ void on_gesture(int dx, int dy, int dt_ms)
     }
 }
 
-void show()
+/* 0.8.9.1: unified overlay teardown shared by auto-lock, screen-OFF lock, and PWR short press. */
+static void hide_overlays()
 {
-    if (!s_root) { return; }
+    dice::hide();
     game::hide();
     calc::hide();
     radar::hide();
+    mando::hide();      /* drops the projector link too */
+    music::hide();      /* music keeps playing under the lock */
+    focus::hide();      /* Focus timer keeps counting */
+    desk::hide();
+    uso::hide();
+    escuchar::hide();   /* recording keeps running under the lock with red dot visible */
+}
+
+void show()
+{
+    if (!s_root) { return; }
+    hide_overlays();
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
     s_locked = true;
     s_aod_view = false;
@@ -295,17 +308,8 @@ void on_pwr_short()
     if (energy::wake()) { ESP_UTILS_LOGI("PWR short press -> wake (dim/off), lock screen stays"); return; }   /* 0.5.9-b: sheet 04 "Despertar PWR" */
     if (power::visible()) { power::close(); return; }   /* PWR short closes the power menu */
     if (alarm::on_pwr()) { return; }                     /* 0.5.9-e: PWR short while the alarm rings = Posponer */
-    dice::hide();
-    game::hide();
-    calc::hide();
-    radar::hide();
-    mando::hide();   /* 0.6.0-d: drops the projector link too */
     if (voice::active()) { voice::stop(); }
-    music::hide();      /* the music keeps playing under the lock */
-    focus::hide();      /* a Focus timer keeps counting */
-    desk::hide();
-    uso::hide();
-    escuchar::hide();   /* recording keeps running under the lock with red dot visible */
+    hide_overlays();
     /* 0.6.0-d (Ignacio t426u): no Reloj/Cara/Temporizador stepping any more. PWR short always goes straight to the dark
      * lock (black, battery icon only, bolt while charging). A dark/dim/off screen was already woken by energy::wake() above. */
     s_aod_view = false;

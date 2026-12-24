@@ -11,8 +11,8 @@ use std::io::Read;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -256,13 +256,44 @@ pub fn detect_lan_ip() -> String {
     "127.0.0.1".into()
 }
 
-pub fn detect_tailscale_ip() -> String {
-    let ts = crate::tailscale::query_local();
-    if ts.running && !ts.tailscale_ip.is_empty() {
-        ts.tailscale_ip
-    } else {
-        String::new()
+const TAILSCALE_IP_CACHE_TTL: Duration = Duration::from_secs(45);
+
+#[derive(Default)]
+struct TailscaleIpCache {
+    cached: Option<(String, Instant)>,
+}
+
+impl TailscaleIpCache {
+    fn get_or_refresh_with<F: FnOnce() -> String>(
+        &mut self,
+        now: Instant,
+        ttl: Duration,
+        fetch: F,
+    ) -> String {
+        if let Some((ref ip, fetched_at)) = self.cached {
+            if now.saturating_duration_since(fetched_at) < ttl {
+                return ip.clone();
+            }
+        }
+        let ip = fetch();
+        self.cached = Some((ip.clone(), now));
+        ip
     }
+}
+
+static TAILSCALE_IP_CACHE: OnceLock<Mutex<TailscaleIpCache>> = OnceLock::new();
+
+pub fn detect_tailscale_ip() -> String {
+    let lock = TAILSCALE_IP_CACHE.get_or_init(|| Mutex::new(TailscaleIpCache::default()));
+    let mut cache = lock.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_refresh_with(Instant::now(), TAILSCALE_IP_CACHE_TTL, || {
+        let ts = crate::tailscale::query_local();
+        if ts.running && !ts.tailscale_ip.is_empty() {
+            ts.tailscale_ip
+        } else {
+            String::new()
+        }
+    })
 }
 
 pub fn list_serial_ports() -> Vec<String> {
@@ -1179,5 +1210,25 @@ mod tests {
         assert!(feed.len() < MAX_FEED_BYTES);
         let v: Value = serde_json::from_str(&feed).unwrap();
         assert_eq!(v["agents"].as_array().unwrap().len(), 16);
+    }
+
+    #[test]
+    fn tailscale_ip_cache_respects_ttl_and_caches_empty() {
+        let mut cache = TailscaleIpCache::default();
+        let ttl = Duration::from_secs(45);
+        let t0 = Instant::now();
+        let mut calls = 0usize;
+        let ip1 = cache.get_or_refresh_with(t0, ttl, || { calls += 1; "100.64.0.10".to_string() });
+        assert_eq!(ip1, "100.64.0.10");
+        assert_eq!(calls, 1);
+        let ip2 = cache.get_or_refresh_with(t0 + Duration::from_secs(30), ttl, || { calls += 1; "100.64.0.99".to_string() });
+        assert_eq!(ip2, "100.64.0.10");
+        assert_eq!(calls, 1);
+        let ip3 = cache.get_or_refresh_with(t0 + Duration::from_secs(46), ttl, || { calls += 1; String::new() });
+        assert_eq!(ip3, "");
+        assert_eq!(calls, 2);
+        let ip4 = cache.get_or_refresh_with(t0 + Duration::from_secs(60), ttl, || { calls += 1; "100.64.0.11".to_string() });
+        assert_eq!(ip4, "");
+        assert_eq!(calls, 2);
     }
 }

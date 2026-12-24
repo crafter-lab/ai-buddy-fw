@@ -37,6 +37,8 @@
 #include "ab_radar_ui.hpp"
 #include <ctime>
 #include "ab_mando_ui.hpp"
+#include "ab_ask_ui.hpp"
+#include "ab_power_menu.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
 #include "ab_gyro.h"
@@ -1045,8 +1047,21 @@ static void gyro_poll()
     const float bias = sys::gyro_bias_dps(), dead = sys::gyro_dead_dps();
     if (s_gnav.bias != bias || s_gnav.dead != dead) { ab_gyro_nav_init(&s_gnav, bias, dead); }
     if (dt <= 0.0f || dt > 0.25f) { dt = 0.05f; }
+    /* 0.8.9.1: pause ring gyro navigation while any full-screen overlay/app is open. */
+    const bool overlay_open = game::visible() || dice::visible() || calc::visible() || radar::visible()
+        || mando::visible() || music::visible() || focus::visible() || uso::visible()
+        || escuchar::visible() || alarm::visible() || ask::visible() || power::visible();
     const bool desk_gyro = desk::gyro_nav_allowed();
-    const bool want = (desk_gyro || (s_vis && (is_selector() || s_level == PATIO || s_level == POKEPET))) && !approve_visible() && !lock::locked() && sys::gyro_enabled() && sys::gyro_nav();
+    const bool want = ab_gyro_nav_should_run(
+        desk_gyro ? 1 : 0,
+        desk::visible() ? 1 : 0,
+        s_vis ? 1 : 0,
+        (is_selector() || s_level == PATIO || s_level == POKEPET) ? 1 : 0,
+        overlay_open ? 1 : 0,
+        approve_visible() ? 1 : 0,
+        lock::locked() ? 1 : 0,
+        sys::gyro_enabled() ? 1 : 0,
+        sys::gyro_nav() ? 1 : 0) != 0;
     float ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
     const bool ok = want && ab_imu_ok() && ab_imu_read(&ax, &ay, &az, &gx, &gy, &gz);
     const int steps = ab_gyro_nav_feed(&s_gnav, ax, ay, az, gz, dt, ok ? 1 : 0);

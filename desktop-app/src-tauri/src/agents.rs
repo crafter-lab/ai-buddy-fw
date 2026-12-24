@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, State};
 
@@ -559,21 +560,83 @@ pub fn parse_codex_token_count_line(line: &str) -> Option<(u64, Option<u8>, Opti
     Some((total, prim, sec))
 }
 
-fn scan_local_codex_usage() -> (u64, f64, usize, Option<u8>, Option<u8>) {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let root = PathBuf::from(home).join(".codex").join("sessions");
-    if !root.exists() {
-        return (0, 0.0, 0, None, None);
+#[derive(Clone, Debug)]
+struct CodexFileCacheEntry {
+    mtime: SystemTime,
+    len: u64,
+    offset: u64,
+    session_max: u64,
+    prim: Option<u8>,
+    sec: Option<u8>,
+}
+
+#[derive(Default)]
+struct CodexUsageCache {
+    entries: HashMap<PathBuf, CodexFileCacheEntry>,
+}
+
+static CODEX_USAGE_CACHE: OnceLock<Mutex<CodexUsageCache>> = OnceLock::new();
+
+/// Stream complete lines from path starting at start_offset (0 for full scan),
+/// updating session_max, prim, sec, and returning (new_offset, bytes_read).
+fn scan_codex_file_incremental(
+    path: &Path,
+    start_offset: u64,
+    session_max: &mut u64,
+    prim: &mut Option<u8>,
+    sec: &mut Option<u8>,
+) -> std::io::Result<(u64, u64)> {
+    let mut file = fs::File::open(path)?;
+    if start_offset > 0 {
+        file.seek(SeekFrom::Start(start_offset))?;
     }
-    let cutoff = SystemTime::now()
-        .checked_sub(Duration::from_secs(30 * 86400))
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut stack = vec![root];
+    let mut reader = BufReader::new(file);
+    let mut offset = start_offset;
+    let mut bytes_read: u64 = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        bytes_read = bytes_read.saturating_add(n as u64);
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if let Some((tok, pr, sc)) = parse_codex_token_count_line(trimmed) {
+            if tok > *session_max {
+                *session_max = tok;
+            }
+            if pr.is_some() {
+                *prim = pr;
+            }
+            if sc.is_some() {
+                *sec = sc;
+            }
+        }
+        if line.ends_with('\n') {
+            offset = offset.saturating_add(n as u64);
+        }
+    }
+    Ok((offset, bytes_read))
+}
+
+fn scan_codex_dir_with_cache(
+    cache: &mut CodexUsageCache,
+    root: &Path,
+    cutoff: SystemTime,
+) -> (u64, f64, usize, Option<u8>, Option<u8>, u64) {
+    if !root.exists() {
+        cache.entries.clear();
+        return (0, 0.0, 0, None, None, 0);
+    }
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut total_tokens: u64 = 0;
     let mut sessions: usize = 0;
     let mut latest_mtime = SystemTime::UNIX_EPOCH;
     let mut latest_prim: Option<u8> = None;
     let mut latest_sec: Option<u8> = None;
+    let mut total_bytes_read: u64 = 0;
 
     while let Some(dir) = stack.pop() {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
@@ -586,44 +649,81 @@ fn scan_local_codex_usage() -> (u64, f64, usize, Option<u8>, Option<u8>) {
             if p.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let mtime = entry
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let Ok(meta) = entry.metadata() else { continue };
+            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             if mtime < cutoff {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&p) else { continue };
-            let mut session_max: u64 = 0;
-            let mut file_prim: Option<u8> = None;
-            let mut file_sec: Option<u8> = None;
-            for line in text.lines() {
-                if let Some((tok, pr, sc)) = parse_codex_token_count_line(line) {
-                    if tok > session_max {
-                        session_max = tok;
+            let len = meta.len();
+            seen.insert(p.clone());
+
+            let cached = cache.entries.get(&p).cloned();
+            let entry_val = if let Some(prev) = cached {
+                if prev.mtime == mtime && prev.len == len {
+                    prev
+                } else if len >= prev.offset && prev.offset > 0 && mtime >= prev.mtime {
+                    let mut sm = prev.session_max;
+                    let mut pr = prev.prim;
+                    let mut sc = prev.sec;
+                    match scan_codex_file_incremental(&p, prev.offset, &mut sm, &mut pr, &mut sc) {
+                        Ok((new_off, bread)) => {
+                            total_bytes_read = total_bytes_read.saturating_add(bread);
+                            CodexFileCacheEntry { mtime, len, offset: new_off, session_max: sm, prim: pr, sec: sc }
+                        }
+                        Err(_) => continue,
                     }
-                    if pr.is_some() {
-                        file_prim = pr;
-                    }
-                    if sc.is_some() {
-                        file_sec = sc;
+                } else {
+                    let mut sm = 0;
+                    let mut pr = None;
+                    let mut sc = None;
+                    match scan_codex_file_incremental(&p, 0, &mut sm, &mut pr, &mut sc) {
+                        Ok((new_off, bread)) => {
+                            total_bytes_read = total_bytes_read.saturating_add(bread);
+                            CodexFileCacheEntry { mtime, len, offset: new_off, session_max: sm, prim: pr, sec: sc }
+                        }
+                        Err(_) => continue,
                     }
                 }
-            }
-            if session_max > 0 {
+            } else {
+                let mut sm = 0;
+                let mut pr = None;
+                let mut sc = None;
+                match scan_codex_file_incremental(&p, 0, &mut sm, &mut pr, &mut sc) {
+                    Ok((new_off, bread)) => {
+                        total_bytes_read = total_bytes_read.saturating_add(bread);
+                        CodexFileCacheEntry { mtime, len, offset: new_off, session_max: sm, prim: pr, sec: sc }
+                    }
+                    Err(_) => continue,
+                }
+            };
+
+            if entry_val.session_max > 0 {
                 sessions += 1;
-                total_tokens = total_tokens.saturating_add(session_max);
+                total_tokens = total_tokens.saturating_add(entry_val.session_max);
             }
-            if mtime >= latest_mtime && (file_prim.is_some() || file_sec.is_some()) {
+            if mtime >= latest_mtime && (entry_val.prim.is_some() || entry_val.sec.is_some()) {
                 latest_mtime = mtime;
-                latest_prim = file_prim;
-                latest_sec = file_sec;
+                latest_prim = entry_val.prim;
+                latest_sec = entry_val.sec;
             }
+            cache.entries.insert(p, entry_val);
         }
     }
+    cache.entries.retain(|k, _| seen.contains(k));
     let est_cost = (total_tokens as f64) * 1.5e-6;
-    (total_tokens, est_cost, sessions, latest_prim, latest_sec)
+    (total_tokens, est_cost, sessions, latest_prim, latest_sec, total_bytes_read)
+}
+
+fn scan_local_codex_usage() -> (u64, f64, usize, Option<u8>, Option<u8>) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let root = PathBuf::from(home).join(".codex").join("sessions");
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(30 * 86400))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let lock = CODEX_USAGE_CACHE.get_or_init(|| Mutex::new(CodexUsageCache::default()));
+    let mut cache = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (tok, cost, sess, prim, sec, _bytes) = scan_codex_dir_with_cache(&mut cache, &root, cutoff);
+    (tok, cost, sess, prim, sec)
 }
 
 fn scan_multi_source_usage() -> MultiSourceUsage {
@@ -1197,5 +1297,39 @@ mod tests {
         let parsed = parse_codex_token_count_line(line).expect("should parse codex token_count");
         assert_eq!(parsed, (24237, Some(4), Some(32)));
         assert!(parse_codex_token_count_line(r#"{"type":"other"}"#).is_none());
+    }
+
+    #[test]
+    fn codex_usage_cache_skips_unchanged_and_reads_only_appended_bytes() {
+        use std::io::Write;
+        let uniq = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ab_codex_cache_test_{}", uniq));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session1.jsonl");
+        let line1 = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1000}},"rate_limits":{"primary":{"used_percent":5.0},"secondary":{"used_percent":10.0}}}}"#.to_string() + "\n";
+        fs::write(&file, &line1).unwrap();
+        let mut cache = CodexUsageCache::default();
+        let cutoff = SystemTime::UNIX_EPOCH;
+        let (tok, _cost, sess, prim, sec, bread1) = scan_codex_dir_with_cache(&mut cache, &dir, cutoff);
+        assert_eq!((tok, sess, prim, sec), (1000, 1, Some(5), Some(10)));
+        assert_eq!(bread1, line1.len() as u64);
+        let (tok2, _cost2, sess2, prim2, sec2, bread2) = scan_codex_dir_with_cache(&mut cache, &dir, cutoff);
+        assert_eq!((tok2, sess2, prim2, sec2), (1000, 1, Some(5), Some(10)));
+        assert_eq!(bread2, 0);
+        let line2 = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":2500}},"rate_limits":{"primary":{"used_percent":12.0},"secondary":{"used_percent":20.0}}}}"#.to_string() + "\n";
+        {
+            let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+            f.write_all(line2.as_bytes()).unwrap();
+            f.flush().unwrap();
+        }
+        let (tok3, _cost3, sess3, prim3, sec3, bread3) = scan_codex_dir_with_cache(&mut cache, &dir, cutoff);
+        assert_eq!((tok3, sess3, prim3, sec3), (2500, 1, Some(12), Some(20)));
+        assert_eq!(bread3, line2.len() as u64);
+        let line3 = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":500}},"rate_limits":{"primary":{"used_percent":1.0},"secondary":{"used_percent":2.0}}}}"#.to_string() + "\n";
+        fs::write(&file, &line3).unwrap();
+        let (tok4, _cost4, sess4, prim4, sec4, bread4) = scan_codex_dir_with_cache(&mut cache, &dir, cutoff);
+        assert_eq!((tok4, sess4, prim4, sec4), (500, 1, Some(1), Some(2)));
+        assert_eq!(bread4, line3.len() as u64);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

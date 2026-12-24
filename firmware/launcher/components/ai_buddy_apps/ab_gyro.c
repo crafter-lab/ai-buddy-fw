@@ -96,3 +96,15 @@ void ab_gyro_cal_end(const ab_gyro_cal_t *c, float *bias_dps, float *rms_dps)
     if (bias_dps) { *bias_dps = mean; }
     if (rms_dps) { *rms_dps = sqrtf(var); }
 }
+
+int ab_gyro_nav_should_run(int desk_gyro, int desk_vis, int ring_vis, int level_allows,
+                           int overlay_open, int approve_open, int locked, int gyro_enabled, int gyro_nav)
+{
+    if (overlay_open || approve_open || locked || !gyro_enabled || !gyro_nav) {
+        return 0;
+    }
+    if (desk_gyro) {
+        return 1;
+    }
+    return (ring_vis && level_allows && !desk_vis) ? 1 : 0;
+}

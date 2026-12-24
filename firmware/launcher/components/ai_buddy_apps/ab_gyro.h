@@ -20,6 +20,9 @@ void ab_gyro_nav_reset(ab_gyro_nav_t *s);
 /* Returns how many steps to take this sample (usually -1, 0, +1). enable=0 clears leftover and the flat latch. */
 int ab_gyro_nav_feed(ab_gyro_nav_t *s, float ax, float ay, float az, float gz_dps, float dt_s, int enable);
 int ab_gyro_nav_flat(const ab_gyro_nav_t *s);
+/* 0.8.9.1: pure gate predicate so gyro nav pauses whenever any full-screen overlay/app is visible. */
+int ab_gyro_nav_should_run(int desk_gyro, int desk_vis, int ring_vis, int level_allows,
+                           int overlay_open, int approve_open, int locked, int gyro_enabled, int gyro_nav);
 
 typedef struct {
     int n;
