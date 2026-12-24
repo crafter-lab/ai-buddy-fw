@@ -1317,6 +1317,20 @@
               </div>
               <span class="tag" id="fwUpdaterTag">Comprobando...</span>
             </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">OTA por Wi-Fi (Hub :7435)</div>
+                <div class="row-sub" id="otaWifiSub">Sin binario .bin preparado para descarga OTA desde el reloj.</div>
+              </div>
+              <span class="tag" id="otaWifiTag">Sin .bin</span>
+            </div>
+            <div class="row">
+              <input class="text-input" id="otaBinPathInput" type="text" placeholder="/Users/.../ai-buddy-0.9.0-overlay.bin" style="flex:1;min-width:220px;" />
+              <div class="row-actions">
+                <button class="btn" id="btnOtaStage" type="button">Preparar .bin</button>
+                <button class="btn" id="btnOtaAuto" type="button">Auto-detectar</button>
+              </div>
+            </div>
           </div>
 
           <h2 class="section-heading">Avanzado</h2>

@@ -55,9 +55,9 @@ public:
     bool back(void) override;
     bool close(void) override;
 #if AB_V6_FLOW
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, GYRO, GYRO_CAL, STORAGE, STORAGE_DETAIL };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, UPDATE, ABOUT, GYRO, GYRO_CAL, STORAGE, STORAGE_DETAIL };
 #else
-    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, ABOUT, STORAGE, STORAGE_DETAIL };
+    enum class Page { MENU, WIFI, PASSWORD, SAVED, DISPLAY, LOCK, SOUND, COLOR, LANGUAGE, UPDATE, ABOUT, STORAGE, STORAGE_DETAIL };
 #endif
     void show(Page p);
 private:
@@ -65,7 +65,7 @@ private:
     static SettingsApp *_instance;
     static void pollCb(lv_timer_t *t);
     void buildMenu(); void buildWifi(); void buildPassword(); void buildSaved();
-    void buildDisplay(); void buildLock(); void buildColor(); void buildLanguage(); void buildSound(); void buildAbout();
+    void buildDisplay(); void buildLock(); void buildColor(); void buildLanguage(); void buildSound(); void buildUpdate(); void buildAbout();
     void buildStorage(); void buildStorageDetail();
 #if AB_V6_FLOW
     void buildGyro(); void buildGyroCal();
@@ -80,6 +80,10 @@ private:
     uint32_t _seen_gen = 0;
     uint32_t _usage_gen = 0;   /* Almacenamiento: last drawn scan */
     uint32_t _usage_ticks = 0;
+    uint32_t _ota_gen = 0;     /* Actualizacion: last drawn OTA status generation */
+    int _ota_state = -1;
+    lv_obj_t *_ota_bar = nullptr;
+    lv_obj_t *_ota_pct = nullptr;
     char _target[33] = {};
 };
 

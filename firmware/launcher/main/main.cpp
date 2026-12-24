@@ -29,6 +29,7 @@
 #include "ab_xz.h"
 #include "ab_voice.hpp"
 #include "ab_ring.hpp"
+#include "ab_ota.h"
 #ifdef AB_PATIO_FEED
 #include "ab_patio_feed.h"
 #endif
@@ -270,6 +271,9 @@ extern "C" void app_main(void)
             );
         }, 1000, phone);
     }
+
+    /* 0.9.0: Confirm running OTA image valid after UI & core init succeeded (cancels bootloader rollback). */
+    ab_ota_confirm_running_app();
 
 #ifdef AB_QEMU
     ab_scenario_start();

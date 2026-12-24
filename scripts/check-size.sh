@@ -1,13 +1,13 @@
 #!/bin/bash
 # CI-style size gate for the project rule "procedural first, size budget per partition" (CONTRIBUTING.md).
-#   scripts/check-size.sh <image.bin> [factory|ota_0]   image size vs the budget of its partition
-#   scripts/check-size.sh --sources                     fails if a NEW bitmap image array is added (see ALLOW below)
+#   scripts/check-size.sh <image.bin> [factory|ota_0|ota_1]   image size vs the budget of its partition
+#   scripts/check-size.sh --sources                           fails if a NEW bitmap image array is added (see ALLOW below)
 # Exit 0 = within budget. No network, no tools beyond bash/stat/grep.
 set -euo pipefail
-SLOT=0x3f0000   # 4,128,768 B, both app slots of table Q
+SLOT=0x3f0000   # 4,128,768 B, both app slots of table Q / Q-OTA
 HARD=$((SLOT))
-# factory: launcher target 2.50 MiB (ROADMAP v5; 0.5.2 already exceeded 1.75 MiB); ota_0: 90 % of the slot
-budget_of() { case "$1" in factory) echo $((2560*1024));; ota_0) echo $((3600*1024));; *) echo "unknown partition $1" >&2; exit 3;; esac; }
+# factory / ota_1: launcher target 2.50 MiB (ROADMAP v5); ota_0: 90 % of the slot
+budget_of() { case "$1" in factory|ota_1) echo $((2560*1024));; ota_0) echo $((3600*1024));; *) echo "unknown partition $1" >&2; exit 3;; esac; }
 
 if [ "${1:-}" = "--sources" ]; then
   cd "$(dirname "$0")/.."
@@ -19,7 +19,7 @@ if [ "${1:-}" = "--sources" ]; then
   echo "OK: no new bitmap image arrays"; exit 0
 fi
 
-IMG=${1:?usage: check-size.sh <image.bin> [factory|ota_0]}
+IMG=${1:?usage: check-size.sh <image.bin> [factory|ota_0|ota_1]}
 PART=${2:-factory}
 SZ=$(stat -c %s "$IMG" 2>/dev/null || stat -f %z "$IMG")
 B=$(budget_of "$PART")

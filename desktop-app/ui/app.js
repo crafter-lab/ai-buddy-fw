@@ -1443,6 +1443,26 @@
         ? "Solo 0x410000 · " + blockers
         : "Solo 0x410000 (nunca 0x0 ni 0x8000 ni borrado total) · SHA-256, respaldo previo y batería >= 25 % o USB-C listos.";
     }
+
+    const OTA = appState.otaWifi;
+    const otaTag = $("otaWifiTag");
+    if (otaTag && OTA) {
+      otaTag.textContent = OTA.staged ? ("v" + OTA.version + " · " + OTA.build_variant) : "Sin .bin";
+      otaTag.className = "tag " + (OTA.staged ? "ok" : "warn");
+      const sub = $("otaWifiSub");
+      if (sub) {
+        if (OTA.staged) {
+          const kb = Math.round((OTA.size || 0) / 1024);
+          const sha = (OTA.sha256 || "").slice(0, 12);
+          const tsPart = OTA.tailscale_manifest_url ? (" · Tailscale: " + OTA.tailscale_manifest_url) : "";
+          sub.textContent = "Listo (" + kb + " KiB, SHA " + sha + "…) · " + OTA.manifest_url + tsPart;
+        } else {
+          sub.textContent = (OTA.error || "Sin binario .bin preparado.") + " · " + (OTA.manifest_url || "");
+        }
+      }
+      const inp = $("otaBinPathInput");
+      if (inp && !inp.value && OTA.bin_path) inp.value = OTA.bin_path;
+    }
   }
 
   function renderAll() {
@@ -1591,6 +1611,9 @@
     } catch (_) {}
     try {
       Object.assign(appState.fwUpdater, await invoke("fw_updater_status"));
+    } catch (_) {}
+    try {
+      appState.otaWifi = await invoke("patio_bridge_ota_status");
     } catch (_) {}
     renderAll();
   }
@@ -2726,6 +2749,38 @@
     if (!invoke) return;
     try {
       const st = await invoke("patio_bridge_status");
+      try {
+        appState.otaWifi = await invoke("patio_bridge_ota_status");
+      } catch (_) {}
+      const btnOtaStage = $("btnOtaStage");
+      if (btnOtaStage && !btnOtaStage.dataset.bound) {
+        btnOtaStage.dataset.bound = "1";
+        btnOtaStage.addEventListener("click", async () => {
+          const p = ($("otaBinPathInput") ? $("otaBinPathInput").value : "").trim();
+          if (!p) return;
+          try {
+            appState.otaWifi = await invoke("patio_bridge_ota_stage", { binPath: p, version: null, buildVariant: null, notes: null });
+            renderAll();
+          } catch (e) {
+            if ($("otaWifiSub")) $("otaWifiSub").textContent = "Error: " + String(e);
+          }
+        });
+      }
+      const btnOtaAuto = $("btnOtaAuto");
+      if (btnOtaAuto && !btnOtaAuto.dataset.bound) {
+        btnOtaAuto.dataset.bound = "1";
+        btnOtaAuto.addEventListener("click", async () => {
+          try {
+            appState.otaWifi = await invoke("patio_bridge_ota_auto_detect");
+            if ($("otaBinPathInput") && appState.otaWifi && appState.otaWifi.bin_path) {
+              $("otaBinPathInput").value = appState.otaWifi.bin_path;
+            }
+            renderAll();
+          } catch (e) {
+            if ($("otaWifiSub")) $("otaWifiSub").textContent = "Error: " + String(e);
+          }
+        });
+      }
       if (st) { Object.assign(appState.patioBridge, st); renderPatioView(); }
     } catch (_) {}
   }

@@ -97,11 +97,45 @@ pub struct SerialProvisionResult {
     pub status_output: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OtaStagedConfig {
+    pub bin_path: String,
+    pub version: String,
+    pub build_variant: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OtaManifest {
+    pub version: String,
+    pub build_variant: String,
+    pub size: u64,
+    pub sha256: String,
+    pub url: String,
+    pub notes: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OtaStatusView {
+    pub staged: bool,
+    pub bin_path: String,
+    pub version: String,
+    pub build_variant: String,
+    pub size: u64,
+    pub sha256: String,
+    pub notes: String,
+    pub manifest_url: String,
+    pub tailscale_manifest_url: String,
+    pub error: String,
+}
+
 pub struct PatioBridgeHub {
     pub config: Mutex<PatioBridgeConfig>,
     pub listening: AtomicBool,
     token: Mutex<String>,
     dms: Mutex<PersistedDms>,
+    ota: Mutex<Option<OtaStagedConfig>>,
     requests_served: Mutex<u64>,
     last_device_poll: Mutex<String>,
 }
@@ -381,12 +415,228 @@ fn save_dms(dms: &PersistedDms) {
     }
 }
 
+fn ota_staged_path() -> PathBuf {
+    aibuddy_dir().join("ota-staged.json")
+}
+
+fn parse_semver_key(s: &str) -> Option<(u16, u16, u16, u16)> {
+    let trimmed = s
+        .trim()
+        .strip_prefix("ai-buddy-launcher-")
+        .unwrap_or(s.trim())
+        .strip_prefix('v')
+        .unwrap_or(s.trim().strip_prefix("ai-buddy-launcher-").unwrap_or(s.trim()));
+    let base = trimmed.split('-').next().unwrap_or(trimmed);
+    let mut parts = base.split('.');
+    let maj = parts.next()?.parse::<u16>().ok()?;
+    let min = parts.next()?.parse::<u16>().ok()?;
+    let pat = parts.next()?.parse::<u16>().ok()?;
+    let rev = match parts.next() {
+        Some(r) => r.parse::<u16>().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((maj, min, pat, rev))
+}
+
+fn read_esp_app_desc_version(path: &std::path::Path) -> Option<String> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut hdr = [0u8; 0x50];
+    f.read_exact(&mut hdr).ok()?;
+    // ESP-IDF esp_app_desc_t sits at offset 0x20 (after 24B image header + 8B segment header)
+    let magic = u32::from_le_bytes([hdr[0x20], hdr[0x21], hdr[0x22], hdr[0x23]]);
+    if magic != 0xABCD5432 {
+        return None;
+    }
+    let ver_bytes = &hdr[0x30..0x50];
+    let end = ver_bytes.iter().position(|&b| b == 0).unwrap_or(ver_bytes.len());
+    let raw = std::str::from_utf8(&ver_bytes[..end]).ok()?.trim();
+    let clean = raw.strip_prefix("ai-buddy-launcher-").unwrap_or(raw);
+    parse_semver_key(clean)?;
+    Some(clean.to_string())
+}
+
+pub fn parse_bin_filename_meta(path: &std::path::Path) -> Option<(String, String)> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let trimmed = stem.strip_prefix("ai-buddy-")?;
+    if let Some((ver, var)) = trimmed.rsplit_once('-') {
+        if parse_semver_key(ver).is_some() && !var.is_empty() {
+            return Some((ver.to_string(), var.to_string()));
+        }
+    }
+    if parse_semver_key(trimmed).is_some() {
+        return Some((trimmed.to_string(), "overlay".into()));
+    }
+    None
+}
+
+pub fn auto_detect_ota_binary() -> Option<OtaStagedConfig> {
+    let home = std::env::var("HOME").ok()?;
+    let priv_root = PathBuf::from(home).join("build").join("ai-buddy-private");
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let latest_dir = priv_root.join("fw-latest");
+    if latest_dir.is_dir() {
+        candidates.push(latest_dir);
+    }
+    if let Ok(rd) = fs::read_dir(&priv_root) {
+        let mut fw_dirs: Vec<((u16, u16, u16, u16), PathBuf)> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter_map(|p| {
+                if !p.is_dir() {
+                    return None;
+                }
+                let name = p.file_name()?.to_str()?;
+                let ver_str = name.strip_prefix("fw-")?;
+                let key = parse_semver_key(ver_str)?;
+                Some((key, p))
+            })
+            .collect();
+        fw_dirs.sort_by(|a, b| b.0.cmp(&a.0));
+        candidates.extend(fw_dirs.into_iter().map(|(_, p)| p));
+    }
+    for dir in candidates {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        let mut bins: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("bin"))
+            .collect();
+        bins.sort_by_key(|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.contains("overlay") {
+                0
+            } else if name.contains("ai-buddy-") {
+                1
+            } else {
+                2
+            }
+        });
+        for bin in bins {
+            let Some((file_ver, build_variant)) = parse_bin_filename_meta(&bin) else {
+                continue;
+            };
+            if let Ok((_sha, sz)) = crate::fw_updater::sha256_file(&bin) {
+                if sz > 0 && sz <= crate::fw_updater::MAX_APP_SIZE_BYTES {
+                    let version = read_esp_app_desc_version(&bin).unwrap_or(file_ver);
+                    return Some(OtaStagedConfig {
+                        bin_path: bin.to_string_lossy().into(),
+                        version,
+                        build_variant,
+                        notes: "Auto-detected verified build".into(),
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+fn load_ota_staged() -> Option<OtaStagedConfig> {
+    if let Ok(raw) = fs::read_to_string(ota_staged_path()) {
+        if let Ok(cfg) = serde_json::from_str::<OtaStagedConfig>(&raw) {
+            if std::path::Path::new(&cfg.bin_path).is_file() {
+                return Some(cfg);
+            }
+        }
+    }
+    auto_detect_ota_binary()
+}
+
+fn save_ota_staged(cfg: &Option<OtaStagedConfig>) {
+    let p = ota_staged_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    match cfg {
+        Some(c) => {
+            if let Ok(s) = serde_json::to_string_pretty(c) {
+                let _ = fs::write(p, s);
+            }
+        }
+        None => {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+pub fn build_ota_manifest(hub: &PatioBridgeHub) -> Result<(OtaManifest, PathBuf), String> {
+    let staged = hub
+        .ota
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "No OTA binary staged".to_string())?;
+    let path = PathBuf::from(&staged.bin_path);
+    if !path.is_file() {
+        return Err("Staged OTA binary file not found".into());
+    }
+    let (sha256, size) = crate::fw_updater::sha256_file(&path)?;
+    if size == 0 || size > crate::fw_updater::MAX_APP_SIZE_BYTES {
+        return Err(format!(
+            "Staged OTA binary size {} B exceeds budget {} B",
+            size,
+            crate::fw_updater::MAX_APP_SIZE_BYTES
+        ));
+    }
+    Ok((
+        OtaManifest {
+            version: staged.version,
+            build_variant: staged.build_variant,
+            size,
+            sha256,
+            url: "/api/device/ota/bin".into(),
+            notes: staged.notes,
+        },
+        path,
+    ))
+}
+
+pub fn ota_status_snapshot(hub: &PatioBridgeHub) -> OtaStatusView {
+    let st = status_snapshot(hub);
+    let manifest_url = format!("{}/api/device/ota/manifest", st.bridge_url);
+    let tailscale_manifest_url = if st.tailscale_url.is_empty() {
+        String::new()
+    } else {
+        format!("{}/api/device/ota/manifest", st.tailscale_url)
+    };
+    match build_ota_manifest(hub) {
+        Ok((m, p)) => OtaStatusView {
+            staged: true,
+            bin_path: p.to_string_lossy().into(),
+            version: m.version,
+            build_variant: m.build_variant,
+            size: m.size,
+            sha256: m.sha256,
+            notes: m.notes,
+            manifest_url,
+            tailscale_manifest_url,
+            error: String::new(),
+        },
+        Err(err) => OtaStatusView {
+            staged: false,
+            bin_path: String::new(),
+            version: String::new(),
+            build_variant: String::new(),
+            size: 0,
+            sha256: String::new(),
+            notes: String::new(),
+            manifest_url,
+            tailscale_manifest_url,
+            error: err,
+        },
+    }
+}
+
 pub fn new_state() -> PatioBridgeState {
     Arc::new(PatioBridgeHub {
         config: Mutex::new(load_config()),
         listening: AtomicBool::new(false),
         token: Mutex::new(load_or_create_token()),
         dms: Mutex::new(load_dms()),
+        ota: Mutex::new(load_ota_staged()),
         requests_served: Mutex::new(0),
         last_device_poll: Mutex::new(String::new()),
     })
@@ -812,6 +1062,58 @@ pub fn start_server(
                     continue;
                 }
 
+                if method == "GET" && path == "/api/device/ota/manifest" {
+                    match build_ota_manifest(&hub) {
+                        Ok((manifest, _)) => {
+                            let body = serde_json::to_string(&manifest).unwrap_or_else(|_| "{}".into());
+                            let _ = req.respond(json_response(200, body, false));
+                        }
+                        Err(_) => {
+                            let body = json!({"ok":false,"error":{"code":"no_ota_staged","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(404, body, false));
+                        }
+                    }
+                    continue;
+                }
+
+                if method == "GET" && path == "/api/device/ota/bin" {
+                    match build_ota_manifest(&hub) {
+                        Ok((manifest, bin_path)) => match fs::File::open(&bin_path) {
+                            Ok(file) => {
+                                let mut resp = tiny_http::Response::from_file(file);
+                                if let Ok(h) = tiny_http::Header::from_bytes(
+                                    &b"Content-Type"[..],
+                                    &b"application/octet-stream"[..],
+                                ) {
+                                    resp.add_header(h);
+                                }
+                                if let Ok(h) = tiny_http::Header::from_bytes(
+                                    &b"Cache-Control"[..],
+                                    &b"no-store"[..],
+                                ) {
+                                    resp.add_header(h);
+                                }
+                                if let Ok(h) = tiny_http::Header::from_bytes(
+                                    &b"X-Firmware-SHA256"[..],
+                                    manifest.sha256.as_bytes(),
+                                ) {
+                                    resp.add_header(h);
+                                }
+                                let _ = req.respond(resp);
+                            }
+                            Err(_) => {
+                                let body = json!({"ok":false,"error":{"code":"ota_read_error","retryable":false}}).to_string();
+                                let _ = req.respond(json_response(404, body, false));
+                            }
+                        },
+                        Err(_) => {
+                            let body = json!({"ok":false,"error":{"code":"no_ota_staged","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(404, body, false));
+                        }
+                    }
+                    continue;
+                }
+
                 let body = json!({"ok":false,"error":{"code":"not_found","retryable":false}}).to_string();
                 let _ = req.respond(json_response(404, body, false));
             }
@@ -1127,6 +1429,87 @@ pub fn patio_open_window(app: AppHandle, st: State<'_, PatioBridgeState>) -> Res
     Ok(())
 }
 
+#[tauri::command]
+pub fn patio_bridge_ota_status(st: State<'_, PatioBridgeState>) -> OtaStatusView {
+    ota_status_snapshot(&st)
+}
+
+#[tauri::command]
+pub fn patio_bridge_ota_stage(
+    st: State<'_, PatioBridgeState>,
+    bin_path: String,
+    version: Option<String>,
+    build_variant: Option<String>,
+    notes: Option<String>,
+) -> Result<OtaStatusView, String> {
+    let trimmed = bin_path.trim();
+    if trimmed.is_empty() {
+        return Err("Binary path cannot be empty".into());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_file() {
+        return Err("Firmware .bin file not found".into());
+    }
+    let (_sha, size) = crate::fw_updater::sha256_file(&path)?;
+    if size == 0 || size > crate::fw_updater::MAX_APP_SIZE_BYTES {
+        return Err(format!(
+            "Binary size {} B out of budget (max {} B)",
+            size,
+            crate::fw_updater::MAX_APP_SIZE_BYTES
+        ));
+    }
+    let embedded_ver = read_esp_app_desc_version(&path);
+    let file_meta = parse_bin_filename_meta(&path);
+    let resolved_ver = version
+        .map(|v| v.trim().to_string())
+        .filter(|v| parse_semver_key(v).is_some())
+        .or(embedded_ver)
+        .or_else(|| file_meta.as_ref().map(|(v, _)| v.clone()))
+        .ok_or_else(|| "Could not determine valid semver version from .bin header or filename".to_string())?;
+    let resolved_var = build_variant
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| file_meta.map(|(_, var)| var))
+        .unwrap_or_else(|| "custom".into());
+    let cfg = OtaStagedConfig {
+        bin_path: path.to_string_lossy().into(),
+        version: resolved_ver,
+        build_variant: resolved_var,
+        notes: notes.unwrap_or_default().trim().to_string(),
+    };
+    {
+        let mut guard = st.ota.lock().unwrap();
+        *guard = Some(cfg);
+        save_ota_staged(&guard);
+    }
+    Ok(ota_status_snapshot(&st))
+}
+
+#[tauri::command]
+pub fn patio_bridge_ota_auto_detect(st: State<'_, PatioBridgeState>) -> OtaStatusView {
+    let detected = auto_detect_ota_binary();
+    if detected.is_some() {
+        let mut guard = st.ota.lock().unwrap();
+        *guard = detected;
+        save_ota_staged(&guard);
+    }
+    ota_status_snapshot(&st)
+}
+
+pub fn clear_ota_staged(hub: &PatioBridgeHub) -> OtaStatusView {
+    {
+        let mut guard = hub.ota.lock().unwrap();
+        *guard = None;
+        save_ota_staged(&guard);
+    }
+    ota_status_snapshot(hub)
+}
+
+#[tauri::command]
+pub fn patio_bridge_ota_clear(st: State<'_, PatioBridgeState>) -> OtaStatusView {
+    clear_ota_staged(&st)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1172,6 +1555,7 @@ mod tests {
             listening: AtomicBool::new(false),
             token: Mutex::new(generate_hex_token_64()),
             dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
         });
@@ -1202,6 +1586,7 @@ mod tests {
             listening: AtomicBool::new(false),
             token: Mutex::new(generate_hex_token_64()),
             dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
         });
@@ -1230,5 +1615,159 @@ mod tests {
         let ip4 = cache.get_or_refresh_with(t0 + Duration::from_secs(60), ttl, || { calls += 1; "100.64.0.11".to_string() });
         assert_eq!(ip4, "");
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn ota_manifest_unstaged_returns_err_and_staged_matches_sha256() {
+        let hub = Arc::new(PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(generate_hex_token_64()),
+            dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+        });
+        assert!(build_ota_manifest(&hub).is_err());
+
+        let tmp = std::env::temp_dir().join("ai-buddy-0.9.0-overlay.bin");
+        let payload = b"ESP32-S3-OTA-TEST-PAYLOAD-0.9.0";
+        fs::write(&tmp, payload).unwrap();
+        let (expected_sha, expected_sz) = crate::fw_updater::sha256_file(&tmp).unwrap();
+        let (ver, var) = parse_bin_filename_meta(&tmp).unwrap();
+        assert_eq!(ver, "0.9.0");
+        assert_eq!(var, "overlay");
+        assert!(parse_bin_filename_meta(std::path::Path::new("/tmp/random.bin")).is_none());
+        assert!(parse_semver_key("0.10.0") > parse_semver_key("0.9.0"));
+
+        *hub.ota.lock().unwrap() = Some(OtaStagedConfig {
+            bin_path: tmp.to_string_lossy().into(),
+            version: ver,
+            build_variant: var,
+            notes: "Online A/B OTA".into(),
+        });
+
+        let (manifest, path) = build_ota_manifest(&hub).unwrap();
+        assert_eq!(path, tmp);
+        assert_eq!(manifest.version, "0.9.0");
+        assert_eq!(manifest.build_variant, "overlay");
+        assert_eq!(manifest.size, expected_sz);
+        assert_eq!(manifest.sha256, expected_sha);
+        assert_eq!(manifest.url, "/api/device/ota/bin");
+
+        // Ensure clearing does not deadlock and unstages cleanly
+        let cleared = clear_ota_staged(&hub);
+        assert!(!cleared.staged);
+
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn ota_http_endpoints_enforce_auth_404_and_stream_verified_bin() {
+        let token = generate_hex_token_64();
+        let hub = Arc::new(PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(token.clone()),
+            dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+        });
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let hub_srv = Arc::clone(&hub);
+        let srv_handle = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let req = match server.recv_timeout(Duration::from_secs(3)) {
+                    Ok(Some(r)) => r,
+                    _ => break,
+                };
+                let url = req.url().to_string();
+                let auth_hdr = req
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("authorization"))
+                    .map(|h| h.value.as_str().to_string());
+                let expected = hub_srv.token.lock().unwrap().clone();
+                if !verify_bearer(auth_hdr.as_deref(), &expected) {
+                    let _ = req.respond(json_response(401, r#"{"error":"unauthorized"}"#.into(), true));
+                    continue;
+                }
+                if url == "/api/device/ota/manifest" {
+                    match build_ota_manifest(&hub_srv) {
+                        Ok((m, _)) => {
+                            let _ = req.respond(json_response(200, serde_json::to_string(&m).unwrap(), false));
+                        }
+                        Err(_) => {
+                            let _ = req.respond(json_response(404, r#"{"ok":false}"#.into(), false));
+                        }
+                    }
+                } else if url == "/api/device/ota/bin" {
+                    match build_ota_manifest(&hub_srv) {
+                        Ok((m, p)) => {
+                            let f = fs::File::open(&p).unwrap();
+                            let mut resp = tiny_http::Response::from_file(f);
+                            resp.add_header(tiny_http::Header::from_bytes(&b"X-Firmware-SHA256"[..], m.sha256.as_bytes()).unwrap());
+                            let _ = req.respond(resp);
+                        }
+                        Err(_) => {
+                            let _ = req.respond(json_response(404, r#"{"ok":false}"#.into(), false));
+                        }
+                    }
+                }
+            }
+        });
+
+        let base = format!("http://{}", addr);
+        let auth = format!("Bearer {}", token);
+
+        // 1) Unauthorized -> 401
+        let r1 = ureq::get(&format!("{}/api/device/ota/manifest", base)).call();
+        assert!(matches!(r1, Err(ureq::Error::Status(401, _))));
+
+        // 2) Authorized but no binary staged -> 404
+        let r2 = ureq::get(&format!("{}/api/device/ota/manifest", base))
+            .set("Authorization", &auth)
+            .call();
+        assert!(matches!(r2, Err(ureq::Error::Status(404, _))));
+
+        // Stage a test binary
+        let tmp = std::env::temp_dir().join("ai-buddy-0.9.1-overlay.bin");
+        let payload = b"REAL-STREAM-VERIFY-BYTES-091-OTA";
+        fs::write(&tmp, payload).unwrap();
+        let (expected_sha, _) = crate::fw_updater::sha256_file(&tmp).unwrap();
+        *hub.ota.lock().unwrap() = Some(OtaStagedConfig {
+            bin_path: tmp.to_string_lossy().into(),
+            version: "0.9.1".into(),
+            build_variant: "overlay".into(),
+            notes: "Test OTA".into(),
+        });
+
+        // 3) Manifest -> 200 JSON
+        let r3 = ureq::get(&format!("{}/api/device/ota/manifest", base))
+            .set("Authorization", &auth)
+            .call()
+            .unwrap();
+        assert_eq!(r3.status(), 200);
+        let m: OtaManifest = r3.into_json().unwrap();
+        assert_eq!(m.version, "0.9.1");
+        assert_eq!(m.size, payload.len() as u64);
+        assert_eq!(m.sha256, expected_sha);
+
+        // 4) Bin stream -> 200 bytes + matching SHA-256
+        let r4 = ureq::get(&format!("{}/api/device/ota/bin", base))
+            .set("Authorization", &auth)
+            .call()
+            .unwrap();
+        assert_eq!(r4.status(), 200);
+        assert_eq!(r4.header("X-Firmware-SHA256"), Some(expected_sha.as_str()));
+        let mut streamed = Vec::new();
+        r4.into_reader().read_to_end(&mut streamed).unwrap();
+        assert_eq!(streamed, payload);
+
+        let _ = srv_handle.join();
+        let _ = fs::remove_file(&tmp);
     }
 }

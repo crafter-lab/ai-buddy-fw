@@ -20,6 +20,7 @@
 #include "ai_buddy_apps.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
+#include "ab_ota.h"
 #include "ab_lockscreen.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
@@ -197,7 +198,7 @@ bool SettingsApp::close(void)
     s_gcal_st = nullptr;
 #endif
     if (_ta && lv_obj_is_valid(_ta)) { lv_textarea_set_text(_ta, ""); }   /* COUNCIL-B1 #10: no typed password left in the heap */
-    _page = _status = _list = _ta = _sw = nullptr;
+    _page = _status = _list = _ta = _sw = _ota_bar = _ota_pct = nullptr;
     s_confirm = nullptr;
     s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = Page::MENU;
@@ -233,7 +234,7 @@ void SettingsApp::show(Page p)
     s_gcal_st = nullptr;
 #endif
     lv_obj_clean(_page);
-    _status = _list = _ta = _sw = nullptr;
+    _status = _list = _ta = _sw = _ota_bar = _ota_pct = nullptr;
     s_lk_btn[0] = s_lk_btn[1] = s_lk_btn[2] = s_lk_btn[3] = s_lk_err = nullptr;
     _cur = p;
     kAccent = sys::accent();
@@ -246,6 +247,7 @@ void SettingsApp::show(Page p)
     case Page::LOCK:     buildLock(); break;
     case Page::SOUND:    buildSound(); break;
     case Page::COLOR:    buildColor(); break;
+    case Page::UPDATE:   buildUpdate(); break;
     case Page::ABOUT:    buildAbout(); break;
     case Page::LANGUAGE: buildLanguage(); break;
     case Page::STORAGE:
@@ -274,6 +276,7 @@ static const MenuItem kMenu[] = {
     {LV_SYMBOL_TINT, T_COLOR, SettingsApp::Page::COLOR},
     {LV_SYMBOL_KEYBOARD, T_LANGUAGE, SettingsApp::Page::LANGUAGE},
     {LV_SYMBOL_SD_CARD, T_STORAGE, SettingsApp::Page::STORAGE},
+    {LV_SYMBOL_DOWNLOAD, T_OTA_TITLE, SettingsApp::Page::UPDATE},
     {LV_SYMBOL_LIST, T_ABOUT, SettingsApp::Page::ABOUT},
 };
 
@@ -716,6 +719,177 @@ void SettingsApp::buildSound()
 }
 
 /* ---------------------------------------------------------------- about */
+/* ---------------------------------------------------------------- Actualizacion (OTA) */
+static void fmt_ota_size(uint32_t b, char *out, size_t n)
+{
+    if (b >= 1024u * 1024u) {
+        uint32_t tenths = (uint32_t)(((uint64_t)b * 10u + 524288u) / (1024u * 1024u));
+        snprintf(out, n, "%u,%u MiB", (unsigned)(tenths / 10u), (unsigned)(tenths % 10u));
+    } else {
+        snprintf(out, n, "%u KiB", (unsigned)((b + 512u) / 1024u));
+    }
+}
+
+void SettingsApp::buildUpdate()
+{
+    ab_ota_init();
+    ab_ota_status_t st;
+    ab_ota_snapshot(&st);
+    _ota_gen = st.gen;
+    _ota_state = (int)st.state;
+
+    title(_page, tr(T_OTA_TITLE), this, true, &ab_font_hanken_22);
+
+    /* Current version + active OTA slot */
+    char cur[64];
+    snprintf(cur, sizeof(cur), "v%s \xC2\xB7 %s", st.current_ver, st.running_slot);
+    lv_obj_t *vl = label(_page, cur, &ab_font_hanken_16, kDim);
+    lv_obj_align(vl, LV_ALIGN_TOP_MID, 0, 88);
+
+    /* Channel toggle pill (Hub Mac / GitHub) */
+    bool busy = (st.state == AB_OTA_CHECKING || st.state == AB_OTA_DOWNLOADING || st.state == AB_OTA_VERIFYING);
+    lv_obj_t *ch_btn = lv_button_create(_page);
+    lv_obj_set_size(ch_btn, 250, 40);
+    lv_obj_set_style_radius(ch_btn, 20, 0);
+    lv_obj_set_style_bg_color(ch_btn, lv_color_hex(kRow), 0);
+    lv_obj_set_style_shadow_width(ch_btn, 0, 0);
+    lv_obj_align(ch_btn, LV_ALIGN_TOP_MID, 0, 118);
+    lv_obj_t *ch_lbl = label(ch_btn, tr(st.channel == AB_OTA_CH_HUB ? T_OTA_CH_HUB : T_OTA_CH_GH),
+                             &ab_font_hanken_16, busy ? kDim : kAccent);
+    lv_obj_center(ch_lbl);
+    if (!busy) {
+        lv_obj_add_event_cb(ch_btn, [](lv_event_t *) {
+            ab_ota_status_t cur_st;
+            ab_ota_snapshot(&cur_st);
+            ab_ota_channel_t next = (cur_st.channel == AB_OTA_CH_HUB) ? AB_OTA_CH_GITHUB : AB_OTA_CH_HUB;
+            ab_ota_set_channel(next);
+            SettingsApp::requestInstance()->show(Page::UPDATE);
+        }, LV_EVENT_CLICKED, nullptr);
+    }
+
+    /* Status card */
+    lv_obj_t *card = lv_obj_create(_page);
+    lv_obj_set_size(card, 320, 126);
+    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 170);
+    lv_obj_set_style_radius(card, 18, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(kRow), 0);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_pad_all(card, 14, 0);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    char head[64] = {0};
+    char sub[160] = {0};
+    uint32_t head_col = kText;
+
+    switch (st.state) {
+    case AB_OTA_IDLE:
+        snprintf(head, sizeof(head), "%s", tr(T_OTA_TAP_CH));
+        snprintf(sub, sizeof(sub), "%s", st.has_hub_cfg ? "Hub :7435 / GitHub Releases" : "GitHub Releases (HTTPS)");
+        head_col = kDim;
+        break;
+    case AB_OTA_CHECKING:
+        snprintf(head, sizeof(head), "%s", tr(T_OTA_CHECKING));
+        head_col = kAccent;
+        break;
+    case AB_OTA_UP_TO_DATE:
+        snprintf(head, sizeof(head), "%s (v%s)", tr(T_OTA_UPTODATE), st.avail_ver[0] ? st.avail_ver : st.current_ver);
+        snprintf(sub, sizeof(sub), "%s", st.avail_notes[0] ? st.avail_notes : st.avail_variant);
+        head_col = kOk;
+        break;
+    case AB_OTA_AVAILABLE: {
+        char sz[24];
+        fmt_ota_size(st.avail_size, sz, sizeof(sz));
+        snprintf(head, sizeof(head), "%s: v%s", tr(T_OTA_AVAIL), st.avail_ver);
+        snprintf(sub, sizeof(sub), "%s%s%s", sz, st.avail_notes[0] ? " \xC2\xB7 " : "", st.avail_notes);
+        head_col = kAccent;
+        break;
+    }
+    case AB_OTA_DOWNLOADING:
+        snprintf(head, sizeof(head), "%s", tr(T_OTA_DL));
+        head_col = kAccent;
+        break;
+    case AB_OTA_VERIFYING:
+        snprintf(head, sizeof(head), "%s", tr(T_OTA_VERIFY));
+        head_col = kWarn;
+        break;
+    case AB_OTA_READY_REBOOT:
+        snprintf(head, sizeof(head), "%s", tr(T_OTA_READY));
+        snprintf(sub, sizeof(sub), "v%s", st.avail_ver);
+        head_col = kOk;
+        break;
+    case AB_OTA_ERROR:
+        snprintf(head, sizeof(head), "Error OTA");
+        snprintf(sub, sizeof(sub), "%s", st.err_msg[0] ? st.err_msg : "Fallo de red");
+        head_col = kErr;
+        break;
+    }
+
+    lv_obj_t *hl = label(card, head, &ab_font_hanken_22, head_col);
+    lv_obj_set_width(hl, 290);
+    lv_label_set_long_mode(hl, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(hl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(hl, LV_ALIGN_TOP_MID, 0, 4);
+
+    if (st.state == AB_OTA_DOWNLOADING || st.state == AB_OTA_VERIFYING) {
+        _ota_bar = lv_bar_create(card);
+        lv_obj_set_size(_ota_bar, 270, 14);
+        lv_bar_set_range(_ota_bar, 0, 100);
+        lv_bar_set_value(_ota_bar, st.progress_pct, LV_ANIM_OFF);
+        lv_obj_set_style_radius(_ota_bar, 7, 0);
+        lv_obj_set_style_radius(_ota_bar, 7, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(_ota_bar, lv_color_hex(0x2a2f3a), 0);
+        lv_obj_set_style_bg_color(_ota_bar, lv_color_hex(kAccent), LV_PART_INDICATOR);
+        lv_obj_align(_ota_bar, LV_ALIGN_CENTER, 0, 12);
+
+        char pct_txt[32];
+        snprintf(pct_txt, sizeof(pct_txt), "%u%% (%u / %u KiB)",
+                 (unsigned)st.progress_pct, (unsigned)(st.bytes_done / 1024u), (unsigned)(st.bytes_total / 1024u));
+        _ota_pct = label(card, pct_txt, &ab_font_hanken_14, kDim);
+        lv_obj_align(_ota_pct, LV_ALIGN_BOTTOM_MID, 0, -2);
+    } else if (sub[0]) {
+        lv_obj_t *sl = label(card, sub, &ab_font_hanken_16, kDim);
+        lv_obj_set_width(sl, 290);
+        lv_label_set_long_mode(sl, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(sl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(sl, LV_ALIGN_BOTTOM_MID, 0, -4);
+    }
+
+    /* Primary action button */
+    if (!busy) {
+        lv_obj_t *act = lv_button_create(_page);
+        lv_obj_set_size(act, 260, 56);
+        lv_obj_set_style_radius(act, 28, 0);
+        lv_obj_set_style_shadow_width(act, 0, 0);
+        lv_obj_align(act, LV_ALIGN_TOP_MID, 0, 316);
+
+        const char *btn_txt = tr(T_OTA_CHECK);
+        uint32_t btn_col = kAccent;
+        if (st.state == AB_OTA_AVAILABLE) {
+            btn_txt = tr(T_OTA_INSTALL);
+            btn_col = kOk;
+        } else if (st.state == AB_OTA_READY_REBOOT) {
+            btn_txt = tr(T_OTA_REBOOT);
+            btn_col = kOk;
+        }
+        lv_obj_set_style_bg_color(act, lv_color_hex(btn_col), 0);
+        lv_obj_t *al = label(act, btn_txt, &ab_font_hanken_22, 0x0b0d12);
+        lv_obj_center(al);
+
+        lv_obj_add_event_cb(act, [](lv_event_t *) {
+            ab_ota_status_t cur_st;
+            ab_ota_snapshot(&cur_st);
+            if (cur_st.state == AB_OTA_AVAILABLE) {
+                ab_ota_install();
+            } else if (cur_st.state == AB_OTA_READY_REBOOT) {
+                ab_ota_reboot();
+            } else {
+                ab_ota_check(cur_st.channel);
+            }
+            SettingsApp::requestInstance()->show(Page::UPDATE);
+        }, LV_EVENT_CLICKED, nullptr);
+    }
+}
+
 void SettingsApp::buildAbout()
 {
     title(_page, tr(T_ABOUT), this, true);
@@ -1109,6 +1283,25 @@ void SettingsApp::pollCb(lv_timer_t *t)
         ab_esc_usage_t u;
         ab_escuchar_store_usage(&u);
         if (u.gen != self->_usage_gen) { s_st_repaint = true; self->show(self->_cur); s_st_repaint = false; return; }
+    }
+    if (self->_cur == Page::UPDATE) {
+        ab_ota_status_t st;
+        ab_ota_snapshot(&st);
+        if (st.gen != self->_ota_gen) {
+            self->_ota_gen = st.gen;
+            if ((int)st.state == self->_ota_state && st.state == AB_OTA_DOWNLOADING &&
+                self->_ota_bar && lv_obj_is_valid(self->_ota_bar) &&
+                self->_ota_pct && lv_obj_is_valid(self->_ota_pct)) {
+                lv_bar_set_value(self->_ota_bar, st.progress_pct, LV_ANIM_OFF);
+                char pct_txt[32];
+                snprintf(pct_txt, sizeof(pct_txt), "%u%% (%u / %u KiB)",
+                         (unsigned)st.progress_pct, (unsigned)(st.bytes_done / 1024u), (unsigned)(st.bytes_total / 1024u));
+                lv_label_set_text(self->_ota_pct, pct_txt);
+            } else {
+                self->show(Page::UPDATE);
+                return;
+            }
+        }
     }
     if (self->_cur == Page::WIFI) {
         self->refreshWifiList();
