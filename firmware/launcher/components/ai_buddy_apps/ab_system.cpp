@@ -61,6 +61,8 @@
 #include "ab_uso_ui.hpp"
 #include "ab_dice_ui.hpp"
 #include "ab_game_ui.hpp"
+#include "ab_calc_ui.hpp"
+#include "ab_radar_ui.hpp"
 #include "ab_mando_ui.hpp"
 #include "ab_alarm_ui.hpp"
 #if AB_V6_FLOW
@@ -563,6 +565,7 @@ static void on_scan_done()
         if (it != aps.end()) { if (rec[i].rssi > it->rssi) { it->rssi = rec[i].rssi; } continue; }
         ApInfo a = {};
         strlcpy(a.ssid, ss, sizeof(a.ssid));
+        memcpy(a.bssid, rec[i].bssid, 6);
         a.rssi = rec[i].rssi; a.channel = rec[i].primary; a.secure = rec[i].authmode != WIFI_AUTH_OPEN;
         a.saved = std::any_of(saved.begin(), saved.end(), [&](const XzEntry &e) { return e.ssid == ss; });
         aps.push_back(a);
@@ -955,6 +958,8 @@ void home_all()
     uso::hide();
     dice::hide();
     game::hide();
+    calc::hide();
+    radar::hide();
     mando::hide();   /* 0.6.1-c: swipe up / BOOT hold now also leaves Mando */
     alarm::hide();
     escuchar::hide();

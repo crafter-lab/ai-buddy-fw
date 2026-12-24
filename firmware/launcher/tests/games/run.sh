@@ -6,3 +6,5 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_wave1.c "$src/ab_pokepet.c" "$src/ab_game_models.c" -lm -o "$tmp/t_wave1"
 "$tmp/t_wave1"
+cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_089.c "$src/ab_calc_model.c" "$src/ab_radar_model.c" -lm -o "$tmp/t_089"
+"$tmp/t_089"

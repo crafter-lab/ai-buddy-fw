@@ -1,6 +1,8 @@
 /* ai-buddy 0.5.9-b: system gestures (see ab_sysgest.hpp). Project code. */
 #include "ab_dice_ui.hpp"
 #include "ab_game_ui.hpp"
+#include "ab_calc_ui.hpp"
+#include "ab_radar_ui.hpp"
 #include "ab_mando_ui.hpp"
 #include <cstdlib>
 #include "lvgl.h"
@@ -86,6 +88,8 @@ static void do_recent()
 static void do_back()
 {
     if (mando::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close mando)"); ab_sfx_play(AB_SFX_BACK); mando::hide(); return; }
+    if (radar::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close radar)"); ab_sfx_play(AB_SFX_BACK); radar::hide(); return; }
+    if (calc::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close calc)"); ab_sfx_play(AB_SFX_BACK); calc::hide(); return; }
     if (game::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close game)"); ab_sfx_play(AB_SFX_BACK); game::hide(); return; }
     if (dice::visible()) { ESP_UTILS_LOGI("gesture: left edge -> back (close dados)"); ab_sfx_play(AB_SFX_BACK); dice::hide(); return; }
     if (desk::visible() || uso::visible() || alarm::visible()) {   /* 0.6.1-c: these had no left-edge back, only swipe down / bottom swipe */

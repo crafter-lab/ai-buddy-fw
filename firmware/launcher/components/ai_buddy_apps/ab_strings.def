@@ -277,6 +277,7 @@ X(T_GYRO_STEP_EQ, "24\xC2\xB0 de giro = 1 paso", "24\xC2\xB0 of turn = 1 step")
 X(T_GYRO_SAVED, "sesgo %s%d,%d \xC2\xB0/s guardado", "bias %s%d.%d \xC2\xB0/s saved")
 X(T_GYRO_NOTSAVED, "No se pudo guardar", "Could not save")
 X(T_GYRO_TAP_BACK, "toca para volver", "tap to go back")
+X(T_R_CALC, "Calculadora", "Calculator")
 /* 0.5.7: Sonido, Música, PWR menu, Focus + Respiración */
 X(T_SYS_SOUNDS, "Clics y tonos", "UI sounds")
 X(T_M_VOLUME_FMT, "Volumen %d %%", "Volume %d %%")

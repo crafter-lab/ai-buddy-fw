@@ -23,7 +23,7 @@ const char *xiaozhi_version();                       /* cached at init_services(
 
 /* ---- Wi-Fi ---- */
 enum class WifiState : uint8_t { OFF, IDLE, SCANNING, CONNECTING, CONNECTED, FAILED };
-struct ApInfo { char ssid[33]; int8_t rssi; uint8_t channel; bool secure; bool saved; };
+struct ApInfo { char ssid[33]; int8_t rssi; uint8_t channel; bool secure; bool saved; uint8_t bssid[6]; };
 struct SavedAp { char ssid[33]; uint8_t channel; };   /* passwords never leave ab_system.cpp */
 
 bool nvs_ok();                    /* false: shared "nvs" unreadable -> networks cannot be saved */

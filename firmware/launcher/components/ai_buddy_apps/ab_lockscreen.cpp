@@ -20,6 +20,8 @@
 #include "ab_ring.hpp"
 #include "ab_dice_ui.hpp"
 #include "ab_game_ui.hpp"
+#include "ab_calc_ui.hpp"
+#include "ab_radar_ui.hpp"
 #include "ab_mando_ui.hpp"
 #include "ab_power_menu.hpp"
 #include "ab_focus_ui.hpp"
@@ -246,6 +248,9 @@ void on_gesture(int dx, int dy, int dt_ms)
 void show()
 {
     if (!s_root) { return; }
+    game::hide();
+    calc::hide();
+    radar::hide();
     if (s_unlock_tm) { lv_timer_delete(s_unlock_tm); s_unlock_tm = nullptr; }
     s_locked = true;
     s_aod_view = false;
@@ -292,6 +297,8 @@ void on_pwr_short()
     if (alarm::on_pwr()) { return; }                     /* 0.5.9-e: PWR short while the alarm rings = Posponer */
     dice::hide();
     game::hide();
+    calc::hide();
+    radar::hide();
     mando::hide();   /* 0.6.0-d: drops the projector link too */
     if (voice::active()) { voice::stop(); }
     music::hide();      /* the music keeps playing under the lock */

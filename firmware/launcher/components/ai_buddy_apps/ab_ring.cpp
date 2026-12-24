@@ -33,6 +33,8 @@
 #include "ab_pokepet.h"
 #include "ab_dice_ui.hpp"
 #include "ab_game_ui.hpp"
+#include "ab_calc_ui.hpp"
+#include "ab_radar_ui.hpp"
 #include <ctime>
 #include "ab_mando_ui.hpp"
 #if AB_V6_FLOW
@@ -54,12 +56,12 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE, A_ECHO, A_SPINNER, A_MANDO
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE, A_ECHO, A_SPINNER, A_MANDO, A_DRAGON, A_CALC
 };
 struct Stop { int name; int glyph; int act; };
 
 static const Stop kMain[] = {
-    {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
+    {T_SETTINGS, AB_GLYPH_GEAR, A_SETTINGS}, {T_R_CLOCK, AB_GLYPH_CLOCK, A_CLOCK}, {T_R_CALC, AB_GLYPH_CALC, A_CALC}, {T_USAGE, AB_GLYPH_USAGE, A_USAGE},
     {T_R_MUSIC, AB_GLYPH_MUSIC, A_MUSIC}, {T_R_ESCUCHAR, AB_GLYPH_ESCUCHAR, A_ESCUCHAR},
     {T_R_FOCUS, AB_GLYPH_FOCUS, A_FOCUS}, {T_R_FACES, AB_GLYPH_FACE, A_FACES}, {T_R_PATIO, AB_GLYPH_PATIO, A_PATIO},
     {T_R_AGENTS, AB_GLYPH_AGENTS, A_AGENTS}, {T_R_DESKTOP, AB_GLYPH_DESKTOP, A_DESKTOP}, {T_R_MCP, AB_GLYPH_MCP, A_MCP},
@@ -87,7 +89,7 @@ static const Stop kMcp[] = {
 };
 static const Stop kGames[] = {
     {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_ECHO},
-    {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SPINNER},
+    {T_R_DRAGON, AB_GLYPH_RADAR, A_DRAGON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SPINNER},
     {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON},   /* 0.6.0-e: PokePET left Games: its care loop lives in each office */
     {T_LK_N_DICE, AB_GLYPH_GAMES, A_DICE},   /* 0.6.0-b (t417u): Dados moved here from the lock cycle */
 };
@@ -560,6 +562,7 @@ static void paint()
             }
             s_quad_ready = true;
         } else {
+            ab_glyph_ensure(s.glyph);
             lv_image_set_src(s_img, &ab_glyph[s.glyph]);
             lv_obj_remove_flag(s_img, LV_OBJ_FLAG_HIDDEN);
         }
@@ -876,6 +879,8 @@ void open()
     case A_DICE: dice::open(); break;
     case A_ECHO: game::open_echo(); break;
     case A_SPINNER: game::open_spinner(); break;
+    case A_DRAGON: radar::open(); break;
+    case A_CALC: calc::open(); break;
     case A_MANDO: mando::open(); break;
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {

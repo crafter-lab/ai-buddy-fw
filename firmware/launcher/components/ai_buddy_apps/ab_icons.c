@@ -249,6 +249,17 @@ static void glyph(int g)
         disc(&p, 32, 40, 5, 0x000000, LV_OPA_COVER); disc(&p, 48, 40, 5, 0x000000, LV_OPA_COVER); disc(&p, 64, 40, 5, 0x000000, LV_OPA_COVER); break;
     case AB_GLYPH_HOME:       /* house */
         tri(&p, 48, 10, 8, 46, 88, 46, GW); rect(&p, 18, 44, 78, 84, 6, GW, LV_OPA_COVER); rect(&p, 40, 58, 56, 84, 3, 0x000000, LV_OPA_COVER); break;
+    case AB_GLYPH_CALC:       /* 0.8.9: Calculator body + display + 3x3 key dots */
+        rect(&p, 20, 10, 76, 86, 10, GW, LV_OPA_COVER);
+        rect(&p, 26, 16, 70, 80, 6, 0x000000, LV_OPA_COVER);
+        rect(&p, 30, 22, 66, 36, 4, GW, LV_OPA_80);
+        for (int r = 0; r < 3; r++) { for (int c = 0; c < 3; c++) { disc(&p, 35 + c * 13, 48 + r * 12, 4, GW, LV_OPA_COVER); } } break;
+    case AB_GLYPH_RADAR:      /* 0.8.9: Dragon Radar circle + crosshair + blips */
+        arc(&p, 48, 48, 38, 0, 360, 5, GW, LV_OPA_COVER);
+        arc(&p, 48, 48, 22, 0, 360, 3, GW, LV_OPA_50);
+        line(&p, 12, 48, 84, 48, 2, GW, false); line(&p, 48, 12, 48, 84, 2, GW, false);
+        disc(&p, 34, 32, 6, 0xFFD43B, LV_OPA_COVER); disc(&p, 64, 58, 6, 0xFFD43B, LV_OPA_COVER);
+        disc(&p, 48, 48, 5, GW, LV_OPA_COVER); break;
     case AB_GLYPH_CHIP:       /* package with pins */
         for (int i = 0; i < 3; i++) { const int o = 32 + i * 16; line(&p, o, 10, o, 26, 5, GW, true); line(&p, o, 70, o, 86, 5, GW, true); line(&p, 10, o, 26, o, 5, GW, true); line(&p, 70, o, 86, o, 5, GW, true); }
         rect(&p, 22, 22, 74, 74, 10, GW, LV_OPA_COVER); rect(&p, 32, 32, 64, 64, 5, 0x000000, LV_OPA_COVER); rect(&p, 40, 40, 56, 56, 3, GW, LV_OPA_COVER); break;
