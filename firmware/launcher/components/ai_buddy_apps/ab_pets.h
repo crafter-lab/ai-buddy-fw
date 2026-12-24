@@ -54,6 +54,8 @@ void ab_pets_register(const ab_pet_t *pets, int n);   /* private overlay (constr
 /* Renders pet `idx` at `scale` (nearest neighbour) into `dst` (ARGB8888, allocated on first use with `max_px` x `max_px`,
  * PSRAM when available, reused afterwards). Returns false when out of memory. */
 bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst);
+/* 0.8.8: render pet with expression patch (AB_PEX_REST/HAPPY/BLINK/LOVE/SLEEP). */
+bool ab_pet_render_ex(int idx, ab_pet_expr_t ex, int scale, int max_px, lv_image_dsc_t *dst);
 
 #ifdef __cplusplus
 }

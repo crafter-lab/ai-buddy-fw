@@ -39,6 +39,16 @@ static int s_sel, s_ox, s_ox_target;
 static bool s_drift; static float s_drift_ph; static uint32_t s_drift_last;
 #define DRIFT_PERIOD_MS 48000.0f
 static lv_obj_t *s_door_hl, *s_door_chip, *s_door_chip_l, *s_pet_ring, *s_bubble, *s_bubble_l, *s_bubble_tip;
+/* 0.8.8: Patio collective feed-all button (2-tap confirm) + summary toast + collective animation */
+static lv_obj_t *s_feed_btn, *s_feed_btn_l, *s_patio_toast;
+static bool s_feed_confirm;
+static uint32_t s_feed_confirm_at, s_feed_all_start, s_feed_all_mask, s_patio_toast_until;
+/* 0.8.8: PokePET v2 office tidy chip, level/XP pill+bar, eating animation & procedural crumbs */
+static lv_obj_t *s_pp_tidy, *s_pp_lvl, *s_pp_xp_bg, *s_pp_xp_fill;
+static lv_obj_t *s_eat_morsel, *s_eat_crumb[3], *s_eat_pop;
+static uint32_t s_eat_start;
+static ab_pet_expr_t s_off_expr = AB_PEX_REST, s_pp_expr = AB_PEX_REST;
+static uint32_t s_off_lvl = 1, s_off_xp = 0;
 #ifdef AB_PATIO_FEED
 /* Phase C: "needs you" chip (patio, under the title) and the office status dot / unread-DM badge */
 static lv_obj_t *s_needs, *s_off_dot, *s_off_dm, *s_off_dml;
@@ -52,7 +62,8 @@ static const ab_patio_feed_t *patio_feed_view(void)
     if (g != s_feed_view_gen && ab_patio_feed_snapshot(&s_feed_view)) { s_feed_view_gen = g; }
     return s_feed_view.valid ? &s_feed_view : NULL;
 }
-/* A small filled disc with a dark rim in the RGB565 world buffer (Patio status dot / DM badge). */
+#endif
+/* A small filled disc with a dark rim in the RGB565 world buffer (Patio status dot / DM badge / feed FX). */
 static void patio_disc(uint16_t *w, int cx, int cy, int r, uint32_t rgb)
 {
     const uint16_t fill = (uint16_t)(((rgb >> 19) & 31) << 11 | ((rgb >> 10) & 63) << 5 | ((rgb >> 3) & 31));
@@ -70,6 +81,7 @@ static void patio_disc(uint16_t *w, int cx, int cy, int r, uint32_t rgb)
     }
 }
 static void hide(lv_obj_t *o, bool h);
+#ifdef AB_PATIO_FEED
 static void patio_needs_paint(void)
 {
     const ab_patio_feed_t *fv = patio_feed_view();
@@ -199,9 +211,13 @@ static lv_obj_t *mk_image(lv_obj_t *p)
     return i;
 }
 static void hide(lv_obj_t *o, bool h) { if (h) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); } }
+static void set_pet_ex(lv_obj_t *img, int idx, ab_pet_expr_t ex, int scale, int max_px, lv_image_dsc_t *dsc)
+{
+    if (ab_pet_render_ex(idx, ex, scale, max_px, dsc)) { lv_image_cache_drop(dsc); lv_image_set_src(img, dsc); lv_obj_invalidate(img); }
+}
 static void set_pet(lv_obj_t *img, int idx, int scale, int max_px, lv_image_dsc_t *dsc)
 {
-    if (ab_pet_render(idx, scale, max_px, dsc)) { lv_image_cache_drop(dsc); lv_image_set_src(img, dsc); lv_obj_invalidate(img); }
+    set_pet_ex(img, idx, AB_PEX_REST, scale, max_px, dsc);
 }
 
 int ab_wui_pet_index(const char *id)
@@ -272,7 +288,31 @@ static void patio_draw(void)
     bot_pos_t b[24]; int n = pk->n_bots < 24 ? pk->n_bots : 24;
     for (int i = 0; i < n; i++) { b[i].i = i; ab_world_bot_at(i, ms, &b[i].x, &b[i].y, &b[i].f); }
     qsort(b, n, sizeof(b[0]), cmp_y);
-    for (int i = 0; i < n; i++) { ab_world_blit_pet(s_wbuf, ab_wui_pet_index(pk->bots[b[i].i].id), b[i].x, b[i].y, b[i].f); }
+    const uint32_t fx_el = s_feed_all_start ? lv_tick_diff(ms, s_feed_all_start) : 99999u;
+    if (s_feed_all_start && fx_el >= 1800u) { s_feed_all_start = 0; s_feed_all_mask = 0; }
+    for (int i = 0; i < n; i++) {
+        const int pi = ab_wui_pet_index(pk->bots[b[i].i].id);
+        int hop = 0;
+        const bool fed_fx = s_feed_all_start && pi >= 0 && pi < 32 && ((s_feed_all_mask >> (unsigned)pi) & 1u);
+        if (fed_fx) {
+            const uint32_t st = (uint32_t)(i * 40);
+            if (fx_el > st && fx_el < st + 1300u) {
+                const uint32_t t = fx_el - st;
+                if ((t >= 200u && t < 420u) || (t >= 520u && t < 740u) || (t >= 850u && t < 1100u)) { hop = -3; }
+            }
+        }
+        ab_world_blit_pet(s_wbuf, pi, b[i].x, b[i].y + hop, b[i].f);
+        if (fed_fx) {
+            const uint32_t st = (uint32_t)(i * 40);
+            if (fx_el > st + 150u && fx_el < st + 750u) {
+                patio_disc(s_wbuf, b[i].x + (b[i].f ? -8 : 8), b[i].y - 4, 1, 0xFFB124); /* golden food morsel */
+            }
+            if (fx_el > st + 650u && fx_el < st + 1350u) {
+                const int lift = (int)((fx_el - st - 650u) / 80u);
+                patio_disc(s_wbuf, b[i].x, b[i].y - 24 - lift, 2, 0xFF508F); /* rising heart */
+            }
+        }
+    }
 #ifdef AB_PATIO_FEED
     /* Phase C: agent status dots and unread-DM badges above the bots (only when a feed snapshot exists) */
     const ab_patio_feed_t *fv = patio_feed_view();
@@ -313,7 +353,18 @@ static void patio_draw(void)
         const bool vis = px > 20 && px < S - 20;
         hide(s_pet_ring, !vis); hide(s_bubble, !vis); hide(s_bubble_tip, !vis);
     } else { hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
-    if (s_drift) { hide(s_door_hl, true); hide(s_door_chip, true); hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
+    if (s_feed_confirm && lv_tick_diff(ms, s_feed_confirm_at) >= 4000u) {
+        s_feed_confirm = false;
+        lv_label_set_text(s_feed_btn_l, "Dar comida");
+        lv_obj_set_style_bg_color(s_feed_btn, lv_color_hex(0x131922), 0);
+        lv_obj_set_style_text_color(s_feed_btn_l, lv_color_hex(0xFFFFFF), 0);
+    }
+    if (s_patio_toast_until && (int32_t)lv_tick_diff(ms, s_patio_toast_until) >= 0) {
+        s_patio_toast_until = 0;
+        hide(s_patio_toast, true);
+    }
+    hide(s_feed_btn, s_drift || s_scene != AB_WUI_PATIO);
+    if (s_drift) { hide(s_door_hl, true); hide(s_door_chip, true); hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); hide(s_patio_toast, true); }
 }
 
 #ifdef AB_PATIO_FEED
@@ -460,16 +511,72 @@ static void anim_cb(lv_timer_t *t)
             s_ox += d;
         }
         patio_draw();
-    } else if (s_scene == AB_WUI_POKEPET && s_pp) {
-        /* idle bob: 2 px every 600 ms, still while asleep */
-        const bool played = ab_pp_mood(s_pp) == AB_PP_PLAYED;   /* 0.6.0-d: a happy hop after playing */
-        const int bob = s_pp->asleep ? 0 : played ? (((lv_tick_get() / 200) & 1) ? -14 : 0) : (((lv_tick_get() / 600) & 1) ? -4 : 0);
-        lv_obj_set_y(s_pp_pet, 196 - 84 + bob);
-    } else if (s_scene == AB_WUI_OFFICE) {
-        /* 0.6.0-e: the office pet follows its care state: still asleep, a hop after playing */
-        const bool asleep = s_pp && s_pp->asleep, played = s_pp && ab_pp_mood(s_pp) == AB_PP_PLAYED;
-        const int bob = asleep ? 0 : played ? (((lv_tick_get() / 200) & 1) ? -12 : 0) : (((lv_tick_get() / 700) & 1) ? -2 : 0);
-        lv_obj_set_y(s_off_pet, 269 - 72 + bob);
+    } else if ((s_scene == AB_WUI_POKEPET || s_scene == AB_WUI_OFFICE) && s_pp) {
+        const uint32_t now = lv_tick_get();
+        const bool of = s_scene == AB_WUI_OFFICE;
+        const ab_pp_mood_t md = ab_pp_mood(s_pp);
+        const bool asleep = s_pp->asleep;
+        const bool played = md == AB_PP_PLAYED;
+        const uint32_t eat_el = s_eat_start ? lv_tick_diff(now, s_eat_start) : 99999u;
+        if (s_eat_start && eat_el >= 1300u) {
+            s_eat_start = 0;
+            hide(s_eat_morsel, true); hide(s_eat_pop, true);
+            for (int k = 0; k < 3; k++) { hide(s_eat_crumb[k], true); }
+        }
+        /* Pick expression: eating -> sleep -> love -> happy -> periodic blink -> rest */
+        ab_pet_expr_t ex = AB_PEX_REST;
+        if (asleep) { ex = AB_PEX_SLEEP; }
+        else if (s_eat_start) {
+            ex = (eat_el >= 350u && eat_el < 520u) ? AB_PEX_BLINK : (eat_el >= 520u ? AB_PEX_HAPPY : AB_PEX_REST);
+        } else if (md == AB_PP_LOVED) { ex = AB_PEX_LOVE; }
+        else if (md == AB_PP_PLAYED || md == AB_PP_ATE || md == AB_PP_TIDIED || md == AB_PP_HAPPY) { ex = AB_PEX_HAPPY; }
+        else if ((now % 4200u) < 140u) { ex = AB_PEX_BLINK; }
+
+        if (of) {
+            if (ex != s_off_expr && s_off_idx >= 0) { s_off_expr = ex; set_pet_ex(s_off_pet, s_off_idx, ex, 6, 144, &s_off_dsc); }
+            int bob = asleep ? 0 : played ? (((now / 200u) & 1u) ? -12 : 0) : (((now / 700u) & 1u) ? -2 : 0);
+            int lean = 0;
+            if (s_eat_start) {
+                if (eat_el < 150u) { lean = 6; }
+                else if (eat_el < 700u) { lean = 8; bob = (((eat_el / 160u) & 1u) ? 5 : -2); }
+                else if (eat_el < 1050u) { bob = -6; }
+            }
+            lv_obj_set_pos(s_off_pet, C - 72 + lean, 269 - 72 + bob);
+        } else {
+            if (ex != s_pp_expr) { s_pp_expr = ex; set_pet_ex(s_pp_pet, s_pp->skin, ex, 7, 168, &s_pp_dsc); }
+            int bob = asleep ? 0 : played ? (((now / 200u) & 1u) ? -14 : 0) : (((now / 600u) & 1u) ? -4 : 0);
+            int lean = 0;
+            if (s_eat_start) {
+                if (eat_el < 150u) { lean = 6; }
+                else if (eat_el < 700u) { lean = 8; bob = (((eat_el / 160u) & 1u) ? 6 : -2); }
+                else if (eat_el < 1050u) { bob = -8; }
+            }
+            lv_obj_set_pos(s_pp_pet, C - 84 + lean, 196 - 84 + bob);
+        }
+
+        /* Procedural eating morsel, crumbs, and rising heart/+30 pop */
+        if (s_eat_start) {
+            const int bx = of ? (C + 88) : (C + 106);
+            const int by = of ? 324 : 256;
+            hide(s_eat_morsel, !(eat_el >= 150u && eat_el < 650u));
+            lv_obj_set_pos(s_eat_morsel, bx, by - (eat_el >= 350u ? 4 : 0));
+            const bool crumbs = (eat_el >= 700u && eat_el < 1050u);
+            for (int k = 0; k < 3; k++) {
+                hide(s_eat_crumb[k], !crumbs);
+                if (crumbs) {
+                    const int dt = (int)(eat_el - 700u) / 14;
+                    const int dx = (k - 1) * (10 + dt / 2);
+                    const int dy = -12 - dt + (k == 1 ? -6 : 0);
+                    lv_obj_set_pos(s_eat_crumb[k], bx + dx, by + dy);
+                }
+            }
+            const bool pop = (eat_el >= 850u && eat_el < 1300u);
+            hide(s_eat_pop, !pop);
+            if (pop) {
+                const int lift = (int)(eat_el - 850u) / 12;
+                lv_obj_set_pos(s_eat_pop, C + 32, (of ? 210 : 140) - lift);
+            }
+        }
     }
 }
 
@@ -495,6 +602,10 @@ static void show_only(ab_wui_scene_t sc)
     for (int i = 0; i < 2; i++) { if (s_arrow[i]) { hide(s_arrow[i], !of); } }
     if (!of) { lv_anim_delete(s_view, NULL); lv_obj_set_style_translate_x(s_view, 0, 0); lv_anim_delete(s_off_pet, NULL); lv_obj_set_style_translate_x(s_off_pet, 0, 0); }
     hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !(pp || of)); hide(s_pp_z, true); hide(s_pp_ball, !(pp || of)); hide(s_pp_moon, !(pp || of));
+    hide(s_pp_tidy, !of); hide(s_pp_lvl, !of); hide(s_pp_xp_bg, !(of && s_stats_on));
+    hide(s_feed_btn, !(pa && !s_drift)); hide(s_patio_toast, true);
+    s_feed_confirm = false; s_eat_start = 0;
+    hide(s_eat_morsel, true); hide(s_eat_pop, true); for (int k = 0; k < 3; k++) { hide(s_eat_crumb[k], true); }
     if (of) {   /* 0.6.0-e: the care loop lives in the office: bowl right of the pet's feet, ball left, moon top-left */
         lv_obj_set_pos(s_pp_bowl, C + 66, 326); lv_obj_set_pos(s_pp_ball, C - 118, 292); lv_obj_set_pos(s_pp_moon, C - 140, 140);
         lv_obj_set_pos(s_pp_z, C + 58, 196);
@@ -648,6 +759,37 @@ void ab_wui_init(lv_obj_t *parent)
         lv_obj_center(s_pp_chip_img[i]);
     }
 
+    /* 0.8.8: Patio collective feed-all button (bottom center, above global swipe strip) & summary toast */
+    s_feed_btn = mk_box(s_root, 184, 38, 0x131922, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_feed_btn, C - 92, 382);
+    lv_obj_set_style_border_width(s_feed_btn, 2, 0);
+    lv_obj_set_style_border_color(s_feed_btn, lv_color_hex(s_acc), 0);
+    lv_obj_t *fb_ico = mk_box(s_feed_btn, 14, 10, 0xFFB124, 4);
+    lv_obj_set_pos(fb_ico, 14, 12);
+    s_feed_btn_l = mk_label(s_feed_btn, &ab_font_hanken_14, 0xFFFFFF);
+    lv_label_set_text(s_feed_btn_l, "Dar comida");
+    lv_obj_align(s_feed_btn_l, LV_ALIGN_CENTER, 8, 0);
+    s_patio_toast = mk_pill(s_root, 0x102820, 240, 0x74FAD1, 0x2EE6A6);
+
+    /* 0.8.8: PokePET v2 office tidy chip (Order), level pill, XP bar, and eating animation primitives */
+    s_pp_tidy = mk_box(s_root, 68, 28, 0x13222B, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_pp_tidy, C - 148, 232);
+    lv_obj_set_style_border_width(s_pp_tidy, 1, 0);
+    lv_obj_set_style_border_color(s_pp_tidy, lv_color_hex(0x7FD8FF), 0);
+    lv_obj_t *tl = mk_label(s_pp_tidy, &ab_font_hanken_14, 0x7FD8FF);
+    lv_label_set_text(tl, "Orden");
+    lv_obj_center(tl);
+
+    s_pp_lvl = mk_pill(s_root, 0x121822, 220, 0xFFD60A, 0x2A3240);
+    s_pp_xp_bg = mk_box(s_root, 110, 6, 0x202733, 3);
+    lv_obj_set_pos(s_pp_xp_bg, C - 55, 166);
+    s_pp_xp_fill = mk_box(s_pp_xp_bg, 0, 6, 0xFFD60A, 3);
+
+    s_eat_morsel = mk_box(s_root, 14, 10, 0xFFB124, LV_RADIUS_CIRCLE);
+    for (int k = 0; k < 3; k++) { s_eat_crumb[k] = mk_box(s_root, 6, 6, 0xFFD60A, LV_RADIUS_CIRCLE); }
+    s_eat_pop = mk_pill(s_root, 0x2E1320, 235, 0xFF7AA8, 0xFF508F);
+    lv_label_set_text(s_eat_pop, "+30");
+
     /* shared: title pill top, hint pill bottom */
     s_title = mk_pill(s_root, 0x101114, 230, 0xFFFFFF, 0);
     s_hint = mk_pill(s_root, 0x101114, 220, 0x2EE6A6, 0);
@@ -697,6 +839,7 @@ void ab_wui_set_accent(uint32_t rgb)
     lv_obj_set_style_text_color(s_door_chip_l, lv_color_hex(rgb), 0);
     lv_obj_set_style_border_color(s_pet_ring, lv_color_hex(rgb), 0);
     lv_obj_set_style_text_color(s_hint, lv_color_hex(rgb), 0);
+    if (s_feed_btn) { lv_obj_set_style_border_color(s_feed_btn, lv_color_hex(rgb), 0); }
     lv_obj_set_style_bg_color(s_btn[3], lv_color_hex(rgb), 0);
     lv_obj_set_style_border_color(s_btn[3], lv_color_hex(rgb), 0);
     for (int i = 0; i < 4; i++) { lv_obj_set_style_border_color(s_pp_chip[i], lv_color_hex(0x2A2D33), 0); }
@@ -720,6 +863,7 @@ static void place_hint(const char *t)
 /* ---- patio API ---- */
 static void patio_hint(void)
 {
+    if (!s_drift) { hide(s_hint, true); return; }
     char b[64]; snprintf(b, sizeof(b), s_hint_fmt, s_sel + 1);
     place_hint(b);
 }
@@ -744,6 +888,12 @@ void ab_wui_patio_step(int d)
 {
     const int n = door_n();
     if (!n) { return; }
+    if (s_feed_confirm) {
+        s_feed_confirm = false;
+        lv_label_set_text(s_feed_btn_l, "Dar comida");
+        lv_obj_set_style_bg_color(s_feed_btn, lv_color_hex(0x131922), 0);
+        lv_obj_set_style_text_color(s_feed_btn_l, lv_color_hex(0xFFFFFF), 0);
+    }
     s_sel = ((s_sel + d) % n + n) % n;
     s_ox_target = ab_world_pan_for((int)AB_PATIO_DOOR_X(s_sel) + 5);
     patio_hint();
@@ -785,7 +935,7 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     ab_wui_set_accent(s_acc);
     if (img && s_obuf && ab_world_decode(img, s_obuf)) { view_up(s_obuf, 120, 120, 4, 0, 7); }
     else { view_fill(0x2124); lv_obj_invalidate(s_view); }
-    if (idx != s_off_idx) { set_pet(s_off_pet, idx, 6, 144, &s_off_dsc); s_off_idx = idx; }
+    if (idx != s_off_idx || s_off_expr != AB_PEX_REST) { s_off_expr = AB_PEX_REST; set_pet(s_off_pet, idx, 6, 144, &s_off_dsc); s_off_idx = idx; }
     lv_obj_set_style_image_opa(s_off_pet, LV_OPA_COVER, 0);
     for (int i = 0; i < 4; i++) { s_off_stats[i] = stats ? stats[i] : 50; }
     office_stats_paint();
@@ -825,10 +975,48 @@ void ab_wui_office_care(ab_pokepet_t *pp, const char *status)
     lv_obj_set_style_border_color(s_pp_moon, lv_color_hex(pp->asleep ? s_acc : 0x2A2D33), 0);
     lv_obj_set_style_border_width(s_pp_moon, pp->asleep ? 3 : 1, 0);
     lv_obj_set_style_bg_opa(s_pp_ball, pp->asleep ? 110 : LV_OPA_COVER, 0);
-    lv_obj_move_foreground(s_pp_bowl); lv_obj_move_foreground(s_pp_ball); lv_obj_move_foreground(s_pp_moon); lv_obj_move_foreground(s_pp_z);
+    lv_obj_set_style_bg_opa(s_pp_tidy, (pp->asleep || pp->order >= 95.0f) ? 110 : LV_OPA_COVER, 0);
+    lv_obj_move_foreground(s_pp_bowl); lv_obj_move_foreground(s_pp_ball); lv_obj_move_foreground(s_pp_moon); lv_obj_move_foreground(s_pp_tidy); lv_obj_move_foreground(s_pp_z);
     lv_obj_move_foreground(s_title);
 }
-void ab_wui_office_stats_toggle(void) { s_stats_on = !s_stats_on; office_stats_paint(); }
+void ab_wui_office_stats_toggle(void)
+{
+    s_stats_on = !s_stats_on;
+    office_stats_paint();
+    hide(s_pp_xp_bg, !(s_scene == AB_WUI_OFFICE && s_stats_on));
+}
+void ab_wui_office_prog(uint32_t level, uint32_t xp_in_level)
+{
+    s_off_lvl = level ? level : 1u;
+    s_off_xp = xp_in_level > 100u ? 100u : xp_in_level;
+    if (!s_root || s_scene != AB_WUI_OFFICE) { return; }
+    lv_label_set_text_fmt(s_pp_lvl, "Nv. %u", (unsigned)s_off_lvl);
+    hide(s_pp_lvl, false);
+    lv_obj_update_layout(s_pp_lvl);
+    lv_obj_set_pos(s_pp_lvl, C - lv_obj_get_width(s_pp_lvl) / 2, 146 - lv_obj_get_height(s_pp_lvl) / 2);
+    lv_obj_set_width(s_pp_xp_fill, (int32_t)(110u * s_off_xp / 100u));
+    hide(s_pp_xp_bg, !s_stats_on);
+    lv_obj_move_foreground(s_pp_lvl);
+}
+void ab_wui_trigger_eat(void)
+{
+    s_eat_start = lv_tick_get();
+    if (!s_eat_start) { s_eat_start = 1; }
+}
+void ab_wui_patio_feed_fx(uint32_t fed_mask, const char *summary)
+{
+    if (!s_root) { return; }
+    const uint32_t now = lv_tick_get();
+    if (fed_mask) { s_feed_all_start = now ? now : 1u; s_feed_all_mask = fed_mask; }
+    if (summary && *summary) {
+        lv_label_set_text(s_patio_toast, summary);
+        hide(s_patio_toast, false);
+        lv_obj_update_layout(s_patio_toast);
+        lv_obj_set_pos(s_patio_toast, C - lv_obj_get_width(s_patio_toast) / 2, 344 - lv_obj_get_height(s_patio_toast) / 2);
+        lv_obj_move_foreground(s_patio_toast);
+        s_patio_toast_until = now + 2600u;
+    }
+}
 int ab_wui_door_count(void) { return door_n(); }
 static void slide_cb(void *o, int32_t v) { lv_obj_set_style_translate_x((lv_obj_t *)o, v, 0); }
 void ab_wui_office_slide(int d)
@@ -930,6 +1118,27 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
     if (arg) { *arg = -1; }
     switch (s_scene) {
     case AB_WUI_PATIO: {
+        if (!s_drift && in_obj(s_feed_btn, x, y, 8)) {
+            if (!s_feed_confirm) {
+                s_feed_confirm = true;
+                s_feed_confirm_at = lv_tick_get();
+                lv_label_set_text(s_feed_btn_l, "Confirmar \xc2\xb7 Todos");
+                lv_obj_set_style_bg_color(s_feed_btn, lv_color_hex(s_acc), 0);
+                lv_obj_set_style_text_color(s_feed_btn_l, lv_color_hex(0x06100C), 0);
+                return AB_WUI_ACT_NONE;
+            }
+            s_feed_confirm = false;
+            lv_label_set_text(s_feed_btn_l, "Dar comida");
+            lv_obj_set_style_bg_color(s_feed_btn, lv_color_hex(0x131922), 0);
+            lv_obj_set_style_text_color(s_feed_btn_l, lv_color_hex(0xFFFFFF), 0);
+            return AB_WUI_ACT_FEED_ALL;
+        }
+        if (s_feed_confirm) {
+            s_feed_confirm = false;
+            lv_label_set_text(s_feed_btn_l, "Dar comida");
+            lv_obj_set_style_bg_color(s_feed_btn, lv_color_hex(0x131922), 0);
+            lv_obj_set_style_text_color(s_feed_btn_l, lv_color_hex(0xFFFFFF), 0);
+        }
         int d = ab_world_hit_door(s_ox, x, y);
         if (d < 0) {
             const int b = ab_world_hit_bot(s_ox, x, y, lv_tick_get());
@@ -966,6 +1175,7 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }   /* 0.6.0-e: office care */
         if (in_obj(s_pp_ball, x, y, 8)) { return AB_WUI_ACT_PLAY; }
         if (in_obj(s_pp_moon, x, y, 8)) { return AB_WUI_ACT_NAP; }
+        if (in_obj(s_pp_tidy, x, y, 8) || (s_stats_on && in_obj(s_stat_l[3], x, y, 14))) { return AB_WUI_ACT_TIDY; }
         return AB_WUI_ACT_CARESS;
     case AB_WUI_POKEPET:
         if (in_obj(s_pp_bowl, x, y, 14)) { return AB_WUI_ACT_FEED; }

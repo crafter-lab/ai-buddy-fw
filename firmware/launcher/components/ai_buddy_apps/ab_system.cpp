@@ -60,6 +60,7 @@
 #include "ab_desk_ui.hpp"
 #include "ab_uso_ui.hpp"
 #include "ab_dice_ui.hpp"
+#include "ab_game_ui.hpp"
 #include "ab_mando_ui.hpp"
 #include "ab_alarm_ui.hpp"
 #if AB_V6_FLOW
@@ -953,6 +954,7 @@ void home_all()
     desk::hide();
     uso::hide();
     dice::hide();
+    game::hide();
     mando::hide();   /* 0.6.1-c: swipe up / BOOT hold now also leaves Mando */
     alarm::hide();
     escuchar::hide();

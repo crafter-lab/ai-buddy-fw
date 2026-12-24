@@ -32,6 +32,8 @@
 #include "ab_world_ui.h"
 #include "ab_pokepet.h"
 #include "ab_dice_ui.hpp"
+#include "ab_game_ui.hpp"
+#include <ctime>
 #include "ab_mando_ui.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
@@ -52,7 +54,7 @@ namespace ai_buddy::ring {
 enum Act : int {
     A_SETTINGS, A_CLOCK, A_USAGE, A_MUSIC, A_ESCUCHAR,
     A_FOCUS, A_FACES, A_PATIO, A_AGENTS, A_DESKTOP, A_MCP, A_STORE, A_GAMES,
-    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE, A_MANDO
+    A_SOON, A_HUB, A_OFFICE, A_FOCUS_TIMER, A_BREATH, A_DESK, A_CLOCK_VIEW, A_ALARM, A_POKEPET, A_DICE, A_ECHO, A_SPINNER, A_MANDO
 };
 struct Stop { int name; int glyph; int act; };
 
@@ -84,8 +86,8 @@ static const Stop kMcp[] = {
     {T_R_FIRECRAWL, AB_GLYPH_MCP, A_SOON}, {T_R_EXA, AB_GLYPH_MCP, A_SOON}, {T_R_GITHUB, AB_GLYPH_MCP, A_SOON},
 };
 static const Stop kGames[] = {
-    {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_SOON},
-    {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SOON},
+    {T_R_EMU, AB_GLYPH_SLOT, A_SOON}, {T_R_PONG, AB_GLYPH_PONG, A_SOON}, {T_R_ECHO, AB_GLYPH_ECHO, A_ECHO},
+    {T_R_DRAGON, AB_GLYPH_GAMES, A_SOON}, {T_R_MAZE, AB_GLYPH_GAMES, A_SOON}, {T_R_SPINNER, AB_GLYPH_GAMES, A_SPINNER},
     {T_R_BUBBLES, AB_GLYPH_GAMES, A_SOON}, {T_R_TETRIS, AB_GLYPH_GAMES, A_SOON},   /* 0.6.0-e: PokePET left Games: its care loop lives in each office */
     {T_LK_N_DICE, AB_GLYPH_GAMES, A_DICE},   /* 0.6.0-b (t417u): Dados moved here from the lock cycle */
 };
@@ -169,36 +171,71 @@ static bool s_from_patio;
 static int s_world_back = MAIN;
 static ab_pokepet_t s_pp;
 static uint32_t s_pp_tick, s_pp_saved_at;
-static void pp_save()   /* 0.6.0-d: nvs_ext key "pokepet" (ab_pp_pack); on leaving PokePET and every 10 min */
+static void pp_save()   /* 0.6.0-d: nvs_ext key "pokepet" (ab_pp_pack); 0.8.8: only update last after write succeeds */
 {
     s_pp_saved_at = lv_tick_get();
     static uint32_t last;
     const uint32_t v = ab_pp_pack(&s_pp);
     if (v == last) { return; }   /* no flash write when nothing changed */
-    last = v;
-    if (!sys::ext_set_int("pokepet", (int32_t)ab_pp_pack(&s_pp))) { ESP_UTILS_LOGW("PokePET state not saved"); }
+    if (sys::ext_set_int("pokepet", (int32_t)v)) { last = v; } else { ESP_UTILS_LOGW("PokePET state not saved"); }
 }
 static bool is_world() { return s_level == PATIO || s_level == POKEPET || s_level == OFFICE || s_level == CHAT; }
-/* 0.6.0-e (Ignacio t432u): every agent office keeps its own pet: Comida, Ánimo, Energía, Orden + feed / pet / ball / moon.
- * Persisted per agent in nvs_ext ("pp_<id>", ab_pp_pack_care) on leaving the office and every 10 min when changed. */
+/* 0.6.0-e / 0.8.8: every agent office keeps its own pet care ("pp_<id>") + XP/level progress ("px_<id>"). */
 static constexpr int kCareMax = 24;
 static ab_pokepet_t s_care[kCareMax];
 static uint32_t s_care_saved[kCareMax];
+static ab_pp_progress_t s_care_prog[kCareMax];
+static uint32_t s_care_prog_saved[kCareMax];
+static uint32_t s_care_dirty_mask;
+static uint32_t s_feed_all_at;
 static bool s_care_ready;
+static uint32_t pp_now_sec()
+{
+    if (sys::time_synced()) {
+        const time_t t = time(nullptr);
+        if (t > 1700000000) { return (uint32_t)t; }
+    }
+    return 1u + (lv_tick_get() / 1000u);
+}
 static void care_key(int i, char *k, size_t n)
 {
     const ab_pet_t *p = ab_pet(i);
-    snprintf(k, n, "pp_%.11s", p && p->id ? p->id : "x");   /* NVS keys: at most 15 chars */
+    snprintf(k, n, "pp_%.11s", p && p->id ? p->id : "x");   /* keep 0.8.7 pp_<id> key format untouched */
+}
+static void prog_key(int i, char *k, size_t n)
+{
+    const ab_pet_t *p = ab_pet(i);
+    ab_pp_key("px_", p ? p->id : nullptr, k, n);
 }
 static ab_pokepet_t *care_of(int i) { return (s_care_ready && i >= 0 && i < kCareMax && i < ab_pets_count()) ? &s_care[i] : nullptr; }
+static ab_pp_progress_t *prog_of(int i) { return (s_care_ready && i >= 0 && i < kCareMax && i < ab_pets_count()) ? &s_care_prog[i] : nullptr; }
 static void care_save(int i)
 {
     ab_pokepet_t *c = care_of(i);
     if (!c) { return; }
     const uint32_t v = ab_pp_pack_care(c);
-    if (v == s_care_saved[i]) { return; }
-    char k[16]; care_key(i, k, sizeof k);
-    if (sys::ext_set_int(k, (int32_t)v)) { s_care_saved[i] = v; } else { ESP_UTILS_LOGW("office care not saved"); }
+    if (v != s_care_saved[i]) {
+        char k[16]; care_key(i, k, sizeof k);
+        if (sys::ext_set_int(k, (int32_t)v)) { s_care_saved[i] = v; } else { ESP_UTILS_LOGW("office care not saved"); }
+    }
+    ab_pp_progress_t *pr = prog_of(i);
+    if (pr) {
+        const uint32_t pv = ab_pp_pack_prog(pr);
+        if (pv != s_care_prog_saved[i]) {
+            char pk[16]; prog_key(i, pk, sizeof pk);
+            if (sys::ext_set_int(pk, (int32_t)pv)) { s_care_prog_saved[i] = pv; } else { ESP_UTILS_LOGW("office xp not saved"); }
+        }
+    }
+    if (i >= 0 && i < 32) { s_care_dirty_mask &= ~(1u << (unsigned)i); }
+}
+static void care_flush_one()
+{
+    if (!s_care_dirty_mask || !s_care_ready) { return; }
+    const int n = ab_pets_count() < kCareMax ? ab_pets_count() : kCareMax;
+    for (int i = 0; i < n && i < 32; i++) {
+        if ((s_care_dirty_mask >> (unsigned)i) & 1u) { care_save(i); return; }
+    }
+    s_care_dirty_mask = 0;
 }
 static void care_init()
 {
@@ -209,7 +246,16 @@ static void care_init()
         const uint32_t v = (uint32_t)sys::ext_int(k, 0);
         ab_pp_unpack_care(&s_care[i], v);
         s_care_saved[i] = v;
+
+        ab_pp_prog_init(&s_care_prog[i]);
+        char pk[16]; prog_key(i, pk, sizeof pk);
+        const uint32_t pv = (uint32_t)sys::ext_int(pk, 0);
+        ab_pp_unpack_prog(&s_care_prog[i], pv);
+        s_care_prog_saved[i] = pv;
     }
+    const uint32_t fa = (uint32_t)sys::ext_int("pp_all_at", 0);
+    s_feed_all_at = (fa <= pp_now_sec()) ? fa : 0u;
+    s_care_dirty_mask = 0;
     s_care_ready = true;
 }
 #endif
@@ -388,15 +434,21 @@ static void paint_office()
 static int stat_of(int pet, int which);
 static const char *pp_status()
 {
-    static const int k[] = {T_PP_OK, T_PP_HUNGRY, T_PP_TIRED, T_PP_SAD, T_PP_HAPPY, T_PP_SLEEP, T_PP_FULL, T_PP_ATE, T_PP_LOVED, T_PP_PLAYED, T_PP_MESSY};
+    static const int k[] = {T_PP_OK, T_PP_HUNGRY, T_PP_TIRED, T_PP_SAD, T_PP_HAPPY, T_PP_SLEEP, T_PP_FULL, T_PP_ATE, T_PP_LOVED, T_PP_PLAYED, T_PP_MESSY, T_PP_TIDIED};
     return tr(k[ab_pp_mood(&s_pp)]);
 }
 static const char *care_status(const ab_pokepet_t *c)
 {
-    static const int k[] = {T_PP_OK, T_PP_HUNGRY, T_PP_TIRED, T_PP_SAD, T_PP_HAPPY, T_PP_SLEEP, T_PP_FULL, T_PP_ATE, T_PP_LOVED, T_PP_PLAYED, T_PP_MESSY};
+    static const int k[] = {T_PP_OK, T_PP_HUNGRY, T_PP_TIRED, T_PP_SAD, T_PP_HAPPY, T_PP_SLEEP, T_PP_FULL, T_PP_ATE, T_PP_LOVED, T_PP_PLAYED, T_PP_MESSY, T_PP_TIDIED};
     return c ? tr(k[ab_pp_mood(c)]) : "";
 }
-static void care_refresh() { ab_pokepet_t *c = care_of(s_idx_ag); if (c) { ab_wui_office_care(c, care_status(c)); } }
+static void care_refresh()
+{
+    ab_pokepet_t *c = care_of(s_idx_ag);
+    if (c) { ab_wui_office_care(c, care_status(c)); }
+    ab_pp_progress_t *pr = prog_of(s_idx_ag);
+    if (pr) { ab_wui_office_prog(ab_pp_level(pr->xp), ab_pp_level_xp(pr->xp)); }
+}
 static const char *pet_name(int idx)
 {
     const ab_pet_t *p = ab_pet(idx);
@@ -681,14 +733,63 @@ static void world_tap(int x, int y)
 #endif
     case AB_WUI_ACT_TALK: agent_talk(); return;
     case AB_WUI_ACT_APPROVE: show_approve(); return;
-    case AB_WUI_ACT_FEED: case AB_WUI_ACT_PLAY: case AB_WUI_ACT_NAP: case AB_WUI_ACT_CARESS: {
+    case AB_WUI_ACT_FEED_ALL: {
+        if (!s_care_ready) { return; }
+        const int n = ab_pets_count() < kCareMax ? ab_pets_count() : kCareMax;
+        const uint32_t now_s = pp_now_sec();
+        const uint32_t rem = ab_pp_feed_all_remaining(now_s, s_feed_all_at);
+        char msg[72];
+        if (rem > 0) {
+            const uint32_t mins = (rem + 59u) / 60u;
+            snprintf(msg, sizeof(msg), (language() == LANG_EN) ? "Wait %u min" : "Espera %u min", (unsigned)mins);
+            ab_sfx_play(AB_SFX_ERROR);
+            ab_wui_patio_feed_fx(0, msg);
+            return;
+        }
+        const ab_pp_feed_all_result_t r = ab_pp_feed_all(s_care, s_care_prog, n, &s_feed_all_at, now_s);
+        if (r.fed > 0) {
+            s_care_dirty_mask |= r.fed_mask;
+            sys::ext_set_int("pp_all_at", (int32_t)s_feed_all_at);
+            ab_sfx_play(AB_SFX_CONFIRM);
+            if (r.asleep > 0) {
+                if ((language() == LANG_EN)) { snprintf(msg, sizeof(msg), "%d fed · %d full · %d sleep", r.fed, r.full, r.asleep); }
+                else { snprintf(msg, sizeof(msg), "%d comieron · %d llenos · %d dorm.", r.fed, r.full, r.asleep); }
+            } else if (r.full > 0) {
+                if ((language() == LANG_EN)) { snprintf(msg, sizeof(msg), "%d fed · %d full", r.fed, r.full); }
+                else { snprintf(msg, sizeof(msg), "%d comieron · %d llenos", r.fed, r.full); }
+            } else {
+                if ((language() == LANG_EN)) { snprintf(msg, sizeof(msg), "%d pets fed!", r.fed); }
+                else { snprintf(msg, sizeof(msg), "¡%d comieron!", r.fed); }
+            }
+        } else {
+            ab_sfx_play(AB_SFX_TICK);
+            snprintf(msg, sizeof(msg), (language() == LANG_EN) ? "All full or sleeping" : "Todos llenos o dormidos");
+        }
+        ESP_UTILS_LOGI("AbWorld feed_all: fed=%d full=%d asleep=%d xp=%u", r.fed, r.full, r.asleep, (unsigned)r.xp_total);
+        ab_wui_patio_feed_fx(r.fed_mask, msg);
+        return;
+    }
+    case AB_WUI_ACT_FEED: case AB_WUI_ACT_PLAY: case AB_WUI_ACT_NAP: case AB_WUI_ACT_CARESS: case AB_WUI_ACT_TIDY: {
         ab_pokepet_t *c = s_level == OFFICE ? care_of(s_idx_ag) : (s_level == POKEPET ? &s_pp : nullptr);
+        ab_pp_progress_t *pr = s_level == OFFICE ? prog_of(s_idx_ag) : nullptr;
         if (!c) { ab_sfx_play(AB_SFX_APPROVE); return; }
         bool ok = false;
-        if (a == AB_WUI_ACT_FEED) { ok = ab_pp_feed(c); ab_sfx_play(ok ? AB_SFX_CONFIRM : AB_SFX_ERROR); }
-        else if (a == AB_WUI_ACT_PLAY) { ok = ab_pp_play(c); ab_sfx_play(ok ? AB_SFX_APPROVE : AB_SFX_ERROR); }
-        else if (a == AB_WUI_ACT_NAP) { ok = ab_pp_nap(c, !c->asleep); ab_sfx_play(ok ? AB_SFX_TICK : AB_SFX_ERROR); }
-        else { ok = ab_pp_caress(c); if (ok) { ab_sfx_play(AB_SFX_APPROVE); } }
+        if (a == AB_WUI_ACT_FEED) {
+            ok = ab_pp_feed(c); ab_sfx_play(ok ? AB_SFX_CONFIRM : AB_SFX_ERROR);
+            if (ok) { ab_wui_trigger_eat(); if (pr) { ab_pp_xp_add(pr, AB_PP_XP_FEED); } }
+        } else if (a == AB_WUI_ACT_PLAY) {
+            ok = ab_pp_play(c); ab_sfx_play(ok ? AB_SFX_APPROVE : AB_SFX_ERROR);
+            if (ok && pr) { ab_pp_xp_add(pr, AB_PP_XP_PLAY); }
+        } else if (a == AB_WUI_ACT_NAP) {
+            ok = ab_pp_nap(c, !c->asleep); ab_sfx_play(ok ? AB_SFX_TICK : AB_SFX_ERROR);
+        } else if (a == AB_WUI_ACT_TIDY) {
+            ok = ab_pp_tidy(c); ab_sfx_play(ok ? AB_SFX_CONFIRM : AB_SFX_ERROR);
+            if (ok && pr) { ab_pp_xp_add(pr, AB_PP_XP_ORDER); }
+        } else {
+            ok = ab_pp_caress(c);
+            if (ok) { ab_sfx_play(AB_SFX_APPROVE); if (pr) { ab_pp_xp_caress(pr, lv_tick_get()); } }
+        }
+        if (ok && s_level == OFFICE && s_idx_ag >= 0 && s_idx_ag < 32) { s_care_dirty_mask |= (1u << (unsigned)s_idx_ag); }
         ESP_UTILS_LOGI("AbWorld care %d act %d -> %s (food %d mood %d energy %d order %d%s)", s_level == OFFICE ? s_idx_ag : -1, (int)a,
                        ok ? "ok" : "refused", ab_pp_pct(c->food), ab_pp_pct(c->mood), ab_pp_pct(c->energy), ab_pp_pct(c->order), c->asleep ? " asleep" : "");
         if (s_level == OFFICE) { care_refresh(); } else { pp_refresh(); }
@@ -773,6 +874,8 @@ void open()
     case A_HUB: open_hub(); break;
     case A_PATIO: s_world_back = s_level; s_level = PATIO; ab_sfx_play(AB_SFX_CATEGORY); paint(); break;
     case A_DICE: dice::open(); break;
+    case A_ECHO: game::open_echo(); break;
+    case A_SPINNER: game::open_spinner(); break;
     case A_MANDO: mando::open(); break;
     case A_POKEPET: s_world_back = s_level; s_level = POKEPET; ab_sfx_play(AB_SFX_APP_GAMES); paint(); break;
     case A_DESK: {
@@ -969,6 +1072,7 @@ static void poll_cb(lv_timer_t *)
             for (int i = 0; s_care_ready && i < kCareMax && i < ab_pets_count(); i++) { ab_pp_tick(&s_care[i], el, lock::locked(), hr); }
             if (s_vis && s_level == POKEPET) { pp_refresh(); }
             if (s_vis && s_level == OFFICE) { care_refresh(); }
+            care_flush_one();
             if (lv_tick_diff(now, s_pp_saved_at) >= 600000) {
                 pp_save();
                 for (int i = 0; s_care_ready && i < kCareMax && i < ab_pets_count(); i++) { care_save(i); }

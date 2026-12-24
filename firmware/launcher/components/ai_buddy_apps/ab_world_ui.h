@@ -14,6 +14,7 @@ typedef enum {
     AB_WUI_ACT_STATS, AB_WUI_ACT_AGENT, AB_WUI_ACT_TALK, AB_WUI_ACT_APPROVE, AB_WUI_ACT_CARESS, AB_WUI_ACT_FEED,
     AB_WUI_ACT_DM, AB_WUI_ACT_PREV, AB_WUI_ACT_NEXT,   /* 0.6.0-b: office edge arrows */
     AB_WUI_ACT_PLAY, AB_WUI_ACT_NAP,    /* 0.6.0-d: PokePET ball / moon */
+    AB_WUI_ACT_TIDY, AB_WUI_ACT_FEED_ALL, /* 0.8.8: PokePET v2 Order (Ordenar) & Patio Feed All */
 } ab_wui_act_t;
 
 void ab_wui_init(lv_obj_t *parent);            /* full-screen layer, hidden; create it last so it covers the ring */
@@ -49,6 +50,10 @@ void ab_wui_office_stats_toggle(void);
 /* 0.6.0-e: the office's own pet care (bars Comida, Ánimo, Energía, Orden from pp; status in the sub pill; bowl, ball and
  * moon in the room). Call after ab_wui_show_office and after every action / tick. */
 void ab_wui_office_care(ab_pokepet_t *pp, const char *status);
+/* 0.8.8: PokePET v2 level/XP display, eating animation, and Patio collective feed FX/toast. */
+void ab_wui_office_prog(uint32_t level, uint32_t xp_in_level);
+void ab_wui_trigger_eat(void);
+void ab_wui_patio_feed_fx(uint32_t fed_mask, const char *summary);
 int ab_wui_door_count(void);                   /* doors on the patio (16) */
 void ab_wui_office_slide(int d);              /* 0.6.0-b: quick ease-out slide after switching office, d = +1 next, -1 prev */
 

@@ -73,7 +73,7 @@ bool ab_pet_key_rgb(const ab_pet_t *p, char k, uint32_t *rgb)
     return ok;
 }
 
-bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
+bool ab_pet_render_ex(int idx, ab_pet_expr_t ex, int scale, int max_px, lv_image_dsc_t *dst)
 {
     const ab_pet_t *p = ab_pet(idx);
     if (!p || scale < 1) { return false; }
@@ -104,7 +104,7 @@ bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
         return true;
     }
     for (int gy = 0; gy < AB_PET_N; gy++) {
-        const char *row = p->rows[gy];
+        const char *row = ab_pet_row(p, ex, gy);
         for (int gx = 0; gx < AB_PET_N && row && row[gx]; gx++) {
             bool ok; const uint32_t col = key_rgb(p, row[gx], &ok);
             if (!ok) { continue; }
@@ -115,4 +115,9 @@ bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
         }
     }
     return true;
+}
+
+bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
+{
+    return ab_pet_render_ex(idx, AB_PEX_REST, scale, max_px, dst);
 }
