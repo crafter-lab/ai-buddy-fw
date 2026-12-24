@@ -5,33 +5,70 @@ use std::path::Path;
 use std::time::Duration;
 use tauri::{ipc::Response, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
-const PATIO: &str = "https://ai-buddy-patio.lovable.app";
+pub const PATIO: &str = "https://ai-buddy-patio.lovable.app";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-#[tauri::command]
-pub async fn open_patio(app: AppHandle) -> Result<(), String> {
+use crate::windows;
+use tauri::Url;
+
+#[derive(Debug, PartialEq)]
+enum Destination {
+    Patio,
+    Browser,
+    Deny,
+}
+
+fn destination(url: &Url) -> Destination {
+    if url.scheme() != "https" {
+        return Destination::Deny;
+    }
+    let host = url.host_str().unwrap_or_default();
+    if url.port().is_none()
+        && (url.origin().ascii_serialization() == PATIO
+            || host.ends_with(".supabase.co")
+            || host == "accounts.google.com")
+    {
+        Destination::Patio
+    } else {
+        Destination::Browser
+    }
+}
+
+fn route(app: &AppHandle, url: &Url, popup: bool) -> bool {
+    let result = match destination(url) {
+        Destination::Patio if !popup => return true,
+        Destination::Patio => app
+            .get_webview_window("patio")
+            .ok_or_else(|| "Patio window unavailable.".to_string())
+            .and_then(|w| w.navigate(url.clone()).map_err(|e| e.to_string())),
+        Destination::Browser => windows::open_external(url.to_string()),
+        Destination::Deny => Err("Patio blocked a non-HTTPS link.".into()),
+    };
+    if let Err(e) = result {
+        windows::report(app, e)
+    }
+    false
+}
+
+pub fn navigate(app: &AppHandle, path: &str) -> Result<(), String> {
+    let url = Url::parse(&format!("{PATIO}{path}")).map_err(|e| e.to_string())?;
     if let Some(window) = app.get_webview_window("patio") {
-        window
+        return window
             .unminimize()
             .and_then(|_| window.set_focus())
-            .map_err(|e| e.to_string())?;
-        return Ok(());
+            .and_then(|_| window.navigate(url))
+            .map_err(|e| e.to_string());
     }
-    let url = PATIO.parse().expect("valid Patio URL");
-    // Persistent storage keeps the owner Google session between launches, so the
-    // DM chats stay signed in. Popups (window.open / target=_blank) are not
-    // created as separate windows; https popups load in the Patio window itself.
-    let popup_app = app.clone();
-    WebviewWindowBuilder::new(&app, "patio", WebviewUrl::External(url))
+    let nav = app.clone();
+    let popup = app.clone();
+    // Use the default persistent webview data store across launches.
+    WebviewWindowBuilder::new(app, "patio", WebviewUrl::External(url))
         .title("AI Patio")
-        .inner_size(1024.0, 760.0)
-        .on_navigation(|url| url.scheme() == "https")
-        .on_new_window(move |url, _features| {
-            if url.scheme() == "https" {
-                if let Some(window) = popup_app.get_webview_window("patio") {
-                    let _ = window.navigate(url);
-                }
-            }
+        .inner_size(1080., 760.)
+        .min_inner_size(1024., 640.)
+        .on_navigation(move |url| route(&nav, url, false))
+        .on_new_window(move |url, _| {
+            route(&popup, &url, true);
             tauri::webview::NewWindowResponse::Deny
         })
         .initialization_script(include_str!("patio-bridge.js"))
@@ -40,9 +77,23 @@ pub async fn open_patio(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn open_patio_browser() -> Result<(), String> {
-    open::that(PATIO).map_err(|_| "Could not open the system browser.".into())
+#[test]
+fn navigation_policy() {
+    use Destination::*;
+    for (url, expected) in [
+        (PATIO, Patio),
+        ("https://accounts.google.com/o/oauth2", Patio),
+        ("https://project.supabase.co/auth", Patio),
+        ("https://ai-buddy-patio.lovable.app:8443", Browser),
+        ("https://accounts.google.com.example.org", Browser),
+        ("https://supabase.co.example.org", Browser),
+        ("https://example.org", Browser),
+        ("http://accounts.google.com", Deny),
+        ("file:///tmp/test", Deny),
+        ("javascript:void(0)", Deny),
+    ] {
+        assert_eq!(destination(&Url::parse(url).unwrap()), expected, "{url}")
+    }
 }
 
 // Native callers supply a single flat identifier. Generate the web route's

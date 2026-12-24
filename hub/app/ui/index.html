@@ -1,109 +1,100 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Buddy Hub</title>
-<link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Buddy Hub</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
 </head>
 <body>
-<div class="app">
-  <nav class="side" aria-label="Secciones">
-    <div class="search">Buscar</div>
-    <button class="nav" data-v="estado" aria-current="page"><span class="chip">◉</span>Estado</button>
-    <button class="nav" data-v="emparejar"><span class="chip">⌁</span>Emparejar aparato</button>
-    <button class="nav" data-v="modulos"><span class="chip">▦</span>Módulos</button>
-    <button class="nav" data-v="mando"><span class="chip">✛</span>Mando HY300</button>
-    <h6>Hub</h6>
-    <button class="nav" data-v="patio"><span class="chip">⌂</span>Patio</button>
-    <button class="nav" data-v="ajustes"><span class="chip">⚙</span>Ajustes</button>
-    <div class="foot">AI Buddy Hub · <span id="ver">0.6.0-dev</span><br><span id="foot-link">Sin enlace</span></div>
-  </nav>
-  <main class="main">
-    <header class="titlebar"><h1 id="title">AI Buddy Hub · Mac</h1><span class="pill" id="pill"><i class="dot" id="pill-dot"></i><span id="pill-t">Sin enlace</span></span></header>
-
-    <section class="view on" id="v-estado">
-      <div class="group-t">Enlace con el aparato</div>
+  <aside>
+    <div class="drag" data-tauri-drag-region></div>
+    <strong class="brand">AI Buddy Hub</strong>
+    <nav aria-label="Hub">
+      <button data-action="overview" aria-current="page">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 10h18M10 10v11"/></svg>Overview
+      </button>
+      <button data-action="device">
+        <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M9 9v2m6-2v2m-5 5h4"/></svg>Device
+      </button>
+      <div class="divider"></div>
+      <button data-action="open_feed">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 14h6"/></svg>Feed
+      </button>
+      <button data-action="open_patio">
+        <svg viewBox="0 0 24 24"><path d="M12 21v-8M12 16C4 16 3 11 3 7c6 0 9 3 9 9Zm0-4c0-6 4-9 9-9 0 6-3 9-9 9Z"/></svg>Patio
+      </button>
+      <button data-action="open_dms">
+        <svg viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/><path d="M8 11h8"/></svg>Messages
+      </button>
+      <div class="divider"></div>
+      <button data-action="settings">
+        <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings
+      </button>
+    </nav>
+  </aside>
+  <main>
+    <header data-tauri-drag-region>
+      <h1 id="title">Overview</h1>
+      <span id="status" role="status">Checking link</span>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <section id="overview">
+      <div class="card hero">
+        <svg viewBox="0 0 96 88" aria-hidden="true">
+          <rect x="17" y="10" width="66" height="70" rx="16" fill="currentColor"/>
+          <rect x="12" y="6" width="66" height="70" rx="16" fill="var(--accent-soft)"/>
+          <rect x="19" y="14" width="52" height="40" rx="10" fill="var(--accent)"/>
+          <path d="M33 32v-4h4v4h4v4h8v-4h4v-4h4v16H33Z" stroke="none" fill="var(--surface)"/>
+          <path d="M40 38v2m10-2v2" stroke="var(--accent)"/>
+          <path d="M24 65h12m-6-6v12"/><circle cx="60" cy="64" r="4"/>
+        </svg>
+        <div><h2>Device simulator</h2><p id="summary">Reading simulator status…</p></div>
+        <button class="primary" data-action="connect_sim">Connect simulator</button>
+        <button data-action="device" id="manage" hidden>Manage device</button>
+      </div>
+      <h3>Link details</h3>
       <div class="card">
-        <div class="row"><span class="lbl"><i class="dot" id="d-link"></i><span id="t-link">Sin enlace</span></span><span class="val" id="t-lat">Simulador 127.0.0.1:7421</span></div>
-        <div class="row"><span class="lbl">Batería del aparato · <span id="t-bat" style="color:var(--accent)">—</span></span><span class="bar"><i id="b-bat" style="width:0"></i></span></div>
-        <div class="row"><span class="lbl"><i class="dot" id="d-pair"></i><span id="t-pair">Sin emparejar</span></span><span class="val" id="t-peer">—</span></div>
-        <div class="row"><span class="lbl">Capa de contexto (#73)</span><span class="val">En pausa · Ej.</span></div>
+        <div class="row">Transport<span>Simulator TCP 127.0.0.1:7421</span></div>
+        <div class="row">Pairing<span data-pairing></span></div>
+        <div class="row">Session<span id="session"></span></div>
+        <div class="row" id="battery" hidden>Battery<span></span></div>
       </div>
-      <div class="btns"><button class="btn primary" id="b-connect">Conectar</button><button class="btn" id="b-hello">Reconectar</button></div>
-      <p class="note">El Hub solo consulta: ninguna acción externa corre sin un «Permitir» tocado en el aparato. Datos marcados Ej. son de ejemplo.</p>
+      <h3>Direct message</h3>
+      <form class="card row">
+        <label for="agent">Agent ID</label>
+        <input id="agent" name="agent" required pattern="[a-z0-9_]{1,64}" maxlength="64" autocapitalize="off" spellcheck="false" title="Use lowercase letters, numbers or underscores.">
+        <button>Open conversation</button>
+      </form>
     </section>
-
-    <section class="view" id="v-emparejar">
-      <div class="seg" role="group"><button aria-pressed="true">Giro a números (SAS)</button><button aria-pressed="false" disabled title="Fase 2.0-b">Alternativa · Código QR</button></div>
-      <div class="card pair">
-        <div>
-          <div class="cap">Gira el aparato a estos 3 números y toca</div>
-          <div class="sas idle" id="sas"><span>––</span><span>––</span><span>––</span></div>
-          <div class="ex" id="sas-hint">Pulsa Emparejar con el aparato en Desktop › Emparejar</div>
-          <p class="note">Si los números coinciden en el Mac y en el aparato, nadie está en medio. Un número equivocado cancela el intento y la clave anterior sigue igual.</p>
-        </div>
-        <svg class="qr" viewBox="0 0 29 29" aria-label="QR de ejemplo" id="qr"></svg>
-      </div>
-      <div class="steps"><div class="step" id="st1">1. Enlace</div><div class="step" id="st2">2. SAS</div><div class="step" id="st3">3. Llavero OK</div></div>
-      <div class="btns"><button class="btn primary" id="b-pair">Emparejar</button><button class="btn" id="b-unpair">Olvidar aparato</button></div>
-    </section>
-
-    <section class="view" id="v-modulos">
-      <div class="group-t">Módulos del Hub · interruptores locales</div>
-      <div class="card" id="mods"></div>
-    </section>
-
-    <section class="view" id="v-mando">
-      <div class="group-t">Mando del proyector (BLE HID desde el aparato) · vista previa</div>
-      <div class="remote">
-        <div>
-          <div class="dpad">
-            <button class="u" data-k="up" aria-label="Arriba">▲</button><button class="l" data-k="left" aria-label="Izquierda">◀</button>
-            <button class="ok" data-k="ok">OK</button>
-            <button class="r" data-k="right" aria-label="Derecha">▶</button><button class="d" data-k="down" aria-label="Abajo">▼</button>
-          </div>
-          <div class="keys"><button class="btn" data-k="back">Atrás</button><button class="btn" data-k="home">Inicio</button><button class="btn" data-k="menu">Menú</button>
-            <button class="btn" data-k="vol_down">Vol −</button><button class="btn" data-k="mute">Silencio</button><button class="btn" data-k="vol_up">Vol +</button></div>
-        </div>
-        <div>
-          <div class="card">
-            <div class="row"><span class="lbl">Proyector</span><span class="val">HY300 · Ej.</span></div>
-            <div class="row"><span class="lbl">Vía</span><span class="val">BLE HID (teclado + consumo + ratón)</span></div>
-            <div class="row"><span class="lbl">Encender</span><span class="val">Solo IR (módulo externo opcional)</span></div>
-          </div>
-          <div class="group-t">Eventos del aparato</div>
-          <div class="card log" id="log"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="view" id="v-patio">
-      <div class="group-t">AI Patio</div>
-      <div class="btns">
-        <button class="btn primary" id="b-patio">Abrir Patio</button>
-        <button class="btn" id="b-patio-browser">Abrir en el navegador</button>
-      </div>
-      <p class="note">Si Google bloquea el inicio de sesión en el Hub, abre el Patio en el navegador y continúa allí.</p>
-    </section>
-
-    <section class="view" id="v-ajustes">
-      <div class="group-t">Aparato</div>
+    <section id="device" hidden>
       <div class="card">
-        <div class="row"><span class="lbl">Transporte<span class="sub">BLE NUS en el aparato real; TCP local con el simulador</span></span><span class="val">Simulador</span></div>
-        <div class="row"><span class="lbl">Reconectar solo<span class="sub">tras caída, cada 5 s</span></span><input type="checkbox" class="sw" checked></div>
-        <div class="row"><span class="lbl">Avisar con batería baja<span class="sub">bajo 20 %</span></span><input type="checkbox" class="sw" checked></div>
+        <div class="row"><div><h2>Simulator</h2><p>Simulator TCP 127.0.0.1:7421</p></div><button class="primary" data-action="connect_sim">Connect simulator</button><span id="connected" hidden>Connected</span></div>
+        <div class="row"><div>Pairing<p data-pairing></p></div><button data-action="pair">Pair</button><button data-action="unpair">Unpair</button></div>
+        <div class="row"><div>Session<p>Send a new hello to the paired simulator.</p></div><button data-action="hello">Reconnect</button></div>
       </div>
-      <div class="group-t">Privacidad</div>
+      <div class="card code" hidden>
+        <h2>Pairing code</h2><output id="sas"></output>
+        <p>Enter these three numbers in the simulator to confirm pairing.</p>
+      </div>
+    </section>
+    <section id="settings" hidden>
+      <h3>Modules</h3>
       <div class="card">
-        <div class="row"><span class="lbl">Audio solo en este Mac</span><input type="checkbox" class="sw" checked></div>
-        <div class="row"><span class="lbl">Enviar títulos al aparato<span class="sub">nunca contenido de ventanas</span></span><input type="checkbox" class="sw"></div>
+        <div class="row">Simulator link<span>TCP</span></div>
+        <div class="row">Patio window<button data-action="open_patio_browser">Open in browser</button></div>
+        <div class="row">Private art cache<span>App data folder</span></div>
+      </div>
+      <h3 id="diagnostics" tabindex="-1">Diagnostics (simulator)</h3>
+      <div class="card">
+        <div class="row">Simulator TCP 127.0.0.1:7421<button data-action="connect_sim">Connect simulator</button><span id="transport"></span></div>
+        <div class="row">Pairing store<span id="path"></span></div>
+        <div class="row">Last link event<span id="last">None this session</span></div>
+        <div class="log">Protocol log<pre id="log">Waiting for link events.</pre></div>
       </div>
     </section>
   </main>
-</div>
-<div class="toast" id="toast"></div>
-<script src="app.js"></script>
 </body>
 </html>

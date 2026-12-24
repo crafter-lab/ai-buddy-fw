@@ -1,6 +1,12 @@
-//! AI Buddy Hub core: owns the hub link (Mac role) and one transport.
-//! Transport today: TCP to the device simulator on 127.0.0.1 (`hub/sim`). Next: BLE NUS (#29) and the LAN socket (#23),
-//! both carrying the same lines. The pairing key stays in this process (Keychain in 2.0-b); it never reaches the UI.
+//! Simulator transport and link state. Only protocol events reach the Hub UI.
+mod windows;
+#[cfg(target_os = "macos")]
+mod platform {
+    pub mod macos {
+        pub mod menu;
+        pub mod tray;
+    }
+}
 mod patio;
 
 use ab_link::{os_rng, Event, Link, Pairing, Role};
@@ -11,14 +17,17 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 struct Hub {
-    link: Mutex<Link>,
-    conn: Mutex<Option<TcpStream>>,
+    link: Link,
+    conn: Option<TcpStream>,
+    generation: u64,
 }
-type HubState = Arc<Hub>;
+type HubState = Arc<Mutex<Hub>>;
 
 fn store_path(app: &AppHandle) -> Option<std::path::PathBuf> {
-    // 2.0-a: test-only store for the simulator pairing, in the app data dir. 2.0-b moves real device keys to the Keychain.
-    app.path().app_data_dir().ok().map(|d| d.join("sim-pairing.txt"))
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("sim-pairing.txt"))
 }
 fn load_pairing(app: &AppHandle) -> Option<Pairing> {
     let s = std::fs::read_to_string(store_path(app)?).ok()?;
@@ -29,7 +38,11 @@ fn load_pairing(app: &AppHandle) -> Option<Pairing> {
     for i in 0..32 {
         key[i] = u8::from_str_radix(k.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
-    Some(Pairing { peer_id, peer_name: "AI Buddy".into(), key })
+    Some(Pairing {
+        peer_id,
+        peer_name: "AI Buddy".into(),
+        key,
+    })
 }
 fn save_pairing(app: &AppHandle, p: &Option<Pairing>) {
     let Some(path) = store_path(app) else { return };
@@ -44,121 +57,257 @@ fn save_pairing(app: &AppHandle, p: &Option<Pairing>) {
     }
 }
 
-/// Sends queued lines and turns link events into UI events. Never forwards keys or raw lines.
-fn pump(app: &AppHandle, hub: &Hub) {
-    let (out, events, pairing) = {
-        let mut l = hub.link.lock().unwrap();
-        (l.take_out(), l.take_events(), l.pairing.clone())
-    };
-    if let Some(s) = hub.conn.lock().unwrap().as_mut() {
-        for l in out {
-            let _ = s.write_all(format!("{l}\n").as_bytes());
-        }
+fn emit(app: &AppHandle, event: serde_json::Value) {
+    let _ = app.emit_to("main", "link", event);
+}
+fn connection(app: &AppHandle, on: bool) {
+    emit(app, json!({"kind":"conn","on":on}));
+    #[cfg(target_os = "macos")]
+    platform::macos::tray::connected(app, on);
+}
+impl Hub {
+    fn current(&self, generation: u64) -> bool {
+        self.generation == generation && self.conn.is_some()
     }
-    for e in events {
-        let p = match e {
-            Event::PairSas(s) => json!({"kind": "sas", "sas": s}),
+    fn disconnect(&mut self) {
+        if let Some(socket) = self.conn.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        self.link.disconnected();
+    }
+    fn flush_lines(&mut self) -> std::io::Result<()> {
+        for line in self.link.take_out() {
+            let socket = self.conn.as_mut().ok_or(std::io::ErrorKind::NotConnected)?;
+            socket.write_all(format!("{line}\n").as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
+// Serialize protocol transitions, writes and notifications for a single generation.
+fn pump(app: &AppHandle, hub: &mut Hub) -> Result<(), String> {
+    for e in hub.link.take_events() {
+        let event = match e {
+            Event::PairSas(s) => json!({"kind":"sas","sas":s}),
             Event::Paired => {
-                save_pairing(app, &pairing);
-                let _ = app.emit("link", json!({"kind": "pairing", "paired": true, "peer": pairing.as_ref().map(|p| p.peer_name.clone())}));
-                // start a session right away
-                hub.link.lock().unwrap().mac_hello();
-                json!({"kind": "paired"})
+                save_pairing(app, &hub.link.pairing);
+                hub.link.mac_hello();
+                json!({"kind":"pairing","paired":true})
             }
-            Event::PairFailed => json!({"kind": "pair_failed"}),
-            Event::SessionUp => json!({"kind": "session", "up": true}),
-            Event::NotPaired => json!({"kind": "session", "up": false, "why": "not_paired"}),
-            Event::AuthFailed => json!({"kind": "session", "up": false, "why": "auth"}),
-            Event::Msg { ty, kv } => json!({"kind": "msg", "ty": ty, "kv": kv}),
+            Event::PairFailed => json!({"kind":"pair_failed"}),
+            Event::SessionUp => json!({"kind":"session","up":true}),
+            Event::NotPaired => json!({"kind":"session","up":false,"why":"not paired"}),
+            Event::AuthFailed => json!({"kind":"session","up":false,"why":"authentication failed"}),
+            Event::Msg { ty, kv } => json!({"kind":"msg","ty":ty,"kv":kv}),
         };
-        let _ = app.emit("link", p);
+        emit(app, event);
     }
-    // a hello queued above still has to go out
-    let more = hub.link.lock().unwrap().take_out();
-    if let Some(s) = hub.conn.lock().unwrap().as_mut() {
-        for l in more {
-            let _ = s.write_all(format!("{l}\n").as_bytes());
-        }
-    }
+    hub.flush_lines().map_err(|e| {
+        hub.disconnect();
+        connection(app, false);
+        format!("Simulator write failed: {e}. Reconnect to continue.")
+    })
+}
+
+#[tauri::command]
+fn hub_status(app: AppHandle, hub: State<HubState>) -> serde_json::Value {
+    let h = hub.lock().unwrap();
+    json!({"connected":h.conn.is_some(),"paired":h.link.pairing.is_some(),"up":h.link.session_up(),"path":store_path(&app)})
 }
 
 #[tauri::command]
 fn connect_sim(app: AppHandle, hub: State<HubState>, port: u16) -> Result<(), String> {
-    let s = TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Simulador no disponible (arranca `ab-sim`)".to_string())?;
-    let _ = s.set_nodelay(true);
-    let r = s.try_clone().map_err(|e| e.to_string())?;
-    *hub.conn.lock().unwrap() = Some(s);
-    let paired = {
-        let mut l = hub.link.lock().unwrap();
-        l.disconnected();
-        if l.pairing.is_some() {
-            l.mac_hello();
-        }
-        l.pairing.as_ref().map(|p| p.peer_name.clone())
+    let socket = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|_| "Simulator unavailable. Start ab-sim and try again.")?;
+    socket
+        .set_write_timeout(Some(std::time::Duration::from_secs(3)))
+        .map_err(|e| e.to_string())?;
+    let _ = socket.set_nodelay(true);
+    let reader = socket.try_clone().map_err(|e| e.to_string())?;
+    let generation = {
+        let mut h = hub.lock().unwrap();
+        h.disconnect();
+        h.generation += 1;
+        h.conn = Some(socket);
+        connection(&app, true);
+        h.link.mac_hello();
+        pump(&app, &mut h)?;
+        h.generation
     };
-    let _ = app.emit("link", json!({"kind": "conn", "on": true}));
-    let _ = app.emit("link", json!({"kind": "pairing", "paired": paired.is_some(), "peer": paired}));
-    pump(&app, &hub);
-    let hub2 = Arc::clone(&hub);
-    let app2 = app.clone();
+    let state = Arc::clone(&hub);
     std::thread::spawn(move || {
-        for line in BufReader::new(r).lines() {
+        for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
-            hub2.link.lock().unwrap().feed(format!("{line}\n").as_bytes());
-            pump(&app2, &hub2);
+            let mut h = state.lock().unwrap();
+            if !h.current(generation) {
+                return;
+            }
+            h.link.feed(format!("{line}\n").as_bytes());
+            if let Err(e) = pump(&app, &mut h) {
+                drop(h);
+                windows::report(&app, e);
+                return;
+            }
         }
-        hub2.link.lock().unwrap().disconnected();
-        *hub2.conn.lock().unwrap() = None;
-        let _ = app2.emit("link", json!({"kind": "conn", "on": false}));
+        let mut h = state.lock().unwrap();
+        if h.current(generation) {
+            h.disconnect();
+            connection(&app, false);
+        }
     });
     Ok(())
 }
-
 #[tauri::command]
 fn pair(app: AppHandle, hub: State<HubState>) -> Result<(), String> {
-    if hub.conn.lock().unwrap().is_none() {
-        return Err("Primero conecta con el aparato".into());
+    let mut h = hub.lock().unwrap();
+    if h.conn.is_none() {
+        return Err("Connect the simulator first.".into());
     }
-    hub.link.lock().unwrap().mac_pair();
-    pump(&app, &hub);
-    Ok(())
+    h.link.mac_pair();
+    emit(&app, json!({"kind":"session","up":false,"why":"pairing"}));
+    pump(&app, &mut h)
 }
-
 #[tauri::command]
 fn hello(app: AppHandle, hub: State<HubState>) -> Result<(), String> {
-    hub.link.lock().unwrap().mac_hello();
-    pump(&app, &hub);
-    Ok(())
+    let mut h = hub.lock().unwrap();
+    if h.conn.is_none() {
+        return Err("Connect the simulator first.".into());
+    }
+    if h.link.pairing.is_none() {
+        return Err("Pair the simulator first.".into());
+    }
+    h.link.mac_hello();
+    emit(
+        &app,
+        json!({"kind":"session","up":false,"why":"reconnecting"}),
+    );
+    pump(&app, &mut h)
 }
-
 #[tauri::command]
 fn unpair(app: AppHandle, hub: State<HubState>) {
-    hub.link.lock().unwrap().unpair();
+    let mut h = hub.lock().unwrap();
+    h.link.unpair();
     save_pairing(&app, &None);
-    let _ = app.emit("link", json!({"kind": "pairing", "paired": false}));
+    emit(&app, json!({"kind":"pairing","paired":false}));
 }
-
 /// Remote preview: asks the device to send one HID action to the projector (the device holds the HID link, not the Mac).
 #[tauri::command]
 fn send_remote(app: AppHandle, hub: State<HubState>, key: String) -> Result<(), String> {
-    const KEYS: [&str; 12] = ["up", "down", "left", "right", "ok", "back", "home", "menu", "vol_up", "vol_down", "mute", "play_pause"];
+    const KEYS: [&str; 12] = [
+        "up",
+        "down",
+        "left",
+        "right",
+        "ok",
+        "back",
+        "home",
+        "menu",
+        "vol_up",
+        "vol_down",
+        "mute",
+        "play_pause",
+    ];
     if !KEYS.contains(&key.as_str()) {
-        return Err("tecla desconocida".into());
+        return Err("Unknown key".into());
     }
-    hub.link.lock().unwrap().send("rc", &[("k", &key)]).map_err(|e| e.to_string())?;
-    pump(&app, &hub);
+    let mut h = hub.lock().unwrap();
+    h.link
+        .send("rc", &[("k", &key)])
+        .map_err(|e| e.to_string())?;
+    pump(&app, &mut h)?;
     Ok(())
 }
 
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let pairing = load_pairing(app.handle());
-            let link = Link::new(Role::Mac, "hubmac01", "Mac (Hub)", env!("CARGO_PKG_VERSION"), pairing, os_rng());
-            app.manage(Arc::new(Hub { link: Mutex::new(link), conn: Mutex::new(None) }) as HubState);
+            let link = Link::new(
+                Role::Mac,
+                "hubmac01",
+                "Mac (Hub)",
+                env!("CARGO_PKG_VERSION"),
+                load_pairing(app.handle()),
+                os_rng(),
+            );
+            app.manage(Arc::new(Mutex::new(Hub {
+                link,
+                conn: None,
+                generation: 0,
+            })));
+            windows::setup(
+                app.get_webview_window("main")
+                    .expect("configured Hub window"),
+            )?;
+            #[cfg(target_os = "macos")]
+            {
+                platform::macos::menu::install(app.handle())?;
+                platform::macos::tray::install(app.handle())?;
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_sim, pair, hello, unpair, send_remote, patio::open_patio, patio::open_patio_browser, patio::cache_private_art])
-        .run(tauri::generate_context!())
-        .expect("error while running AI Buddy Hub");
+        .invoke_handler(tauri::generate_handler![
+            hub_status,
+            connect_sim,
+            pair,
+            hello,
+            unpair,
+            send_remote,
+            windows::open_feed,
+            windows::open_patio,
+            windows::open_dms,
+            windows::open_dm,
+            windows::open_patio_browser,
+            windows::open_external,
+            patio::cache_private_art
+        ])
+        .build(tauri::generate_context!())
+        .expect("error building AI Buddy Hub")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                windows::dispatch(_app, "hub")
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Shutdown, TcpListener};
+
+    fn connected() -> (Hub, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let peer = listener.accept().unwrap().0;
+        (
+            Hub {
+                link: Link::new(Role::Mac, "hubmac01", "Mac", "test", None, os_rng()),
+                conn: Some(stream),
+                generation: 2,
+            },
+            peer,
+        )
+    }
+
+    #[test]
+    fn stale_reader_cannot_own_replacement() {
+        let (mut hub, _peer) = connected();
+        assert!(!hub.current(1));
+        assert!(hub.current(2));
+        hub.disconnect();
+        assert!(!hub.current(2));
+    }
+
+    #[test]
+    fn failed_write_returns_error_and_discards_queued_lines() {
+        let (mut hub, _peer) = connected();
+        hub.conn
+            .as_ref()
+            .unwrap()
+            .shutdown(Shutdown::Write)
+            .unwrap();
+        hub.link.mac_pair();
+        assert!(hub.flush_lines().is_err());
+        assert!(hub.link.take_out().is_empty());
+    }
 }

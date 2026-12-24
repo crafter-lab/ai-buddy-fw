@@ -1,7 +1,7 @@
 [[permission]]
 identifier = "hub-controls"
-description = "Local hub controls and the two fixed Patio launch actions."
-commands.allow = ["connect_sim", "pair", "hello", "unpair", "send_remote", "open_patio", "open_patio_browser"]
+description = "Local hub controls and window actions."
+commands.allow = ["connect_sim", "pair", "hello", "unpair", "send_remote", "open_patio", "open_patio_browser", "open_feed", "open_dms", "open_dm", "open_external", "hub_status"]
 
 [[permission]]
 identifier = "cache-private-art"
