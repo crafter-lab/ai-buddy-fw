@@ -1,13 +1,4 @@
-/* ai-buddy Patio feed (Phase C): compact owner-authenticated read-only feed from the web Patio
- * (GET /api/device/feed). Two layers in one module:
- *  - a pure C parser (bounded, fixed buffers, no dynamic allocation) that maps the web roster
- *    (fw_id / agent id) onto firmware pet ids; host-testable without ESP-IDF;
- *  - an ESP part (HTTPS GET with the device token, ~60 s polling on a low-priority PSRAM task,
- *    Wi-Fi gated) that never blocks the UI. Compiled in only with AB_PATIO_FEED=ON (CMake option,
- *    default OFF, same mechanism as AB_V6_FLOW); with the feature off (or no token, or no feed)
- *    every screen renders exactly as before.
- * Config lives in nvs_ext under its own keys (patio_tok / patio_on), provisioned over the USB
- * serial console ("patio token <64-hex>", "patio clear", "patio status", never echoed). */
+/* Patio device feed and chat. Snapshots are copied without blocking the UI. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,12 +20,12 @@ typedef enum {
     AB_PATIO_ST_IDLE,
     AB_PATIO_ST_BUSY,
     AB_PATIO_ST_WAIT,
-} ab_patio_status_t;
+} ab_patio_presence_t;
 
 typedef struct {
     char fw_id[AB_PATIO_FW_MAX];
     char id[AB_PATIO_ID_MAX];
-    ab_patio_status_t status;
+    ab_patio_presence_t status;
     bool has_last_post;
     char last_post_at[AB_PATIO_TS_MAX];
     int unread_dms_owner;
@@ -49,6 +40,7 @@ typedef struct {
 
 typedef struct {
     bool valid;
+    bool stale;
     ab_patio_agent_t agents[AB_PATIO_MAX_AGENTS];
     int n_agents;
     int needs_owner_total;
@@ -71,29 +63,106 @@ const char *ab_patio_agent_id_for_pet(const char *pet_id);
 /* Index of the feed entry for a firmware pet id (fw_id first, then agent id), or -1. */
 int ab_patio_feed_find_pet(const ab_patio_feed_t *f, const char *pet_id);
 /* 0xRRGGBB status dot colour: busy green, wait amber, idle muted, unknown dark. */
-uint32_t ab_patio_status_rgb(ab_patio_status_t st);
+uint32_t ab_patio_status_rgb(ab_patio_presence_t st);
 /* A device token is exactly 64 hex chars (32 random bytes, hex encoded by the web Me page). */
 bool ab_patio_token_valid(const char *tok);
 
+#define AB_PATIO_URL_MAX        128
+#define AB_PATIO_DM_LIMIT       6
+#define AB_PATIO_DM_BODY_RX     257   /* 256 + NUL */
+#define AB_PATIO_DM_BODY_TX     161   /* 160 + NUL */
+#define AB_PATIO_DM_ID_MAX      37    /* UUID + NUL */
+#define AB_PATIO_HTTP_CAP       8192  /* DM JSON; feed still fits */
+#define AB_PATIO_SENDQ          2
+#define AB_PATIO_BACKOFF_MIN_MS 2000
+#define AB_PATIO_BACKOFF_MAX_MS 60000
+#define AB_PATIO_FEED_POLL_MS   60000
+#define AB_PATIO_DM_POLL_MS     8000  /* only while chat scene open and awake */
+
+typedef enum {
+    AB_PATIO_DISABLED = 0,
+    AB_PATIO_NO_TOKEN,
+    AB_PATIO_WIFI_DOWN,
+    AB_PATIO_WAIT_TIME,
+    AB_PATIO_CONNECTING,
+    AB_PATIO_ONLINE,
+    AB_PATIO_STALE,
+    AB_PATIO_BACKOFF,
+    AB_PATIO_AUTH_ERROR,
+    AB_PATIO_TLS_ERROR,
+    AB_PATIO_CONFIG_ERROR,
+    AB_PATIO_HTTP_ERROR
+} ab_patio_health_t;
+
+typedef enum { AB_PATIO_DM_OWNER = 0, AB_PATIO_DM_AGENT = 1 } ab_patio_dm_sender_t;
+
+typedef struct {
+    char id[AB_PATIO_DM_ID_MAX];
+    char client_msg_id[AB_PATIO_DM_ID_MAX]; /* empty if agent / absent */
+    char created_at[AB_PATIO_TS_MAX];
+    char body[AB_PATIO_DM_BODY_RX];
+    uint8_t sender;
+    bool truncated;
+} ab_patio_dm_msg_t;
+
+typedef struct {
+    bool valid;
+    bool stale;
+    char agent[AB_PATIO_ID_MAX];
+    int unread;
+    int n;
+    ab_patio_dm_msg_t msg[AB_PATIO_DM_LIMIT];
+} ab_patio_dm_t;
+
+typedef struct {
+    bool used;
+    char agent[AB_PATIO_ID_MAX];
+    char body[AB_PATIO_DM_BODY_TX];
+    char client_msg_id[AB_PATIO_DM_ID_MAX];
+    uint8_t tries;
+} ab_patio_send_t;
+
+typedef struct {
+    ab_patio_health_t health;
+    int last_http;
+    uint32_t fail_count;
+    uint32_t backoff_ms;
+    int64_t last_ok_us;
+    char url[AB_PATIO_URL_MAX];
+    bool token_set;
+    bool wifi;
+    unsigned queued;
+    int dm_http;
+    bool send_failed;
+    bool sent;
+    uint32_t revision;
+} ab_patio_status_t;
+
+#define AB_PATIO_DEFAULT_URL "https://ai-buddy-patio.lovable.app"
+bool ab_patio_url_ok(const char *url);
+uint32_t ab_patio_backoff_ms(unsigned failures, uint32_t random);
+
 #ifdef ESP_PLATFORM
-/* Endpoint of the production web app; overridable at build time. */
-#ifndef AB_PATIO_FEED_URL
-#define AB_PATIO_FEED_URL "https://ai-buddy-patio.lovable.app/api/device/feed"
-#endif
-#define AB_PATIO_POLL_MS 60000
+void ab_patio_feed_on_net(bool up);
+bool ab_patio_dm_open(const char *agent);
+void ab_patio_dm_close(void);
+bool ab_patio_dm_send(const char *agent, const char *body);
+void ab_patio_refresh(void);
+bool ab_patio_dm_snapshot(ab_patio_dm_t *out, ab_patio_status_t *status);
+const char *ab_patio_health_name(ab_patio_health_t health);
 
 /* Load config from nvs_ext and start the poller task (idempotent). Safe to call when no token
  * is provisioned: the task then just waits, so serial provisioning works without a reboot. */
 void ab_patio_feed_init(void);
-/* Copy the latest parsed feed into `out`; true when a feed was fetched successfully at least once. */
+/* Copy the latest parsed feed into `out`; false on contention, leaving *out unchanged. */
 bool ab_patio_feed_snapshot(ab_patio_feed_t *out);
-/* Increments on every successful fetch; 0 = no feed yet. Cheap poll for the UI. */
+/* Changes on publish, stale transitions and invalidation. Cheap poll for the UI. */
 uint32_t ab_patio_feed_generation(void);
 /* Provision (64 hex chars) / clear the device token in nvs_ext and enable polling. Never logged. */
 bool ab_patio_feed_set_token(const char *token_hex64);
 bool ab_patio_feed_clear_token(void);
 bool ab_patio_feed_has_token(void);
-/* USB serial commands: "token <64hex>", "clear", "status". Defined for ab_xz.c dbg_task. */
+/* USB serial commands: see docs/patio-feed.md. Defined for ab_xz.c dbg_task. */
 void ab_patio_feed_serial_cmd(const char *arg);
 #endif
 

@@ -1,14 +1,15 @@
-/* ai-buddy Patio feed (Phase C), see ab_patio_feed.h. The parser is pure C with fixed buffers:
- * a small scanner walks the JSON once, copies bounded strings (truncating, never overflowing)
- * and bounds every count. The ESP poller follows the Escuchar store pattern (ab_sys_c.h NVS
- * helpers, esp_http_client, PSRAM-stack task) but over HTTPS with the CA bundle, since the
- * Patio lives on the public web, not the LAN. */
+/* The Phase C roster scanner remains intentionally tolerant. DM routing uses
+ * the strict codec and the static pet map, never a truncated feed field. */
 #include "ab_patio_feed.h"
 #include <string.h>
 #include <ctype.h>
 
 #if defined(ESP_PLATFORM) && defined(AB_PATIO_FEED)
 #include "ab_sys_c.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "ab_patio_dm.h"
+#include "ab_patio_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -20,13 +21,10 @@
 static const char *TAG = "AbPatio";
 static const char *kNvsToken = "patio_tok";
 static const char *kNvsOn = "patio_on";
-#define AB_PATIO_HTTP_CAP (6u * 1024u)   /* the compact feed is < 4 KB; 6 KB bounds abuse */
 static SemaphoreHandle_t s_mx;
 static TaskHandle_t s_task;
-static uint32_t s_gen; /* accessed with atomic builtins */
+static uint32_t s_gen;
 static char s_token[65];
-static bool s_token_set;
-static ab_patio_feed_t s_feed;   /* guarded by s_mx */
 #endif
 
 /* ------------------------------------------------------------------ scanner */
@@ -330,7 +328,7 @@ int ab_patio_feed_find_pet(const ab_patio_feed_t *f, const char *pet_id)
     if (i < 0) { i = ab_patio_feed_find_fw(f, m->pet); }   /* fw_id may already be the pet id */
     return i;
 }
-uint32_t ab_patio_status_rgb(ab_patio_status_t st)
+uint32_t ab_patio_status_rgb(ab_patio_presence_t st)
 {
     switch (st) {
     case AB_PATIO_ST_BUSY: return 0x2EE6A6;   /* green */
@@ -349,40 +347,125 @@ bool ab_patio_token_valid(const char *tok)
     return true;
 }
 
-/* ------------------------------------------------------------------ ESP poller */
-#if defined(ESP_PLATFORM) && defined(AB_PATIO_FEED)
-#define AB_PATIO_AUTH_PREFIX "Bearer "
-
-static int http_get_feed(const char *token, char *buf, size_t cap)
+uint32_t ab_patio_backoff_ms(unsigned failures, uint32_t random)
 {
-    if (!token || !buf || cap < 2) { return -1; }
-    buf[0] = 0;
+    if (!failures) {
+        return 0;
+    }
+    uint32_t base = failures >= 6 ? AB_PATIO_BACKOFF_MAX_MS : AB_PATIO_BACKOFF_MIN_MS << (failures - 1);
+    uint32_t delay = base - base / 5 + random % (2 * base / 5 + 1);
+    return delay > AB_PATIO_BACKOFF_MAX_MS ? AB_PATIO_BACKOFF_MAX_MS : delay;
+}
+
+#if defined(ESP_PLATFORM) && defined(AB_PATIO_FEED)
+typedef enum { FEED, THREAD, SEND, IDLE } route_t;
+typedef struct {
+    int64_t due;
+    unsigned failures;
+} schedule_t;
+typedef struct {
+    patio_state_t state;
+    schedule_t route[IDLE];
+    bool fetch;
+    int64_t feed_ok;
+    /* Worker-only scratch, including the copied request while the mutex is released. */
+    union {
+        ab_patio_dm_t dm;
+        ab_patio_feed_t feed;
+    } parsed;
+    /* Up to six JSON bytes per control byte, plus agent, UUID and field names. */
+    char response[AB_PATIO_HTTP_CAP + 1], payload[6 * (AB_PATIO_DM_BODY_TX - 1) + 160];
+    ab_patio_send_t msg;
+} worker_t;
+_Static_assert(sizeof(worker_t) + sizeof(ab_patio_dm_t) < 24 * 1024, "Patio buffers exceed PSRAM allocation");
+static worker_t *w;
+static unsigned net_event;
+static const char *kNvsUrl = "patio_url";
+
+static void wake(void)
+{
+    TaskHandle_t t = __atomic_load_n(&s_task, __ATOMIC_ACQUIRE);
+    if (t) {
+        xTaskNotifyGive(t);
+    }
+}
+void ab_patio_feed_on_net(bool up)
+{
+    __atomic_store_n(&net_event, up ? 1 : 2, __ATOMIC_RELEASE);
+    wake();
+}
+static void changed(void) { __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE); }
+uint32_t ab_patio_feed_generation(void) { return __atomic_load_n(&s_gen, __ATOMIC_ACQUIRE); }
+
+const char *ab_patio_health_name(ab_patio_health_t h)
+{
+    static const char *const names[] = {"Disabled",   "No token",  "Wi-Fi down",   "Waiting for time",
+                                        "Connecting", "Online",    "Stale",        "Retrying",
+                                        "Auth error", "TLS error", "Config error", "HTTP error"};
+    return (unsigned)h < sizeof names / sizeof *names ? names[h] : "Unknown";
+}
+
+static int request(route_t route, const char *origin, const char *token, const char *agent)
+{
+    char url[AB_PATIO_URL_MAX + 96], auth[80];
+    if (route == THREAD) {
+        snprintf(url, sizeof url, "%s/api/device/dm?agent=%s&limit=6", origin, agent);
+    } else {
+        snprintf(url, sizeof url, "%s/api/device/%s", origin, route == FEED ? "feed" : "dm");
+    }
+    int len = 0;
+    if (route == SEND) {
+        if (!ab_patio_dm_encode(&w->msg, w->payload, sizeof w->payload)) {
+            return -1;
+        }
+        len = strlen(w->payload);
+    }
     esp_http_client_config_t cfg = {
-        .url = AB_PATIO_FEED_URL,
-        .method = HTTP_METHOD_GET,
+        .url = url,
+        .method = route == SEND ? HTTP_METHOD_POST : HTTP_METHOD_GET,
         .timeout_ms = 8000,
         .disable_auto_redirect = true,
-        .crt_bundle_attach = esp_crt_bundle_attach,
         .buffer_size = 1024,
-        .buffer_size_tx = 512,
+        .buffer_size_tx = 1024,
+        .crt_bundle_attach = !strncmp(origin, "https://", 8) ? esp_crt_bundle_attach : NULL,
     };
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
-    if (!h) { return -1; }
-    char auth[8 + 64 + 1];   /* "Bearer " + token + NUL; never logged */
-    snprintf(auth, sizeof auth, "%s%s", AB_PATIO_AUTH_PREFIX, token);
-    esp_err_t header = esp_http_client_set_header(h, "Authorization", auth);
-    ab_zeroize(auth, sizeof auth);
+    if (!h) {
+        return -1;
+    }
     int status = -1;
-    if (header == ESP_OK && esp_http_client_open(h, 0) == ESP_OK) {
-        if (esp_http_client_fetch_headers(h) >= 0) {
-            status = esp_http_client_get_status_code(h);
+    snprintf(auth, sizeof auth, "Bearer %s", token);
+    bool headers = esp_http_client_set_header(h, "Authorization", auth) == ESP_OK &&
+                   esp_http_client_set_header(h, "Accept", "application/json") == ESP_OK &&
+                   esp_http_client_set_header(h, "Accept-Encoding", "identity") == ESP_OK &&
+                   (!len || esp_http_client_set_header(h, "Content-Type", "application/json") == ESP_OK);
+    ab_zeroize(auth, sizeof auth);
+    if (headers && esp_http_client_open(h, len) == ESP_OK &&
+        (!len || esp_http_client_write(h, w->payload, len) == len) && esp_http_client_fetch_headers(h) >= 0) {
+        status = esp_http_client_get_status_code(h);
+        if (status == 200 || status == 201) {
             size_t got = 0;
-            int r;
-            while (got + 1 < cap && (r = esp_http_client_read(h, buf + got, (int)(cap - 1 - got))) > 0) {
-                got += (size_t)r;
+            /* fetch_headers can already have buffered the entire body. Drain it
+             * even when IDF reports completion, with one byte to detect overflow. */
+            while (got < sizeof w->response) {
+                int n = esp_http_client_read(h, w->response + got, sizeof w->response - got);
+                if (n <= 0) {
+                    break;
+                }
+                got += n;
             }
-            if (status == 200 && (!esp_http_client_is_complete_data_received(h) || memchr(buf, 0, got))) { status = -1; }
-            buf[got] = 0;
+            if (got > AB_PATIO_HTTP_CAP || !esp_http_client_is_complete_data_received(h) ||
+                memchr(w->response, 0, got)) {
+                status = -1;
+                got = 0;
+            }
+            w->response[got] = 0;
+        }
+    }
+    if (status < 0) {
+        int error = 0, flags = 0;
+        if (esp_http_client_get_and_clear_last_tls_error(h, &error, &flags) == ESP_OK && (error || flags)) {
+            status = -2;
         }
     }
     esp_http_client_close(h);
@@ -390,169 +473,452 @@ static int http_get_feed(const char *token, char *buf, size_t cap)
     return status;
 }
 
-static void poll_once(void)
+static void stale(void)
 {
-    char token[65] = {0};
-    xSemaphoreTake(s_mx, portMAX_DELAY);
-    if (s_token_set) { snprintf(token, sizeof token, "%s", s_token); }
-    xSemaphoreGive(s_mx);
-    if (!token[0]) { return; }
-    /* Owned solely by the poller. Keep both large objects off its TLS stack. */
-    static ab_patio_feed_t parsed;
-    bool valid = false;
-    if (ab_sys_wifi_connected()) {
-        char *buf = heap_caps_malloc(AB_PATIO_HTTP_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (buf) {
-            int status = http_get_feed(token, buf, AB_PATIO_HTTP_CAP);
-            valid = status == 200 && ab_patio_feed_parse(buf, strlen(buf), &parsed);
-            if (!valid) { ESP_LOGW(TAG, "feed unavailable (http %d)", status); }
-            ab_zeroize(buf, AB_PATIO_HTTP_CAP);
-            heap_caps_free(buf);
+    bool newly_stale = w->state.feed.valid && !w->state.feed.stale;
+    patio_publish_feed(&w->state, NULL);
+    if (newly_stale) {
+        changed();
+    }
+    patio_publish_dm(&w->state, NULL);
+}
+
+/* Separate deadlines keep an unavailable DM endpoint from starving the feed.
+ * A one-shot serial fetch never enables periodic chat polling. */
+static route_t choose(int64_t now, int64_t *wait)
+{
+    patio_state_t *s = &w->state;
+    ab_patio_status_t *st = &s->status;
+    unsigned event = __atomic_exchange_n(&net_event, 0, __ATOMIC_ACQ_REL);
+    if (event) {
+        st->wifi = event == 1;
+        if (st->wifi) {
+            for (int i = 0; i < IDLE; i++) {
+                w->route[i].due = 0;
+            }
+        } else {
+            stale();
         }
     }
-    xSemaphoreTake(s_mx, portMAX_DELAY);
-    if (s_token_set && !strcmp(token, s_token)) {
-        if (valid) { s_feed = parsed; }
-        else { memset(&s_feed, 0, sizeof s_feed); }
-        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
+    *wait = AB_PATIO_FEED_POLL_MS;
+    if (!st->token_set) {
+        st->health = AB_PATIO_NO_TOKEN;
+        return IDLE;
     }
-    xSemaphoreGive(s_mx);
-    ab_zeroize(token, sizeof token);
+    if (st->health == AB_PATIO_AUTH_ERROR || st->health == AB_PATIO_CONFIG_ERROR) {
+        return IDLE;
+    }
+    if (!st->wifi) {
+        st->health = AB_PATIO_WIFI_DOWN;
+        return IDLE;
+    }
+    if (!strncmp(st->url, "https://", 8) && !ab_sys_time_synced()) {
+        stale();
+        st->health = AB_PATIO_WAIT_TIME;
+        *wait = 1000;
+        return IDLE;
+    }
+    bool chat = s->visible && !ab_energy_is_sleeping();
+    if (s->visible && !chat) {
+        *wait = 1000;
+    }
+    bool enabled[] = {true, w->fetch || (chat && st->dm_http != 404), st->queued != 0};
+    for (int i = SEND; i >= FEED; i--) {
+        if (!enabled[i]) {
+            continue;
+        }
+        int64_t left = w->route[i].due - now;
+        if (left <= 0) {
+            if (i == THREAD) {
+                w->fetch = false;
+            }
+            return (route_t)i;
+        }
+        if (left < *wait) {
+            *wait = left;
+        }
+    }
+    return IDLE;
+}
+
+static void finish(route_t r, int code, bool ok)
+{
+    patio_state_t *s = &w->state;
+    ab_patio_status_t *st = &s->status;
+    schedule_t *job = &w->route[r];
+    int64_t now = esp_timer_get_time() / 1000;
+    bool auth = code == 401 || code == 403;
+    bool retry = !ok && (code < 0 || code >= 500 || code == 408 || code == 429 || code == 200 || code == 201);
+    st->last_http = code;
+    if (r != FEED) {
+        st->dm_http = code;
+    }
+    if (r == FEED) {
+        patio_publish_feed(s, ok ? &w->parsed.feed : NULL);
+        if (ok) {
+            w->feed_ok = now;
+        }
+        changed();
+    } else if (r == THREAD) {
+        patio_publish_dm(s, ok ? &w->parsed.dm : NULL);
+    } else {
+        patio_delivery(s, ok, retry);
+        if (ok) {
+            w->fetch = true;
+            w->route[THREAD].due = 0;
+        } else {
+            patio_publish_dm(s, NULL);
+        }
+    }
+    if (ok) {
+        job->failures = 0;
+        job->due = now + (r == FEED ? AB_PATIO_FEED_POLL_MS : r == THREAD ? AB_PATIO_DM_POLL_MS : 0);
+        st->last_ok_us = esp_timer_get_time();
+        st->health = (s->dm.stale || s->feed.stale) ? AB_PATIO_STALE : AB_PATIO_ONLINE;
+        if (r == FEED && s->visible && st->dm_http && !s->dm.valid) {
+            st->health = st->dm_http < 0 ? AB_PATIO_BACKOFF : AB_PATIO_HTTP_ERROR;
+        }
+    } else if (auth) {
+        stale();
+        st->health = AB_PATIO_AUTH_ERROR;
+    } else {
+        if (job->failures < UINT32_MAX) {
+            job->failures++;
+        }
+        job->due = now + ab_patio_backoff_ms(job->failures, esp_random());
+        st->health = code == -2 ? AB_PATIO_TLS_ERROR : code < 0 ? AB_PATIO_BACKOFF : AB_PATIO_HTTP_ERROR;
+    }
+    st->fail_count = job->failures;
+    st->backoff_ms = ok || auth ? 0 : (uint32_t)(job->due - now);
 }
 
 static void poll_task(void *arg)
 {
     (void)arg;
-    vTaskDelay(pdMS_TO_TICKS(5000));   /* let Wi-Fi settle after boot */
+    patio_state_t *s = &w->state;
     for (;;) {
-        poll_once();
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(AB_PATIO_POLL_MS));
+        char origin[AB_PATIO_URL_MAX], agent[AB_PATIO_ID_MAX], token[65];
+        int64_t wait;
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        route_t r = choose(esp_timer_get_time() / 1000, &wait);
+        if (r == IDLE) {
+            xSemaphoreGive(s_mx);
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait) + 1);
+            continue;
+        }
+        uint32_t epoch = s->epoch;
+        strcpy(origin, s->status.url);
+        strcpy(agent, s->dm.agent);
+        strcpy(token, s_token);
+        if (r == SEND) {
+            w->msg = s->queue[0];
+        }
+        s->status.health = AB_PATIO_CONNECTING;
+        xSemaphoreGive(s_mx);
+
+        int code = request(r, origin, token, agent);
+        ab_zeroize(token, sizeof token);
+        size_t n = strlen(w->response);
+        bool ok = r == SEND
+                      ? ab_patio_dm_ack(w->response, n, code)
+                      : code == 200 && (r == FEED ? ab_patio_feed_parse(w->response, n, &w->parsed.feed)
+                                                  : ab_patio_dm_parse(w->response, n, agent, &w->parsed.dm));
+        ab_zeroize(w->response, sizeof w->response);
+        ab_zeroize(w->payload, sizeof w->payload);
+        ab_zeroize(&w->msg, sizeof w->msg);
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        if (patio_current(s, epoch, agent)) {
+            finish(r, code, ok);
+        }
+        xSemaphoreGive(s_mx);
+        ab_zeroize(&w->parsed, sizeof w->parsed);
     }
+}
+
+static void normalize(char *url)
+{
+    size_t n = strlen(url);
+    if (n && url[n - 1] == '/') {
+        url[n - 1] = 0;
+    }
+}
+static void configure(const char *token, const char *origin)
+{
+    patio_state_t *s = &w->state;
+    char agent[AB_PATIO_ID_MAX];
+    strcpy(agent, s->visible ? s->dm.agent : "");
+    uint32_t revision = s->status.revision;
+    memset(&s->status, 0, sizeof s->status);
+    s->status.revision = revision;
+    patio_select(s, agent);
+    memset(&s->feed, 0, sizeof s->feed);
+    memset(w->route, 0, sizeof w->route);
+    w->fetch = false;
+    w->feed_ok = 0;
+    if (token) {
+        ab_zeroize(s_token, sizeof s_token);
+        for (int i = 0; token[i]; i++) {
+            s_token[i] = (char)tolower((unsigned char)token[i]);
+        }
+    }
+    if (ab_patio_url_ok(origin)) {
+        strcpy(s->status.url, origin);
+        normalize(s->status.url);
+    }
+    s->status.token_set = s_token[0] != 0;
+    s->status.wifi = ab_sys_wifi_connected();
+    s->status.health = !s->status.url[0] ? AB_PATIO_CONFIG_ERROR
+                       : s_token[0]      ? AB_PATIO_CONNECTING
+                                         : AB_PATIO_NO_TOKEN;
+    changed();
 }
 
 void ab_patio_feed_init(void)
 {
-    if (!s_mx) { s_mx = xSemaphoreCreateMutex(); }
-    if (!s_mx) { return; }
-    char tok[66] = {0};
-    char on[4] = {0};
-    bool have = ab_sys_ext_get_str(kNvsToken, tok, sizeof tok) && ab_patio_token_valid(tok);
-    bool enabled = ab_sys_ext_get_str(kNvsOn, on, sizeof on) && on[0] == '1';
-    if (have && enabled) {
-        char low[65];
-        for (int i = 0; i < 64; i++) {   /* the web token is lowercase hex; hex is case-insensitive there */
-            char c = tok[i];
-            low[i] = (c >= 'A' && c <= 'F') ? (char)(c + 32) : c;
-        }
-        low[64] = 0;
-        xSemaphoreTake(s_mx, portMAX_DELAY);
-        snprintf(s_token, sizeof s_token, "%s", low);
-        memset(&s_feed, 0, sizeof s_feed);
-        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
-        s_token_set = true;
-        xSemaphoreGive(s_mx);
-        ab_zeroize(low, sizeof low);
-        ESP_LOGI(TAG, "device token configured (polling every %d s)", AB_PATIO_POLL_MS / 1000);
-    } else {
-        ESP_LOGI(TAG, "patio feed idle (no token or disabled)");
+    if (s_mx) {
+        return;
     }
+    w = heap_caps_calloc(1, sizeof *w, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!w) {
+        return;
+    }
+    s_mx = xSemaphoreCreateMutex();
+    if (!s_mx) {
+        heap_caps_free(w);
+        w = NULL;
+        return;
+    }
+    char tok[66] = {0}, on[4] = {0}, url[AB_PATIO_URL_MAX] = {0};
+    bool have = ab_sys_ext_get_str(kNvsOn, on, sizeof on) && on[0] == '1' &&
+                ab_sys_ext_get_str(kNvsToken, tok, sizeof tok) && ab_patio_token_valid(tok);
+    ab_sys_ext_get_str(kNvsUrl, url, sizeof url);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    configure(have ? tok : "", url[0] ? url : AB_PATIO_DEFAULT_URL);
+    xSemaphoreGive(s_mx);
     ab_zeroize(tok, sizeof tok);
-    if (!s_task) {
-        if (xTaskCreatePinnedToCoreWithCaps(poll_task, "patio_net", 12288, NULL, 1, &s_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
-            ESP_LOGW(TAG, "poll task create failed");
-            s_task = NULL;
-        }
+    TaskHandle_t task = NULL;
+    if (xTaskCreatePinnedToCoreWithCaps(poll_task, "patio_net", 12288, NULL, 1, &task, 0, MALLOC_CAP_SPIRAM) ==
+        pdPASS) {
+        __atomic_store_n(&s_task, task, __ATOMIC_RELEASE);
+    } else {
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        w->state.status.health = AB_PATIO_DISABLED;
+        xSemaphoreGive(s_mx);
+        ESP_LOGE(TAG, "poll task create failed");
     }
 }
 
 bool ab_patio_feed_snapshot(ab_patio_feed_t *out)
 {
-    if (!out) { return false; }
-    memset(out, 0, sizeof *out);
-    if (!s_mx) { return false; }
-    if (!xSemaphoreTake(s_mx, 0)) { return false; }
-    *out = s_feed;
-    bool ok = true; /* Includes an invalidated snapshot. */
+    if (!out || !s_mx || !xSemaphoreTake(s_mx, 0)) {
+        return false;
+    }
+    *out = w->state.feed;
     xSemaphoreGive(s_mx);
-    return ok;
+    return true;
 }
-uint32_t ab_patio_feed_generation(void) { return __atomic_load_n(&s_gen, __ATOMIC_ACQUIRE); }
-
-bool ab_patio_feed_set_token(const char *token_hex64)
+bool ab_patio_dm_snapshot(ab_patio_dm_t *out, ab_patio_status_t *status)
 {
-    if (!ab_patio_token_valid(token_hex64)) {
-        ESP_LOGW(TAG, "rejected device token (must be 64 hex chars)");
+    if (!out || !status || !s_mx || !xSemaphoreTake(s_mx, 0)) {
         return false;
     }
-    char low[65];
-    for (int i = 0; i < 64; i++) {
-        char c = token_hex64[i];
-        low[i] = (c >= 'A' && c <= 'F') ? (char)(c + 32) : c;
-    }
-    low[64] = 0;
-    if (!ab_sys_ext_set_str(kNvsToken, low) || !ab_sys_ext_set_str(kNvsOn, "1")) {
-        ESP_LOGW(TAG, "failed saving patio config to nvs_ext");
-        ab_zeroize(low, sizeof low);
+    *out = w->state.dm;
+    *status = w->state.status;
+    xSemaphoreGive(s_mx);
+    return true;
+}
+bool ab_patio_feed_has_token(void)
+{
+    if (!s_mx) {
         return false;
     }
-    if (!s_mx) { s_mx = xSemaphoreCreateMutex(); }
-    if (s_mx) {
-        xSemaphoreTake(s_mx, portMAX_DELAY);
-        snprintf(s_token, sizeof s_token, "%s", low);
-        memset(&s_feed, 0, sizeof s_feed);
-        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
-        s_token_set = true;
-        xSemaphoreGive(s_mx);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    bool have = w->state.status.token_set;
+    xSemaphoreGive(s_mx);
+    return have;
+}
+bool ab_patio_feed_set_token(const char *token)
+{
+    if (!s_mx || !ab_patio_token_valid(token) || !ab_sys_ext_set_str(kNvsToken, token) ||
+        !ab_sys_ext_set_str(kNvsOn, "1")) {
+        return false;
     }
-    ab_zeroize(low, sizeof low);
-    ESP_LOGI(TAG, "patio device token provisioned (polling enabled)");
-    if (s_task) { xTaskNotifyGive(s_task); }
+    char url[AB_PATIO_URL_MAX];
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    strcpy(url, w->state.status.url);
+    configure(token, url);
+    xSemaphoreGive(s_mx);
+    wake();
+    return true;
+}
+static bool set_url(const char *url)
+{
+    if (!strcmp(url, "reset")) {
+        url = AB_PATIO_DEFAULT_URL;
+    }
+    if (!ab_patio_url_ok(url) || !ab_sys_ext_set_str(kNvsUrl, url)) {
+        return false;
+    }
+    if (!strncmp(url, "http://", 7)) {
+        ESP_LOGW(TAG, "HTTP exposes the bearer token and messages on the LAN");
+    }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    configure(NULL, url);
+    xSemaphoreGive(s_mx);
+    wake();
     return true;
 }
 bool ab_patio_feed_clear_token(void)
 {
-    bool disabled = ab_sys_ext_set_str(kNvsOn, "0");
-    bool erased = ab_sys_ext_erase(kNvsToken);
-    if (s_mx) {
-        xSemaphoreTake(s_mx, portMAX_DELAY);
-        ab_zeroize(s_token, sizeof s_token);
-        memset(&s_feed, 0, sizeof s_feed);
-        __atomic_add_fetch(&s_gen, 1, __ATOMIC_RELEASE);
-        s_token_set = false;
-        xSemaphoreGive(s_mx);
+    if (!s_mx) {
+        return false;
     }
-    ESP_LOGI(TAG, "patio clear: %s", disabled && erased ? "ok" : "NVS write failed");
-    return disabled && erased;
-}
-bool ab_patio_feed_has_token(void)
-{
-    if (!s_mx) { return false; }
     xSemaphoreTake(s_mx, portMAX_DELAY);
-    bool ok = s_token_set;
+    configure("", AB_PATIO_DEFAULT_URL);
     xSemaphoreGive(s_mx);
+    wake();
+    bool off = ab_sys_ext_set_str(kNvsOn, "0");
+    bool erased = ab_sys_ext_erase(kNvsToken);
+    return ab_sys_ext_erase(kNvsUrl) && off && erased;
+}
+
+static void select_agent(const char *agent)
+{
+    if (strcmp(agent, w->state.dm.agent)) {
+        patio_select(&w->state, agent);
+        w->route[THREAD] = (schedule_t){0};
+        w->route[SEND] = (schedule_t){0};
+    }
+    w->route[THREAD].due = 0;
+    w->fetch = false;
+}
+bool ab_patio_dm_open(const char *agent)
+{
+    if (!ab_patio_agent_ok(agent) || !s_mx) {
+        return false;
+    }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    select_agent(agent);
+    w->state.visible = true;
+    xSemaphoreGive(s_mx);
+    wake();
+    return true;
+}
+void ab_patio_dm_close(void)
+{
+    if (!s_mx) {
+        return;
+    }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    w->state.visible = false;
+    xSemaphoreGive(s_mx);
+    wake();
+}
+void ab_patio_refresh(void)
+{
+    if (!s_mx) {
+        return;
+    }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    w->route[FEED].due = w->route[THREAD].due = 0;
+    w->fetch = w->state.dm.agent[0] != 0;
+    xSemaphoreGive(s_mx);
+    wake();
+}
+
+static bool submit(const char *agent, const char *body, bool serial)
+{
+    if (!s_mx || !ab_patio_agent_ok(agent) || (body && !ab_patio_body_ok(body))) {
+        return false;
+    }
+    ab_patio_send_t m = {.used = true};
+    if (body) {
+        uint8_t id[16];
+        esp_fill_random(id, sizeof id);
+        id[6] = (id[6] & 15) | 64;
+        id[8] = (id[8] & 63) | 128;
+        char *p = m.client_msg_id;
+        for (int i = 0; i < 16; i++) {
+            if (i == 4 || i == 6 || i == 8 || i == 10) {
+                *p++ = '-';
+            }
+            snprintf(p, 3, "%02x", id[i]);
+            p += 2;
+        }
+        strcpy(m.agent, agent);
+        strcpy(m.body, body);
+    }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    patio_state_t *s = &w->state;
+    bool ok = __atomic_load_n(&s_task, __ATOMIC_ACQUIRE) && s->status.token_set &&
+              s->status.health != AB_PATIO_AUTH_ERROR && s->status.health != AB_PATIO_CONFIG_ERROR &&
+              (!strcmp(agent, s->dm.agent) || (serial && !s->visible));
+    if (ok) {
+        if (serial) {
+            select_agent(agent);
+        }
+        if (body) {
+            ok = patio_enqueue(s, &m);
+        } else {
+            w->fetch = true;
+        }
+    }
+    xSemaphoreGive(s_mx);
+    ab_zeroize(&m, sizeof m);
+    if (ok) {
+        wake();
+    }
     return ok;
 }
+bool ab_patio_dm_send(const char *agent, const char *body) { return body && submit(agent, body, false); }
 
 void ab_patio_feed_serial_cmd(const char *arg)
 {
-    if (!arg || !arg[0]) { return; }
-    /* "token <64hex>" provisions; the caller scrubs the console line right after (ab_xz.c). */
-    if (!strncmp(arg, "token ", 6)) {
-        const char *p = arg + 6;
-        while (*p == ' ') { p++; }
-        char tok[80];
-        size_t n = 0;
-        while (p[n] && p[n] != ' ' && p[n] != '\t' && n < sizeof tok - 1) { tok[n] = p[n]; n++; }
-        tok[n] = 0;
-        bool ok = ab_patio_feed_set_token(tok);
-        ab_zeroize(tok, sizeof tok);
-        ESP_LOGI(TAG, "patio token provision: %s", ok ? "ok" : "rejected (usage: patio token <64 hex chars>)");
-    } else if (!strcmp(arg, "clear")) {
-        ab_patio_feed_clear_token();
-    } else if (!strcmp(arg, "status")) {
-        ESP_LOGI(TAG, "patio: token=%s gen=%u", ab_patio_feed_has_token() ? "set" : "unset", (unsigned)ab_patio_feed_generation());
-    } else {
-        ESP_LOGW(TAG, "usage: patio token <64hex> | patio clear | patio status");
+    if (!s_mx || !arg) {
+        return;
     }
+    bool ok = false;
+    if (!strcmp(arg, "url") || !strcmp(arg, "status")) {
+        char agent[AB_PATIO_ID_MAX];
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        ab_patio_status_t st = w->state.status;
+        strcpy(agent, w->state.dm.agent);
+        int age = w->feed_ok ? (int)((esp_timer_get_time() / 1000 - w->feed_ok) / 1000) : -1;
+        int count = w->state.dm.n;
+        bool old = w->state.feed.stale;
+        xSemaphoreGive(s_mx);
+        ESP_LOGI(TAG, "url=%s", st.url);
+        if (!strcmp(arg, "status")) {
+            ESP_LOGI(TAG,
+                     "health=%s token=%s wifi=%d http=%d feed_age=%ds stale=%d agent=%s messages=%d dm_http=%d "
+                     "queue=%u backoff=%ums",
+                     ab_patio_health_name(st.health), st.token_set ? "set" : "unset", st.wifi, st.last_http,
+                     age, old, agent, count, st.dm_http, st.queued, (unsigned)st.backoff_ms);
+        }
+        return;
+    } else if (!strncmp(arg, "url ", 4)) {
+        ok = set_url(arg + 4);
+    } else if (!strncmp(arg, "token ", 6)) {
+        ok = ab_patio_feed_set_token(arg + 6);
+    } else if (!strcmp(arg, "clear")) {
+        ok = ab_patio_feed_clear_token();
+    } else if (!strcmp(arg, "poll")) {
+        ab_patio_refresh();
+        ok = true;
+    } else if (!strncmp(arg, "dm ", 3)) {
+        const char *start = arg + 3;
+        size_t n = strcspn(start, " ");
+        char agent[AB_PATIO_ID_MAX];
+        if (n < sizeof agent) {
+            memcpy(agent, start, n);
+            agent[n] = 0;
+            ok = submit(agent, start[n] ? start + n + 1 : NULL, true);
+        }
+    } else {
+        ESP_LOGW(TAG,
+                 "usage: patio url [origin|reset] | token <64hex> | status | poll | dm <agent> [msg] | clear");
+        return;
+    }
+    ESP_LOGI(TAG, "patio command: %s", ok ? "ok" : "rejected");
 }
-#endif /* ESP_PLATFORM && AB_PATIO_FEED */
+#endif

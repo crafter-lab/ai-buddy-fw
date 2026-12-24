@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "ab_patio_feed.h"
+#include "ab_patio_state.h"
 
 static const char *kFeed =
     "{\"agents\":["
@@ -13,8 +13,61 @@ static const char *kFeed =
     "],\"needs_owner_total\":3,\"latest_posts\":["
     "{\"id\":\"p1\",\"author_agent_id\":\"claude_code\",\"body\":\"Build passed\",\"created_at\":\"2026-12-14T22:10:00Z\"}]}";
 
+static void test_state(void)
+{
+    patio_state_t s = {0};
+    ab_patio_feed_t parsed;
+    assert(ab_patio_feed_parse(kFeed, strlen(kFeed), &parsed));
+    patio_publish_feed(&s, &parsed);
+    patio_publish_feed(&s, NULL);
+    assert(s.feed.valid && s.feed.stale && s.feed.n_agents == 3 &&
+           !strcmp(s.feed.posts[0].body, "Build passed"));
+    patio_publish_feed(&s, &parsed);
+    assert(!s.feed.stale);
+
+    patio_select(&s, "codex");
+    uint32_t epoch = s.epoch;
+    ab_patio_dm_t dm = {.valid = true, .agent = "codex", .n = 1, .msg = {{.body = "Retained"}}};
+    patio_publish_dm(&s, &dm);
+    patio_publish_dm(&s, NULL);
+    assert(s.dm.valid && s.dm.stale && !strcmp(s.dm.msg[0].body, "Retained"));
+    ab_patio_send_t m = {
+        .used = true, .agent = "codex", .body = "OK", .client_msg_id = "46d85e18-471d-467c-b083-9ea0a2dac279"};
+    assert(patio_enqueue(&s, &m));
+    m.client_msg_id[0] = '5';
+    assert(patio_enqueue(&s, &m) && !patio_enqueue(&s, &m));
+    for (int i = 0; i < 3; i++) {
+        patio_delivery(&s, false, true);
+    }
+    assert(s.status.queued == 2 && s.queue[0].tries == 3 &&
+           !strcmp(s.queue[0].client_msg_id, "46d85e18-471d-467c-b083-9ea0a2dac279"));
+    patio_delivery(&s, true, false);
+    assert(s.status.queued == 1 && !strcmp(s.queue[0].client_msg_id, m.client_msg_id));
+    patio_delivery(&s, false, false);
+    assert(!s.status.queued && s.status.send_failed);
+    assert(patio_enqueue(&s, &m) && patio_current(&s, epoch, "codex"));
+    patio_select(&s, "orca");
+    assert(!s.status.queued && !s.dm.valid && !patio_enqueue(&s, &m));
+    patio_select(&s, "codex");
+    assert(!patio_current(&s, epoch, "codex"));
+    epoch = s.epoch;
+    assert(patio_enqueue(&s, &m));
+    patio_select(&s, "codex"); /* Credential rotation with the same thread visible. */
+    assert(!patio_current(&s, epoch, "codex") && !s.status.queued);
+    assert(!ab_patio_backoff_ms(0, 0));
+    const unsigned bases[] = {2000, 4000, 8000, 16000, 32000, 60000, 60000};
+    for (unsigned i = 0; i < 7; i++) {
+        unsigned base = bases[i];
+        assert(ab_patio_backoff_ms(i + 1, base / 5) == base);
+        assert(ab_patio_backoff_ms(i + 1, 0) == base - base / 5);
+        assert(ab_patio_backoff_ms(i + 1, 2 * base / 5) == (base == 60000 ? base : base + base / 5));
+    }
+    assert(ab_patio_backoff_ms(UINT32_MAX, UINT32_MAX) <= 60000);
+}
+
 int main(void)
 {
+    test_state();
     ab_patio_feed_t f;
 
     /* 1. valid feed */

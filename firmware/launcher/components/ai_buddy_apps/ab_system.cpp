@@ -43,6 +43,9 @@
 #define ESP_UTILS_LOG_TAG "AbSys"
 #include "esp_lib_utils.h"
 #include "ab_system.hpp"
+#ifdef AB_PATIO_FEED
+#include "ab_patio_feed.h"
+#endif
 #include "ab_i18n.hpp"
 #include "ab_music_ui.hpp"
 #include "ab_focus_ui.hpp"
@@ -598,6 +601,9 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
             on_scan_done();
             break;
         case WIFI_EVENT_STA_DISCONNECTED: {
+#ifdef AB_PATIO_FEED
+            ab_patio_feed_on_net(false);
+#endif
             auto *d = static_cast<wifi_event_sta_disconnected_t *>(data);
             ESP_UTILS_LOGW("Wi-Fi: disconnected, reason %d (%s), rssi %d, state %d, try %d", d->reason, reason_name(d->reason), d->rssi, (int)s_state, s_retries);
             if (!s_enabled) { break; }
@@ -649,7 +655,11 @@ static void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         s_manual_disc = false;
         if (save) { s_save_failed = !xz_add(ss, pw, ap.primary); }   /* same list xiaozhi reads at its next boot */
         memset(pw, 0, sizeof(pw));
+        s_last_user = false;
         s_state = WifiState::CONNECTED;
+#ifdef AB_PATIO_FEED
+        ab_patio_feed_on_net(true);
+#endif
         s_retry_s = 30; s_hidden_try = 0;
         ESP_UTILS_LOGI("Wi-Fi connected, IP obtained (rssi %d, ch %d, auth %d)", ap.rssi, ap.primary, (int)ap.authmode);
         start_sntp();

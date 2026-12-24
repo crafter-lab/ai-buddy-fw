@@ -178,7 +178,7 @@ static void pp_save()   /* 0.6.0-d: nvs_ext key "pokepet" (ab_pp_pack); on leavi
     last = v;
     if (!sys::ext_set_int("pokepet", (int32_t)ab_pp_pack(&s_pp))) { ESP_UTILS_LOGW("PokePET state not saved"); }
 }
-static bool is_world() { return s_level == PATIO || s_level == POKEPET || s_level == OFFICE; }
+static bool is_world() { return s_level == PATIO || s_level == POKEPET || s_level == OFFICE || s_level == CHAT; }
 /* 0.6.0-e (Ignacio t432u): every agent office keeps its own pet: Comida, Ánimo, Energía, Orden + feed / pet / ball / moon.
  * Persisted per agent in nvs_ext ("pp_<id>", ab_pp_pack_care) on leaving the office and every 10 min when changed. */
 static constexpr int kCareMax = 24;
@@ -407,6 +407,9 @@ static void pp_refresh() { ab_wui_pokepet_refresh(pp_status(), pet_name(s_pp.ski
 static void paint_world()
 {
     ab_wui_set_accent(sys::accent());
+#ifdef AB_PATIO_FEED
+    if (s_level == CHAT) { ab_wui_show_chat(s_idx_ag, pet_name(s_idx_ag)); return; }
+#endif
     if (s_level == PATIO) {
         ab_wui_show_patio(ab_wui_patio_sel(), tr(T_W_PATIO_TITLE), tr(T_W_PATIO_HINT), tr(T_W_DOOR));
     } else if (s_level == POKEPET) {
@@ -673,6 +676,9 @@ static void world_tap(int x, int y)
     case AB_WUI_ACT_AGENT:
         if (s_level == POKEPET) { if (arg >= 0 && arg < ab_pets_count()) { s_pp.skin = arg; ab_sfx_play(AB_SFX_TICK); pp_refresh(); } return; }
         agent_talk(); return;
+#ifdef AB_PATIO_FEED
+    case AB_WUI_ACT_DM: s_level = CHAT; paint(); return;
+#endif
     case AB_WUI_ACT_TALK: agent_talk(); return;
     case AB_WUI_ACT_APPROVE: show_approve(); return;
     case AB_WUI_ACT_FEED: case AB_WUI_ACT_PLAY: case AB_WUI_ACT_NAP: case AB_WUI_ACT_CARESS: {
@@ -791,6 +797,7 @@ void back()
     if (approve_visible()) { hide_approve(); return; }
     if (s_level == CARD) { s_level = AGENTS; }
 #if AB_V6_FLOW
+    else if (s_level == CHAT) { s_level = OFFICE; }
     else if (s_level == OFFICE) { care_save(s_idx_ag); s_level = s_from_patio ? PATIO : AGENTS; }
     else if (s_level == PATIO || s_level == POKEPET) {
         if (s_level == POKEPET) { pp_save(); }
@@ -839,7 +846,7 @@ void on_gesture(int dx, int dy, int dt_ms)
 #if AB_V6_FLOW
     if (is_world()) {
         if (dy >= kSwipeMin && ay > ax) { back(); }
-        else if (ax >= kSwipeMin && ax > ay) { if (s_level != OFFICE) { step(dx < 0 ? 1 : -1); } }
+        else if (ax >= kSwipeMin && ax > ay) { if (s_level != OFFICE && s_level != CHAT) { step(dx < 0 ? 1 : -1); } }
         else if (ax < kTapMax && ay < kTapMax && dt_ms < 700) { world_tap(s_p0.x, s_p0.y); }
         return;
     }
@@ -912,7 +919,12 @@ static void set_visible(bool v)
     if (v == s_vis) { return; }
     s_vis = v;
     if (v) { lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN); paint(); }
-    else { lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
+    else {
+#if AB_V6_FLOW
+        if (s_level == CHAT) { ab_wui_hide(); }
+#endif
+        lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 /* Home = no app in the foreground. Brookesia's own Home gesture / BOOT Home pause the app, so the ring comes back by itself. */

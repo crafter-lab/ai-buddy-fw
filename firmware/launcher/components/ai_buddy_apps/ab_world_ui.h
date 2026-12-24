@@ -8,11 +8,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef enum { AB_WUI_NONE = 0, AB_WUI_PATIO, AB_WUI_OFFICE, AB_WUI_POKEPET } ab_wui_scene_t;
+typedef enum { AB_WUI_NONE = 0, AB_WUI_PATIO, AB_WUI_OFFICE, AB_WUI_POKEPET, AB_WUI_CHAT } ab_wui_scene_t;
 typedef enum {
     AB_WUI_ACT_NONE = 0, AB_WUI_ACT_OPEN_OFFICE, /* arg = pet index */
     AB_WUI_ACT_STATS, AB_WUI_ACT_AGENT, AB_WUI_ACT_TALK, AB_WUI_ACT_APPROVE, AB_WUI_ACT_CARESS, AB_WUI_ACT_FEED,
-    AB_WUI_ACT_PREV, AB_WUI_ACT_NEXT,   /* 0.6.0-b: office edge arrows */
+    AB_WUI_ACT_DM, AB_WUI_ACT_PREV, AB_WUI_ACT_NEXT,   /* 0.6.0-b: office edge arrows */
     AB_WUI_ACT_PLAY, AB_WUI_ACT_NAP,    /* 0.6.0-d: PokePET ball / moon */
 } ab_wui_act_t;
 
@@ -42,6 +42,9 @@ const char *ab_wui_patio_door(int i);          /* pet id of door i, NULL */
 /* Office of pet `idx`. pill «Claude Code · Taller terracota», sub «2 encargos · Ejemplo» (NULL hides), stats 0..100
  * (Comida, Ánimo, Energía, Orden), alert = pending approval badge, initial = letter on the agent button. */
 void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial);
+#ifdef AB_PATIO_FEED
+void ab_wui_show_chat(int idx, const char *name);
+#endif
 void ab_wui_office_stats_toggle(void);
 /* 0.6.0-e: the office's own pet care (bars Comida, Ánimo, Energía, Orden from pp; status in the sub pill; bowl, ball and
  * moon in the room). Call after ab_wui_show_office and after every action / tick. */

@@ -626,14 +626,15 @@ extern void ab_patio_feed_serial_cmd(const char *arg);
 #endif
 static void dbg_task(void *arg)
 {
-    char line[256]; int n = 0;
+    char line[256]; int n = 0; bool discard = false;
     for (;;) {
         uint8_t b[32];
         int got = usb_serial_jtag_ll_rxfifo_data_available() ? usb_serial_jtag_ll_read_rxfifo(b, sizeof b) : 0;
         for (int i = 0; i < got; i++) {
             if (b[i] == '\n' || b[i] == '\r') {
                 line[n] = 0;
-                if (!strcmp(line, "xz start")) { ESP_LOGI(TAG, "serial: start"); ab_xz_start(); }
+                if (discard) { discard = false; }
+                else if (!strcmp(line, "xz start")) { ESP_LOGI(TAG, "serial: start"); ab_xz_start(); }
                 else if (!strncmp(line, "xz agent ", 9)) { ESP_LOGI(TAG, "serial: start agent %s", line + 9); ab_xz_start_agent(line + 9); }
                 else if (!strcmp(line, "xz stop")) { ESP_LOGI(TAG, "serial: stop"); ab_xz_stop(); }
                 else if (!strcmp(line, "xz tap")) { ESP_LOGI(TAG, "serial: tap"); ab_xz_tap(); }
@@ -647,7 +648,8 @@ static void dbg_task(void *arg)
 #endif
                 ab_zeroize(line, sizeof line);   /* scrub any provisioned secret from RAM */
                 n = 0;
-            } else if (n < (int)sizeof line - 1) line[n++] = (char)b[i];
+            } else if (!b[i] || n >= (int)sizeof line - 1) { discard = true; }
+            else if (!discard) { line[n++] = (char)b[i]; }
         }
         ab_zeroize(b, sizeof b);   /* consume trailing CRLF / commands before scrubbing */
         vTaskDelay(pdMS_TO_TICKS(got ? 10 : 150));

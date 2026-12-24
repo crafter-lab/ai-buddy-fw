@@ -316,11 +316,130 @@ static void patio_draw(void)
     if (s_drift) { hide(s_door_hl, true); hide(s_door_chip, true); hide(s_pet_ring, true); hide(s_bubble, true); hide(s_bubble_tip, true); }
 }
 
+#ifdef AB_PATIO_FEED
+/* The ring still receives chip taps. Only the thread captures vertical drags.
+ * Its 352 px width fits even at y=108, the narrowest point of this band. */
+static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty;
+static lv_obj_t *s_reply[6], *s_bubbles[AB_PATIO_DM_LIMIT];
+static const char *const replies[] = {"Status?", "Next", "OK", "Wait", "Ping", "Refresh"};
+static const char *s_agent;
+static ab_patio_dm_t *s_dm;
+static uint32_t s_revision, s_chat_tick, s_rejected;
+static bool s_first;
+
+static void chat_init(void)
+{
+    s_dm = big_alloc(sizeof *s_dm);
+    s_chat_entry = mk_box(s_root, 70, 34, 0x103C34, 17);
+    lv_obj_set_pos(s_chat_entry, 324, 144);
+    lv_obj_t *label = mk_label(s_chat_entry, &ab_font_hanken_16, 0x74FAD1);
+    lv_label_set_text(label, "Chat");
+    lv_obj_center(label);
+
+    s_chat = mk_box(s_root, S, 390, 0, 0);
+    lv_obj_set_pos(s_chat, 0, 40);
+    s_chat_name = mk_label(s_chat, &ab_font_hanken_22, 0xFFFFFF);
+    lv_obj_set_width(s_chat_name, 244);
+    lv_label_set_long_mode(s_chat_name, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(s_chat_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_chat_name, LV_ALIGN_TOP_MID, 0, 8);
+    s_chat_dot = mk_box(s_chat, 10, 10, kAmber, 5);
+    s_health = mk_label(s_chat, &ab_font_hanken_16, 0xD1DEE7);
+    lv_obj_align(s_health, LV_ALIGN_TOP_MID, 7, 40);
+    s_thread = mk_box(s_chat, 352, 210, 0x070A0E, 14);
+    lv_obj_set_pos(s_thread, 57, 68);
+    lv_obj_add_flag(s_thread, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scroll_dir(s_thread, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_thread, LV_SCROLLBAR_MODE_ACTIVE);
+    s_empty = mk_label(s_thread, &ab_font_hanken_16, 0xADBAC9);
+    lv_obj_center(s_empty);
+    for (int i = 0; i < AB_PATIO_DM_LIMIT; i++) {
+        lv_obj_t *b = s_bubbles[i] = mk_label(s_thread, &ab_font_hanken_16, 0xFFFFFF);
+        lv_obj_set_style_max_width(b, 284, 0);
+        lv_obj_set_style_pad_hor(b, 13, 0);
+        lv_obj_set_style_pad_ver(b, 8, 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b, 14, 0);
+        lv_label_set_long_mode(b, LV_LABEL_LONG_WRAP);
+    }
+    for (int i = 0; i < 6; i++) {
+        int col = i % 3;
+        lv_obj_t *chip = s_reply[i] = mk_box(s_chat, 92, 31, i == 5 ? 0x242B36 : 0x103C34, 16);
+        lv_obj_set_pos(chip, 87 + 100 * col, 288 + 33 * (i / 3));
+        label = mk_label(chip, &ab_font_hanken_16, i == 5 ? 0xDFE9F4 : 0x8FFFE0);
+        lv_label_set_text(label, replies[i]);
+        lv_obj_center(label);
+    }
+    label = mk_label(s_chat, &ab_font_hanken_14, 0xAEB9C9);
+    lv_label_set_text(label, "Swipe down to go back");
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 364);
+}
+
+static void chat_paint(void)
+{
+    ab_patio_status_t st;
+    s_chat_tick = lv_tick_get();
+    if (!s_dm || !ab_patio_dm_snapshot(s_dm, &st) || strcmp(s_dm->agent, s_agent)) {
+        return;
+    }
+    const char *health = ab_patio_health_name(st.health);
+    if (st.dm_http == 404 && st.wifi && st.health != AB_PATIO_AUTH_ERROR) {
+        health = "Unsupported";
+    } else if (st.dm_http >= 400 && st.health == AB_PATIO_ONLINE) {
+        health = "DM error";
+    } else if (s_dm->stale && st.health == AB_PATIO_ONLINE) {
+        health = "Stale";
+    }
+    const char *delivery = s_rejected && lv_tick_elaps(s_rejected) < 1800 ? " / Not queued"
+                           : st.queued                                    ? " / Queued"
+                           : st.send_failed                               ? " / Failed"
+                           : st.sent                                      ? " / Sent"
+                                                                          : "";
+    char line[64];
+    snprintf(line, sizeof line, "%s%s", health, delivery);
+    if (strcmp(line, lv_label_get_text(s_health))) {
+        lv_label_set_text(s_health, line);
+        lv_obj_update_layout(s_health);
+        lv_obj_align_to(s_chat_dot, s_health, LV_ALIGN_OUT_LEFT_MID, -7, 0);
+        lv_obj_set_style_bg_color(s_chat_dot, lv_color_hex(!strcmp(health, "Online") ? 0x2EE6A6 : kAmber), 0);
+    }
+    if (!s_first && st.revision == s_revision) {
+        return;
+    }
+    s_first = false;
+    s_revision = st.revision;
+    hide(s_empty, s_dm->n != 0);
+    lv_label_set_text(s_empty, s_dm->valid ? "No messages yet" : "No messages loaded");
+    int y = 6;
+    lv_obj_scroll_to_y(s_thread, 0, LV_ANIM_OFF);
+    for (int i = 0; i < AB_PATIO_DM_LIMIT; i++) {
+        lv_obj_t *b = s_bubbles[i];
+        hide(b, i >= s_dm->n);
+        if (i >= s_dm->n) {
+            lv_label_set_text(b, "");
+            continue;
+        }
+        const ab_patio_dm_msg_t *m = &s_dm->msg[i];
+        bool owner = m->sender == AB_PATIO_DM_OWNER;
+        lv_label_set_text_fmt(b, "%s%s", m->body, m->truncated ? "..." : "");
+        lv_obj_set_style_bg_color(b, lv_color_hex(owner ? 0x09604E : 0x243043), 0);
+        lv_obj_update_layout(b);
+        lv_obj_set_pos(b, owner ? 344 - lv_obj_get_width(b) : 8, y);
+        y += lv_obj_get_height(b) + 6;
+    }
+    lv_obj_update_layout(s_thread);
+    if (s_dm->n) {
+        lv_obj_scroll_to_view(s_bubbles[s_dm->n - 1], LV_ANIM_OFF);
+    }
+}
+#endif
+
 static void anim_cb(lv_timer_t *t)
 {
     (void)t;
     if (ab_energy_is_sleeping()) { s_drift_last = 0; return; }   /* 0.7.0: save battery while screen is dark/off */
 #ifdef AB_PATIO_FEED
+    if (s_scene == AB_WUI_CHAT && lv_tick_elaps(s_chat_tick) >= 250) { chat_paint(); }
     if (ab_patio_feed_generation() != s_feed_view_gen) {
         if (s_scene == AB_WUI_PATIO) { patio_needs_paint(); }
         if (s_scene == AB_WUI_OFFICE) { office_feed_paint(s_off_idx); }
@@ -356,6 +475,12 @@ static void anim_cb(lv_timer_t *t)
 
 static void show_only(ab_wui_scene_t sc)
 {
+#ifdef AB_PATIO_FEED
+    if (s_scene == AB_WUI_CHAT && sc != AB_WUI_CHAT) { ab_patio_dm_close(); }
+    hide(s_chat, sc != AB_WUI_CHAT);
+    hide(s_chat_entry, sc != AB_WUI_OFFICE);
+    hide(s_title, sc == AB_WUI_CHAT);
+#endif
     s_scene = sc;
     hide(s_root, sc == AB_WUI_NONE);
     const bool pa = sc == AB_WUI_PATIO, of = sc == AB_WUI_OFFICE, pp = sc == AB_WUI_POKEPET;
@@ -379,7 +504,7 @@ static void show_only(ab_wui_scene_t sc)
     }
     hide(s_pp_arc, !pp);
     for (int i = 0; i < 4; i++) { hide(s_pp_chip[i], !pp); }
-    hide(s_hint, sc == AB_WUI_OFFICE);
+    hide(s_hint, sc == AB_WUI_OFFICE || sc == AB_WUI_CHAT);
     lv_obj_set_style_bg_opa(s_title, 230, 0); lv_obj_set_style_text_color(s_title, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_bg_opa(s_hint, 220, 0); lv_obj_set_style_text_color(s_hint, lv_color_hex(s_acc), 0);
     if (s_anim) { if (sc == AB_WUI_NONE) { lv_timer_pause(s_anim); } else { lv_timer_resume(s_anim); } }
@@ -526,6 +651,9 @@ void ab_wui_init(lv_obj_t *parent)
     /* shared: title pill top, hint pill bottom */
     s_title = mk_pill(s_root, 0x101114, 230, 0xFFFFFF, 0);
     s_hint = mk_pill(s_root, 0x101114, 220, 0x2EE6A6, 0);
+#ifdef AB_PATIO_FEED
+    chat_init();
+#endif
     /* 0.7.0: 33 ms (~30 FPS) smooth Patio & sprite animation (pauses automatically when screen is dark/off) */
     s_anim = lv_timer_create(anim_cb, 33, NULL);
     show_only(AB_WUI_NONE);
@@ -675,6 +803,7 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     /* Phase C: live status dot and unread-DM badge for this agent (from the web feed, when mapped) */
     lv_obj_set_pos(s_off_dot, C + 88, 208);
     lv_obj_set_pos(s_off_dm, C + 104, 190);
+    hide(s_chat_entry, !s_dm || !p || !ab_patio_agent_id_for_pet(p->id));
     office_feed_paint(idx);
 #endif
 }
@@ -771,6 +900,24 @@ void ab_wui_pokepet_refresh(const char *status, const char *name)
     pp_chips();
 }
 
+#ifdef AB_PATIO_FEED
+void ab_wui_show_chat(int idx, const char *name)
+{
+    const ab_pet_t *p = ab_pet(idx);
+    s_agent = p ? ab_patio_agent_id_for_pet(p->id) : NULL;
+    if (!s_agent || !s_root) { return; }
+    show_only(AB_WUI_CHAT);
+    lv_label_set_text(s_chat_name, name);
+    lv_label_set_text(s_health, "");
+    hide(s_empty, true);
+    for (int i = 0; i < AB_PATIO_DM_LIMIT; i++) { hide(s_bubbles[i], true); }
+    s_first = true;
+    s_rejected = 0;
+    if (ab_patio_dm_open(s_agent)) { chat_paint(); }
+    else { lv_label_set_text(s_health, "Unavailable"); }
+}
+#endif
+
 /* ---- taps ---- */
 static bool in_obj(lv_obj_t *o, int x, int y, int slop)
 {
@@ -794,7 +941,21 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         if (arg) { *arg = ab_wui_pet_index(ab_wui_patio_door(d)); }
         return AB_WUI_ACT_OPEN_OFFICE;
     }
+#ifdef AB_PATIO_FEED
+    case AB_WUI_CHAT:
+        for (int i = 0; i < 6; i++) {
+            if (!in_obj(s_reply[i], x, y, 0)) { continue; }
+            if (i == 5) { ab_patio_refresh(); }
+            else { s_rejected = ab_patio_dm_send(s_agent, replies[i]) ? 0 : lv_tick_get(); }
+            chat_paint();
+            break;
+        }
+        return AB_WUI_ACT_NONE;
+#endif
     case AB_WUI_OFFICE:
+#ifdef AB_PATIO_FEED
+        if (s_dm && (in_obj(s_chat_entry, x, y, 4) || in_obj(s_off_dm, x, y, 5))) { return AB_WUI_ACT_DM; }
+#endif
         if (s_arrow[0] && in_obj(s_arrow[0], x, y, 4)) { return AB_WUI_ACT_PREV; }
         if (s_arrow[1] && in_obj(s_arrow[1], x, y, 4)) { return AB_WUI_ACT_NEXT; }
         if (in_obj(s_btn[0], x, y, 6)) { return AB_WUI_ACT_STATS; }
