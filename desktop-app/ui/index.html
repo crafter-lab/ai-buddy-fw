@@ -53,6 +53,25 @@
           <span class="nav-label">Agentes y Patio</span>
         </button>
 
+        <button class="nav-item" data-view="usage" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M4 15.5V10.5M8.5 15.5V6.5M13 15.5V9M16.5 15.5V4.5" stroke-linecap="round" />
+          </svg>
+          <span class="nav-label">Usage</span>
+        </button>
+
+        <button class="nav-item" data-view="patio" type="button">
+          <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="3" y="4" width="14" height="12" rx="2.5" />
+            <path d="M3 8H17" />
+            <circle cx="6.5" cy="12" r="1.2" fill="currentColor" />
+            <circle cx="10" cy="12" r="1.2" fill="currentColor" />
+            <circle cx="13.5" cy="12" r="1.2" fill="currentColor" />
+          </svg>
+          <span class="nav-label">Patio &amp; Bridge</span>
+          <span class="nav-dot hidden" id="navPatioDot"></span>
+        </button>
+
         <button class="nav-item" data-view="apps_mcp" type="button">
           <svg class="nav-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <rect x="3" y="3" width="6" height="6" rx="1.5" />
@@ -786,6 +805,23 @@
             <div class="row">
               <div class="row-sub mono" id="inspTestReply">Sin mensajes de prueba todavía.</div>
             </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Device DM Thread (0.8.7 Bridge)</div>
+                <div class="row-sub" id="inspDmMeta">Shared with ESP32 Agent Chat over local Mac Bridge (:7435).</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag mono" id="inspDmUnread">0 unread</span>
+                <button class="btn" id="btnDmBridgeMarkRead" type="button">Mark read</button>
+              </div>
+            </div>
+            <div class="dm-thread-box" id="inspDmThread"></div>
+            <div class="row">
+              <div class="row-actions">
+                <input class="text-input" id="inspDmInput" type="text" placeholder="Send DM to this agent (syncs with ESP32)..." aria-label="Send DM to agent" />
+                <button class="btn btn-primary" id="btnDmBridgeSend" type="button">Send DM</button>
+              </div>
+            </div>
           </div>
 
           <h2 class="section-heading">PokePET</h2>
@@ -820,6 +856,81 @@
                 <button class="btn" id="btnPetBall" type="button">Jugar</button>
                 <button class="btn" id="btnPetNap" type="button">Descansar</button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION: USAGE -->
+        <section class="view hidden" id="view-usage" aria-label="Usage">
+          <h2 class="section-heading">Real Local Usage (30d)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title" id="usageDashTitle">Scanning local usage sources...</div>
+                <div class="row-sub" id="usageDashSub">Reads numeric counters from ~/.claude, ~/.codex, Omniroute and Hermes; zero keys sent to the watch.</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag accent mono" id="usageDashPct">0 %</span>
+                <button class="btn btn-primary" id="btnUsageScan" type="button">Scan now</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="usage-kpi-grid">
+                <div class="usage-kpi"><span class="usage-kpi-label">Total Tokens (30d)</span><span class="usage-kpi-val mono" id="usageKpiTokens">0 tok</span></div>
+                <div class="usage-kpi"><span class="usage-kpi-label">Estimated Cost</span><span class="usage-kpi-val mono" id="usageKpiCost">$0.00</span></div>
+                <div class="usage-kpi"><span class="usage-kpi-label">Active Agents</span><span class="usage-kpi-val mono" id="usageKpiActive">0</span></div>
+                <div class="usage-kpi"><span class="usage-kpi-label">Sessions Scanned</span><span class="usage-kpi-val mono" id="usageKpiSessions">0</span></div>
+              </div>
+            </div>
+          </div>
+          <h2 class="section-heading">Per-Agent &amp; Provider Breakdown</h2>
+          <div class="group" id="usageBreakdownList">
+            <div class="row"><div class="row-sub">Click Scan now to load per-agent token and quota metrics.</div></div>
+          </div>
+        </section>
+
+        <!-- SECTION: PATIO & MAC BRIDGE -->
+        <section class="view hidden" id="view-patio" aria-label="Patio and Mac Bridge">
+          <h2 class="section-heading">Mac Bridge Relay (Firmware 0.8.7)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title" id="patioBridgeTitle">Patio Mac Bridge (:7435)</div>
+                <div class="row-sub mono" id="patioBridgeUrls">LAN: detecting... · Tailscale: detecting...</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag mono" id="patioBridgeBadge">Checking</span>
+                <span class="tag mono" id="patioTokenPrefix">Token: -</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">ESP32 USB-Serial Provisioning</div>
+                <div class="row-sub" id="patioSerialMeta">Connects your AI Buddy over Wi-Fi to this Mac Bridge so all 16 agents work with zero cloud token setup.</div>
+              </div>
+              <div class="row-actions">
+                <label class="toggle-inline"><input type="checkbox" id="chkPatioTailscale" /><span>Prefer Tailscale IP</span></label>
+                <button class="btn btn-primary" id="btnPatioProvision" type="button">Provision ESP32 (USB)</button>
+                <button class="btn" id="btnPatioSerialStatus" type="button">Check Status</button>
+                <button class="btn" id="btnPatioRotateToken" type="button">Rotate Token</button>
+              </div>
+            </div>
+            <div class="row">
+              <pre class="serial-pre" id="patioSerialOut">No serial check run yet. Connect AI Buddy via USB and click Provision ESP32 (USB).</pre>
+            </div>
+          </div>
+          <h2 class="section-heading">Integrated Patio Micro-App</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-actions patio-url-bar">
+                <input class="text-input" id="patioWebUrlInput" type="text" value="https://ai-buddy-patio.lovable.app" aria-label="Patio micro-app URL" />
+                <button class="btn" id="btnPatioLoadUrl" type="button">Save &amp; Load</button>
+                <button class="btn" id="btnPatioReloadFrame" type="button">Reload</button>
+                <button class="btn btn-primary" id="btnPatioOpenWindow" type="button">Open Window</button>
+              </div>
+            </div>
+            <div class="patio-frame-wrap">
+              <iframe id="patioMicroAppFrame" class="patio-iframe" title="AI Buddy Patio Micro-App" referrerpolicy="no-referrer"></iframe>
             </div>
           </div>
         </section>

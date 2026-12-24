@@ -14,6 +14,8 @@
     remote_control: "Control remoto",
     mac_controls: "Controles del Mac",
     agents: "Agentes y Patio",
+    usage: "Usage",
+    patio: "Patio & Bridge",
     apps_mcp: "Apps y MCP",
     approvals: "Aprobaciones",
     listen: "Escuchar",
@@ -32,6 +34,9 @@
 
   const appState = {
     currentView: "device",
+    patioBridge: { enabled: true, listening: false, port: 7435, lan_ip: "", tailscale_ip: "", bridge_url: "", tailscale_url: "", patio_web_url: "https://ai-buddy-patio.lovable.app", prefer_tailscale: false, token_set: false, token_prefix: "", serial_ports: [], total_unread_dms: 0, requests_served: 0, last_device_poll: "" },
+    patioFrameLoadedUrl: "",
+    patioDmThread: { unread: 0, messages: [] },
     wizardDismissed: false,
     wizardActive: false,
     wizardStep: 1,
@@ -201,6 +206,9 @@
   function setView(viewName, options = {}) {
     if (!VIEW_TITLES[viewName]) return;
     appState.currentView = viewName;
+    if (viewName === "usage") renderUsageView();
+    if (viewName === "patio") { refreshPatioBridge(); renderPatioView(); }
+    if (viewName === "agents") refreshSelectedAgentDmThread();
     appState.wizardActive = viewName === "wizard";
 
     document.querySelectorAll(".view").forEach((el) => {
@@ -646,6 +654,7 @@
         appState.agents.selected_agent_id = a.id;
         invoke && invoke("agents_select", { agentId: a.id }).catch(() => {});
         renderAgentsView();
+        refreshSelectedAgentDmThread();
       });
       grid.appendChild(btn);
     }
@@ -2515,6 +2524,7 @@
       if (!payload) return;
       Object.assign(appState.agents, payload);
       renderAgentsView();
+      renderUsageView();
     });
 
     listen("agent_router", ({ payload }) => {
@@ -2581,6 +2591,246 @@
     });
   }
 
+  /* ---- Phase 3: Usage Dashboard, Integrated Patio Micro-App & Mac Bridge ---- */
+  function renderUsageView() {
+    const U = (appState.agents && appState.agents.usage) || {};
+    const title = $("usageDashTitle");
+    if (title) {
+      title.textContent = U.live
+        ? (U.total_tokens_label || "0 tok") + " · " + (U.est_cost_label || "$0.00") + " (30d)"
+        : "Scanning local usage sources...";
+    }
+    const sub = $("usageDashSub");
+    if (sub && U.source_note) sub.textContent = U.source_note;
+    const pctTag = $("usageDashPct");
+    if (pctTag) {
+      const pct = Number(U.quota_pct || 0);
+      pctTag.textContent = pct + " %";
+      pctTag.className = "tag mono " + (pct >= 90 ? "warn" : U.live ? "ok" : "accent");
+    }
+    if ($("usageKpiTokens")) $("usageKpiTokens").textContent = U.total_tokens_label || "0 tok";
+    if ($("usageKpiCost")) $("usageKpiCost").textContent = U.est_cost_label || "$0.00";
+    if ($("usageKpiActive")) $("usageKpiActive").textContent = String(U.active_agents_count || 0);
+    if ($("usageKpiSessions")) $("usageKpiSessions").textContent = String(U.sessions_scanned || 0);
+    const wrap = $("usageBreakdownList");
+    if (!wrap) return;
+    const rows = Array.isArray(U.per_agent) ? U.per_agent : [];
+    wrap.innerHTML = "";
+    if (rows.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "row";
+      empty.innerHTML = '<div class="row-sub">No per-agent usage rows detected yet. Click Scan now.</div>';
+      wrap.appendChild(empty);
+      return;
+    }
+    for (const r of rows) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const pct = Math.max(0, Math.min(100, Number(r.quota_pct || 0)));
+      const badgeCls = r.running ? "tag ok" : "tag";
+      const badgeTxt = r.running ? "Running" : (r.source || "Local");
+      const fillCls = pct >= 85 ? "usage-bar-fill warn" : "usage-bar-fill";
+      row.innerHTML =
+        '<div class="usage-agent-row"><div class="usage-agent-head"><div>' +
+        '<span class="row-title">' + escapeHtml(r.name) + '</span>' +
+        '<span class="row-sub mono"> · ' + escapeHtml(r.source || "") + ' · ' + escapeHtml(r.quota_note || "") + '</span>' +
+        '</div><div class="row-actions">' +
+        '<span class="tag mono">' + escapeHtml(r.tokens_label || "0 tok") + '</span>' +
+        '<span class="tag mono">' + escapeHtml(r.cost_label || "$0.00") + '</span>' +
+        '<span class="' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+        '</div></div><div class="usage-bar-track"><div class="' + fillCls + '"></div></div></div>';
+      const fillEl = row.querySelector(".usage-bar-fill");
+      if (fillEl) fillEl.style.width = pct + "%";
+      wrap.appendChild(row);
+    }
+  }
+
+  function renderPatioView() {
+    const B = appState.patioBridge || {};
+    const title = $("patioBridgeTitle");
+    if (title) title.textContent = "Patio Mac Bridge (:" + (B.port || 7435) + ") · " + (B.requests_served || 0) + " device polls";
+    const urls = $("patioBridgeUrls");
+    if (urls) {
+      const tsPart = B.tailscale_url ? (" · Tailscale: " + B.tailscale_url) : " · Tailscale: offline";
+      const pollPart = B.last_device_poll ? (" · Last poll: " + B.last_device_poll.slice(11, 19) + "Z") : "";
+      urls.textContent = "LAN: http://" + (B.lan_ip || "127.0.0.1") + ":" + (B.port || 7435) + tsPart + pollPart;
+    }
+    const badge = $("patioBridgeBadge");
+    if (badge) {
+      badge.textContent = B.listening ? "Listening" : "Stopped";
+      badge.className = "tag mono " + (B.listening ? "ok" : "warn");
+    }
+    const tokTag = $("patioTokenPrefix");
+    if (tokTag) {
+      tokTag.textContent = B.token_set ? ("Token: " + (B.token_prefix || "") + "...") : "No token";
+      tokTag.className = "tag mono " + (B.token_set ? "accent" : "warn");
+    }
+    const chkTs = $("chkPatioTailscale");
+    if (chkTs) chkTs.checked = !!B.prefer_tailscale;
+    const serialMeta = $("patioSerialMeta");
+    if (serialMeta) {
+      const ports = Array.isArray(B.serial_ports) ? B.serial_ports : [];
+      serialMeta.textContent = ports.length
+        ? ("ESP32 USB detected: " + ports.join(", ") + " · Active bridge target: " + (B.bridge_url || ""))
+        : "No ESP32 USB serial port detected (/dev/cu.usbmodem*). Connect via USB to provision.";
+    }
+    const navDot = $("navPatioDot");
+    if (navDot) navDot.classList.toggle("hidden", !(B.total_unread_dms > 0));
+    const urlInput = $("patioWebUrlInput");
+    const targetUrl = B.patio_web_url || "https://ai-buddy-patio.lovable.app";
+    if (urlInput && document.activeElement !== urlInput) urlInput.value = targetUrl;
+    const frame = $("patioMicroAppFrame");
+    if (frame && appState.currentView === "patio" && appState.patioFrameLoadedUrl !== targetUrl) {
+      frame.src = targetUrl;
+      appState.patioFrameLoadedUrl = targetUrl;
+    }
+  }
+
+  function renderSelectedAgentDmThread() {
+    const box = $("inspDmThread");
+    const unreadEl = $("inspDmUnread");
+    if (!box) return;
+    const th = appState.patioDmThread || { unread: 0, messages: [] };
+    if (unreadEl) {
+      unreadEl.textContent = (th.unread || 0) + " unread";
+      unreadEl.className = "tag mono " + (th.unread > 0 ? "accent" : "");
+    }
+    box.innerHTML = "";
+    const msgs = Array.isArray(th.messages) ? th.messages : [];
+    if (msgs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "row-sub";
+      empty.textContent = "No bridge DMs with this agent yet. Messages from ESP32 or here appear live.";
+      box.appendChild(empty);
+      return;
+    }
+    for (const m of msgs) {
+      const div = document.createElement("div");
+      div.className = "dm-bubble " + (m.sender === "owner" ? "owner" : "agent");
+      div.innerHTML = "<div>" + escapeHtml(m.body) + '</div><div class="dm-bubble-meta mono">' + escapeHtml(m.sender) + " · " + escapeHtml((m.created_at || "").slice(11, 19)) + "</div>";
+      box.appendChild(div);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function refreshSelectedAgentDmThread() {
+    if (!invoke) return;
+    const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+    try {
+      const th = await invoke("patio_bridge_dms_get", { agentId: aid });
+      if (th) { appState.patioDmThread = th; renderSelectedAgentDmThread(); }
+    } catch (_) {}
+  }
+
+  async function refreshPatioBridge() {
+    if (!invoke) return;
+    try {
+      const st = await invoke("patio_bridge_status");
+      if (st) { Object.assign(appState.patioBridge, st); renderPatioView(); }
+    } catch (_) {}
+  }
+
+  function bindPhase3Events() {
+    $("btnUsageScan")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        const snap = await invoke("agents_refresh_live");
+        if (snap) { Object.assign(appState.agents, snap); renderAgentsView(); renderUsageView(); }
+      } catch (_) {}
+    });
+    $("btnPatioProvision")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const out = $("patioSerialOut");
+      if (out) out.textContent = "Provisioning ESP32 over USB serial (setting bridge URL + 64-hex token + polling)...";
+      try {
+        const res = await invoke("patio_bridge_provision_serial", { port: null });
+        if (out) out.textContent = "[" + res.port + "] Target: " + res.bridge_url + " · token=" + (res.token_set ? "set" : "missing") + " · health=" + (res.health_ok ? "OK" : "pending") + "\n" + (res.status_output || "");
+        refreshPatioBridge();
+      } catch (e) { if (out) out.textContent = "Provision error: " + String(e); }
+    });
+    $("btnPatioSerialStatus")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const out = $("patioSerialOut");
+      if (out) out.textContent = "Reading patio status over USB serial...";
+      try {
+        const res = await invoke("patio_bridge_serial_status", { port: null });
+        if (out) out.textContent = "[" + res.port + "] token=" + (res.token_set ? "set" : "missing") + " · health=" + (res.health_ok ? "OK" : "check") + "\n" + (res.status_output || "");
+        refreshPatioBridge();
+      } catch (e) { if (out) out.textContent = "Serial status error: " + String(e); }
+    });
+    $("btnPatioRotateToken")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      try {
+        const st = await invoke("patio_bridge_rotate_token");
+        Object.assign(appState.patioBridge, st);
+        renderPatioView();
+        const out = $("patioSerialOut");
+        if (out) out.textContent = "Token rotated in macOS Keychain. Click Provision ESP32 (USB) to sync the watch.";
+      } catch (_) {}
+    });
+    $("chkPatioTailscale")?.addEventListener("change", async (ev) => {
+      if (!invoke) return;
+      try {
+        const st = await invoke("patio_bridge_set_config", { preferTailscale: !!ev.target.checked });
+        Object.assign(appState.patioBridge, st);
+        renderPatioView();
+      } catch (_) {}
+    });
+    $("btnPatioLoadUrl")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const val = ($("patioWebUrlInput")?.value || "").trim();
+      if (!val) return;
+      try {
+        const st = await invoke("patio_bridge_set_config", { patioWebUrl: val });
+        Object.assign(appState.patioBridge, st);
+        appState.patioFrameLoadedUrl = "";
+        renderPatioView();
+      } catch (e) { const out = $("patioSerialOut"); if (out) out.textContent = "Invalid URL: " + String(e); }
+    });
+    $("btnPatioReloadFrame")?.addEventListener("click", () => {
+      const frame = $("patioMicroAppFrame");
+      const url = (appState.patioBridge && appState.patioBridge.patio_web_url) || "https://ai-buddy-patio.lovable.app";
+      if (frame) { frame.src = url; appState.patioFrameLoadedUrl = url; }
+    });
+    $("btnPatioOpenWindow")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      try { await invoke("patio_open_window"); } catch (e) { const out = $("patioSerialOut"); if (out) out.textContent = "Could not open Patio window: " + String(e); }
+    });
+    $("btnDmBridgeSend")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const inp = $("inspDmInput");
+      const body = (inp?.value || "").trim();
+      if (!body) return;
+      const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+      if (inp) inp.value = "";
+      try {
+        const th = await invoke("patio_bridge_dm_send", { agentId: aid, body });
+        if (th) { appState.patioDmThread = th; renderSelectedAgentDmThread(); }
+      } catch (_) {}
+    });
+    $("btnDmBridgeMarkRead")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+      try {
+        const st = await invoke("patio_bridge_dm_mark_read", { agentId: aid });
+        Object.assign(appState.patioBridge, st);
+        renderPatioView();
+        refreshSelectedAgentDmThread();
+      } catch (_) {}
+    });
+    if (listen) {
+      listen("patio-bridge-status", ({ payload }) => {
+        if (!payload) return;
+        Object.assign(appState.patioBridge, payload);
+        renderPatioView();
+      });
+      listen("patio-bridge-dm", () => {
+        refreshSelectedAgentDmThread();
+        refreshPatioBridge();
+      });
+    }
+  }
+
   /* ---- Init ---- */
   bindEvents();
   bindBackendEvents();
@@ -2591,6 +2841,9 @@
   loadNotifyPrefs();
   refreshMacControls();
   refreshAgentsAndCfg();
+  bindPhase3Events();
+  refreshPatioBridge();
+  refreshSelectedAgentDmThread();
   setInterval(refreshSnapshot, 4000);
   setInterval(refreshApprove, 5000);
   setInterval(refreshMacControls, 6000);

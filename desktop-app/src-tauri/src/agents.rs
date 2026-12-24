@@ -54,6 +54,20 @@ impl Default for PokePetState {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentUsageRow {
+    pub agent_id: String,
+    pub name: String,
+    pub source: String,
+    pub tokens: u64,
+    pub tokens_label: String,
+    pub requests: u64,
+    pub cost_label: String,
+    pub quota_pct: u8,
+    pub quota_note: String,
+    pub running: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UsageSummary {
     pub live: bool,
     pub quota_pct: u8,
@@ -62,6 +76,8 @@ pub struct UsageSummary {
     pub active_agents_count: usize,
     pub sessions_scanned: usize,
     pub source_note: String,
+    #[serde(default)]
+    pub per_agent: Vec<AgentUsageRow>,
 }
 
 impl Default for UsageSummary {
@@ -73,7 +89,8 @@ impl Default for UsageSummary {
             est_cost_label: "$0.00".into(),
             active_agents_count: 0,
             sessions_scanned: 0,
-            source_note: "Listo para escanear procesos y uso local (~/.claude)".into(),
+            source_note: "Ready to scan local processes and usage (~/.claude, ~/.codex, Omniroute, Hermes)".into(),
+            per_agent: Vec::new(),
         }
     }
 }
@@ -452,6 +469,9 @@ struct MultiSourceUsage {
     total_tokens: u64,
     total_cost: f64,
     claude_sessions: usize,
+    codex_sessions: usize,
+    codex_primary_pct: Option<u8>,
+    codex_secondary_pct: Option<u8>,
     sources_found: Vec<&'static str>,
 }
 
@@ -505,6 +525,105 @@ pub fn parse_omniroute_usage_rows(raw: &str) -> HashMap<String, (u64, u64)> {
         entry.1 = entry.1.saturating_add(reqs);
     }
     map
+}
+
+
+/// Parses a Codex rollout JSONL line for event_msg / token_count, returning
+/// (total_tokens, primary_pct, secondary_pct).
+pub fn parse_codex_token_count_line(line: &str) -> Option<(u64, Option<u8>, Option<u8>)> {
+    if !line.contains("token_count") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let payload = v.get("payload")?;
+    if payload.get("type").and_then(|x| x.as_str()) != Some("token_count") {
+        return None;
+    }
+    let total = payload
+        .get("info")
+        .and_then(|i| i.get("total_token_usage"))
+        .and_then(|u| u.get("total_tokens"))
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0);
+    let rl = payload.get("rate_limits");
+    let prim = rl
+        .and_then(|r| r.get("primary"))
+        .and_then(|p| p.get("used_percent"))
+        .and_then(|x| x.as_f64())
+        .map(|f| f.round().clamp(0.0, 100.0) as u8);
+    let sec = rl
+        .and_then(|r| r.get("secondary"))
+        .and_then(|p| p.get("used_percent"))
+        .and_then(|x| x.as_f64())
+        .map(|f| f.round().clamp(0.0, 100.0) as u8);
+    Some((total, prim, sec))
+}
+
+fn scan_local_codex_usage() -> (u64, f64, usize, Option<u8>, Option<u8>) {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let root = PathBuf::from(home).join(".codex").join("sessions");
+    if !root.exists() {
+        return (0, 0.0, 0, None, None);
+    }
+    let cutoff = SystemTime::now()
+        .checked_sub(Duration::from_secs(30 * 86400))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut stack = vec![root];
+    let mut total_tokens: u64 = 0;
+    let mut sessions: usize = 0;
+    let mut latest_mtime = SystemTime::UNIX_EPOCH;
+    let mut latest_prim: Option<u8> = None;
+    let mut latest_sec: Option<u8> = None;
+
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            if p.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            if mtime < cutoff {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&p) else { continue };
+            let mut session_max: u64 = 0;
+            let mut file_prim: Option<u8> = None;
+            let mut file_sec: Option<u8> = None;
+            for line in text.lines() {
+                if let Some((tok, pr, sc)) = parse_codex_token_count_line(line) {
+                    if tok > session_max {
+                        session_max = tok;
+                    }
+                    if pr.is_some() {
+                        file_prim = pr;
+                    }
+                    if sc.is_some() {
+                        file_sec = sc;
+                    }
+                }
+            }
+            if session_max > 0 {
+                sessions += 1;
+                total_tokens = total_tokens.saturating_add(session_max);
+            }
+            if mtime >= latest_mtime && (file_prim.is_some() || file_sec.is_some()) {
+                latest_mtime = mtime;
+                latest_prim = file_prim;
+                latest_sec = file_sec;
+            }
+        }
+    }
+    let est_cost = (total_tokens as f64) * 1.5e-6;
+    (total_tokens, est_cost, sessions, latest_prim, latest_sec)
 }
 
 fn scan_multi_source_usage() -> MultiSourceUsage {
@@ -566,6 +685,24 @@ fn scan_multi_source_usage() -> MultiSourceUsage {
                 let cur_c = res.by_agent_cost.entry("hermes_pana".into()).or_insert(0.0);
                 *cur_c = if h_cost > 0.0 { h_cost } else { (*cur_c).max((h_tok as f64) * 1.2e-6) };
             }
+        }
+    }
+
+
+    // 4) Local Codex CLI JSONL sessions (last 30d + real rate limit percentages)
+    let (x_tok, x_cost, x_sess, x_prim, x_sec) = scan_local_codex_usage();
+    res.codex_sessions = x_sess;
+    res.codex_primary_pct = x_prim;
+    res.codex_secondary_pct = x_sec;
+    if x_tok > 0 || x_sess > 0 || x_sec.is_some() {
+        res.sources_found.push("Codex");
+        let cur_t = res.by_agent_tokens.entry("codex".into()).or_insert(0);
+        *cur_t = (*cur_t).max(x_tok);
+        let cur_r = res.by_agent_reqs.entry("codex".into()).or_insert(0);
+        *cur_r = cur_r.saturating_add(x_sess as u64);
+        let cur_c = res.by_agent_cost.entry("codex".into()).or_insert(0.0);
+        if *cur_c < x_cost {
+            *cur_c = x_cost;
         }
     }
 
@@ -704,6 +841,57 @@ pub fn refresh_live_and_push(
             }
         }
     }
+    let mut per_agent_rows: Vec<AgentUsageRow> = Vec::new();
+    {
+        let list = hub.agents.lock().unwrap();
+        for a in list.iter() {
+            let a_tok = multi.by_agent_tokens.get(&a.id).copied().unwrap_or(0);
+            let a_reqs = multi.by_agent_reqs.get(&a.id).copied().unwrap_or(0);
+            let a_cost = multi.by_agent_cost.get(&a.id).copied().unwrap_or(0.0);
+            if a_tok == 0 && a_reqs == 0 && !a.running && !a.configured {
+                continue;
+            }
+            let (source, q_pct, q_note) = if a.id == "claude_code" {
+                (
+                    "~/.claude".to_string(),
+                    a.usage_pct,
+                    format!("{} sessions (30d)", multi.claude_sessions),
+                )
+            } else if a.id == "codex" {
+                let qp = multi.codex_secondary_pct.or(multi.codex_primary_pct).unwrap_or(a.usage_pct);
+                let note = match (multi.codex_primary_pct, multi.codex_secondary_pct) {
+                    (Some(p), Some(s)) => format!("5h: {}% · 7d: {}% · {} sessions", p, s, multi.codex_sessions),
+                    (None, Some(s)) => format!("7d: {}% · {} sessions", s, multi.codex_sessions),
+                    _ => format!("{} sessions (30d)", multi.codex_sessions),
+                };
+                ("~/.codex".to_string(), qp, note)
+            } else if a.id == "hermes_pana" {
+                ("Hermes / Omniroute".to_string(), a.usage_pct, format!("{} calls", a_reqs))
+            } else if a_tok > 0 || a_reqs > 0 {
+                ("Omniroute".to_string(), a.usage_pct, format!("{} req", a_reqs))
+            } else {
+                (
+                    "Local Mac".to_string(),
+                    a.usage_pct,
+                    if a.running { "Running now".into() } else { "Configured".into() },
+                )
+            };
+            per_agent_rows.push(AgentUsageRow {
+                agent_id: a.id.clone(),
+                name: a.name.clone(),
+                source,
+                tokens: a_tok,
+                tokens_label: if a_tok > 0 { format_tokens_compact(a_tok) } else { "0 tok".into() },
+                requests: a_reqs,
+                cost_label: format!("${:.2}", a_cost),
+                quota_pct: q_pct,
+                quota_note: q_note,
+                running: a.running,
+            });
+        }
+    }
+    per_agent_rows.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| b.running.cmp(&a.running)));
+
     let src_str = if multi.sources_found.is_empty() {
         "local".to_string()
     } else {
@@ -716,7 +904,8 @@ pub fn refresh_live_and_push(
         u.total_tokens_label = tok_label.clone();
         u.est_cost_label = cost_label.clone();
         u.active_agents_count = active_cnt;
-        u.sessions_scanned = sessions;
+        u.sessions_scanned = sessions + multi.codex_sessions;
+        u.per_agent = per_agent_rows;
         u.source_note = format!(
             "{active_cnt} activos · fuentes reales: {src_str} · 0 llaves en aparato"
         );
@@ -1000,5 +1189,13 @@ mod tests {
         assert_eq!(parsed.get("codex"), Some(&(520_000, 100)));
         assert_eq!(parsed.get("claude_code"), Some(&(105_000, 50)));
         assert_eq!(parsed.get("grok_bot"), Some(&(0, 12)));
+    }
+
+    #[test]
+    fn parses_codex_token_count_and_rate_limits() {
+        let line = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":24237}},"rate_limits":{"primary":{"used_percent":4.0},"secondary":{"used_percent":32.0}}}}"#;
+        let parsed = parse_codex_token_count_line(line).expect("should parse codex token_count");
+        assert_eq!(parsed, (24237, Some(4), Some(32)));
+        assert!(parse_codex_token_count_line(r#"{"type":"other"}"#).is_none());
     }
 }

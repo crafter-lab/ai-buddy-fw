@@ -16,6 +16,7 @@ mod link;
 mod mac_controls;
 mod mcp_apps;
 mod notify;
+mod patio_bridge;
 mod platform;
 mod pointer;
 mod qr_pair;
@@ -584,6 +585,10 @@ pub fn run() {
     let games_bridge_state = games_bridge::new_state();
     let games_for_setup = Arc::clone(&games_bridge_state);
     let notify_state = notify::new_state();
+    let patio_bridge_state = patio_bridge::new_state();
+    let patio_bridge_for_setup = Arc::clone(&patio_bridge_state);
+    let agents_for_patio = Arc::clone(&agents_state);
+    let router_for_patio = Arc::clone(&agent_router_state);
     let stopping_for_setup = Arc::clone(&stopping);
 
     let mut builder = tauri::Builder::default()
@@ -608,6 +613,7 @@ pub fn run() {
         .manage(store_state)
         .manage(games_bridge_state)
         .manage(notify_state)
+        .manage(patio_bridge_state)
         .invoke_handler(tauri::generate_handler![
             hub_snapshot,
             restart_bridge,
@@ -704,7 +710,16 @@ pub fn run() {
             qr_pair::qr_validate_payload,
             notify::notify_prefs_get,
             notify::notify_prefs_set,
-            notify::notify_test
+            notify::notify_test,
+            patio_bridge::patio_bridge_status,
+            patio_bridge::patio_bridge_set_config,
+            patio_bridge::patio_bridge_rotate_token,
+            patio_bridge::patio_bridge_provision_serial,
+            patio_bridge::patio_bridge_serial_status,
+            patio_bridge::patio_bridge_dms_get,
+            patio_bridge::patio_bridge_dm_send,
+            patio_bridge::patio_bridge_dm_mark_read,
+            patio_bridge::patio_open_window
         ]);
 
     #[cfg(desktop)]
@@ -746,6 +761,13 @@ pub fn run() {
                 app.handle().clone(),
                 Arc::clone(&agents_for_setup),
                 Arc::clone(&link_for_setup),
+                Arc::clone(&stopping_for_setup),
+            );
+            patio_bridge::start_server(
+                app.handle().clone(),
+                Arc::clone(&patio_bridge_for_setup),
+                Arc::clone(&agents_for_patio),
+                Arc::clone(&router_for_patio),
                 Arc::clone(&stopping_for_setup),
             );
             voice_gw::start_server(

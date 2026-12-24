@@ -1,0 +1,1183 @@
+//! Local Patio Mac Bridge / Relay (:7435) and USB-serial provisioner for AI Buddy Firmware 0.8.7+.
+//! Speaks the exact `docs/patio-feed.md` Device API (`GET /api/device/feed`, `GET /api/device/dm`,
+//! `POST /api/device/dm`) so the ESP32-S3 connects over local Wi-Fi / Tailscale to all 16 Mac agents
+//! without exposing cloud keys on the watch.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Read;
+use std::net::UdpSocket;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+pub const DEFAULT_BRIDGE_PORT: u16 = 7435;
+pub const DEFAULT_PATIO_WEB_URL: &str = "https://ai-buddy-patio.lovable.app";
+const KEYCHAIN_SERVICE: &str = "com.aibuddy.hub.patio";
+const KEYCHAIN_ACCOUNT: &str = "device_token";
+const MAX_FEED_BYTES: usize = 8192;
+const MAX_DM_BODY_BYTES: usize = 256;
+const MAX_POST_BODY_BYTES: usize = 160;
+const MAX_THREAD_MSGS: usize = 40;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PatioBridgeConfig {
+    pub enabled: bool,
+    pub port: u16,
+    pub patio_web_url: String,
+    #[serde(default)]
+    pub prefer_tailscale: bool,
+}
+
+impl Default for PatioBridgeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: DEFAULT_BRIDGE_PORT,
+            patio_web_url: DEFAULT_PATIO_WEB_URL.into(),
+            prefer_tailscale: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DmMessage {
+    pub id: String,
+    pub sender: String, // "owner" | "agent"
+    pub body: String,
+    pub created_at: String,
+    pub client_msg_id: Option<String>,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DmThread {
+    pub unread: u32,
+    pub messages: Vec<DmMessage>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct PersistedDms {
+    threads: HashMap<String, DmThread>,
+    /// Idempotency map: client_msg_id -> (canonical_agent, body)
+    idempotency: HashMap<String, (String, String)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PatioBridgeStatus {
+    pub enabled: bool,
+    pub listening: bool,
+    pub port: u16,
+    pub lan_ip: String,
+    pub tailscale_ip: String,
+    pub bridge_url: String,
+    pub tailscale_url: String,
+    pub patio_web_url: String,
+    pub prefer_tailscale: bool,
+    pub token_set: bool,
+    pub token_prefix: String,
+    pub serial_ports: Vec<String>,
+    pub total_unread_dms: u32,
+    pub requests_served: u64,
+    pub last_device_poll: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SerialProvisionResult {
+    pub ok: bool,
+    pub port: String,
+    pub bridge_url: String,
+    pub health_ok: bool,
+    pub token_set: bool,
+    pub status_output: String,
+}
+
+pub struct PatioBridgeHub {
+    pub config: Mutex<PatioBridgeConfig>,
+    pub listening: AtomicBool,
+    token: Mutex<String>,
+    dms: Mutex<PersistedDms>,
+    requests_served: Mutex<u64>,
+    last_device_poll: Mutex<String>,
+}
+
+pub type PatioBridgeState = Arc<PatioBridgeHub>;
+
+fn aibuddy_dir() -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join(".aibuddy")
+}
+
+fn config_path() -> PathBuf {
+    aibuddy_dir().join("patio-bridge.json")
+}
+
+fn dms_path() -> PathBuf {
+    aibuddy_dir().join("patio-bridge-dms.json")
+}
+
+fn token_fallback_path() -> PathBuf {
+    aibuddy_dir().join("patio-device-token")
+}
+
+pub fn generate_hex_token_64() -> String {
+    let mut buf = [0u8; 32];
+    if getrandom::getrandom(&mut buf).is_err() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for (i, b) in buf.iter_mut().enumerate() {
+            *b = ((nanos >> ((i % 16) * 8)) as u8) ^ ((i as u8).wrapping_mul(37));
+        }
+    }
+    let mut out = String::with_capacity(64);
+    for b in buf {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+pub fn generate_uuid_v4() -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::getrandom(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
+pub fn now_iso8601_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // Civil-from-days algorithm (Howard Hinnant), pure Rust, zero dependencies.
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let hour = rem / 3600;
+    let min = (rem % 3600) / 60;
+    let sec = rem % 60;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z",
+        year, m, d, hour, min, sec
+    )
+}
+
+pub fn is_valid_hex_token(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn is_valid_agent_id(s: &str) -> bool {
+    if s.is_empty() || s.len() > 47 {
+        return false;
+    }
+    for (i, b) in s.bytes().enumerate() {
+        let ok = matches!(b, b'0'..=b'9' | b'a'..=b'z') || (i > 0 && (b == b'_' || b == b'-'));
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_valid_uuid(s: &str) -> bool {
+    if s.len() != 36 {
+        return false;
+    }
+    for (i, b) in s.bytes().enumerate() {
+        let ok = if i == 8 || i == 13 || i == 18 || i == 23 {
+            b == b'-'
+        } else {
+            b.is_ascii_hexdigit()
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> (String, bool) {
+    if s.len() <= max_bytes {
+        return (s.to_string(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (s[..end].to_string(), true)
+}
+
+pub fn verify_bearer(auth_header: Option<&str>, expected_token: &str) -> bool {
+    let Some(hdr) = auth_header else {
+        return false;
+    };
+    let Some(rest) = hdr.strip_prefix("Bearer ").or_else(|| hdr.strip_prefix("bearer ")) else {
+        return false;
+    };
+    let candidate = rest.trim().to_ascii_lowercase();
+    if candidate.len() != 64 || expected_token.len() != 64 {
+        return false;
+    }
+    candidate.as_bytes().ct_eq(expected_token.as_bytes()).into()
+}
+
+pub fn detect_lan_ip() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                let ip = addr.ip().to_string();
+                if !ip.starts_with("127.") && !ip.starts_with("0.") {
+                    return ip;
+                }
+            }
+        }
+    }
+    "127.0.0.1".into()
+}
+
+pub fn detect_tailscale_ip() -> String {
+    let ts = crate::tailscale::query_local();
+    if ts.running && !ts.tailscale_ip.is_empty() {
+        ts.tailscale_ip
+    } else {
+        String::new()
+    }
+}
+
+pub fn list_serial_ports() -> Vec<String> {
+    let mut ports = Vec::new();
+    if let Ok(rd) = fs::read_dir("/dev") {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("cu.usbmodem") || name.starts_with("cu.usbserial") {
+                ports.push(format!("/dev/{}", name));
+            }
+        }
+    }
+    ports.sort();
+    ports
+}
+
+fn load_or_create_token() -> String {
+    if let Some(raw) = crate::platform::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
+        if let Ok(s) = String::from_utf8(raw) {
+            let t = s.trim().to_ascii_lowercase();
+            if is_valid_hex_token(&t) {
+                return t;
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(token_fallback_path()) {
+        let t = raw.trim().to_ascii_lowercase();
+        if is_valid_hex_token(&t) {
+            let _ = crate::platform::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, t.as_bytes());
+            return t;
+        }
+    }
+    let fresh = generate_hex_token_64();
+    save_token(&fresh);
+    fresh
+}
+
+fn save_token(token: &str) {
+    if !crate::platform::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, token.as_bytes()) {
+        let p = token_fallback_path();
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(&p, format!("{}
+", token));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+fn load_config() -> PatioBridgeConfig {
+    fs::read_to_string(config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<PatioBridgeConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(cfg: &PatioBridgeConfig) {
+    let p = config_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(cfg) {
+        let _ = fs::write(p, s);
+    }
+}
+
+fn load_dms() -> PersistedDms {
+    fs::read_to_string(dms_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<PersistedDms>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_dms(dms: &PersistedDms) {
+    let p = dms_path();
+    if let Some(dir) = p.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(dms) {
+        let _ = fs::write(p, s);
+    }
+}
+
+pub fn new_state() -> PatioBridgeState {
+    Arc::new(PatioBridgeHub {
+        config: Mutex::new(load_config()),
+        listening: AtomicBool::new(false),
+        token: Mutex::new(load_or_create_token()),
+        dms: Mutex::new(load_dms()),
+        requests_served: Mutex::new(0),
+        last_device_poll: Mutex::new(String::new()),
+    })
+}
+
+pub fn status_snapshot(hub: &PatioBridgeHub) -> PatioBridgeStatus {
+    let cfg = hub.config.lock().unwrap().clone();
+    let tok = hub.token.lock().unwrap().clone();
+    let lan_ip = detect_lan_ip();
+    let ts_ip = detect_tailscale_ip();
+    let bridge_url = if cfg.prefer_tailscale && !ts_ip.is_empty() {
+        format!("http://{}:{}", ts_ip, cfg.port)
+    } else {
+        format!("http://{}:{}", lan_ip, cfg.port)
+    };
+    let tailscale_url = if ts_ip.is_empty() {
+        String::new()
+    } else {
+        format!("http://{}:{}", ts_ip, cfg.port)
+    };
+    let total_unread: u32 = hub
+        .dms
+        .lock()
+        .unwrap()
+        .threads
+        .values()
+        .map(|t| t.unread)
+        .sum();
+    PatioBridgeStatus {
+        enabled: cfg.enabled,
+        listening: hub.listening.load(Ordering::SeqCst),
+        port: cfg.port,
+        lan_ip,
+        tailscale_ip: ts_ip,
+        bridge_url,
+        tailscale_url,
+        patio_web_url: cfg.patio_web_url,
+        prefer_tailscale: cfg.prefer_tailscale,
+        token_set: is_valid_hex_token(&tok),
+        token_prefix: tok.chars().take(6).collect(),
+        serial_ports: list_serial_ports(),
+        total_unread_dms: total_unread,
+        requests_served: *hub.requests_served.lock().unwrap(),
+        last_device_poll: hub.last_device_poll.lock().unwrap().clone(),
+    }
+}
+
+pub fn build_feed_json(hub: &PatioBridgeHub, agents_hub: &crate::agents::AgentsHub) -> String {
+    let snap = crate::agents::snapshot(agents_hub);
+    let dms = hub.dms.lock().unwrap();
+
+    let mut agents_arr = Vec::with_capacity(snap.agents.len());
+    let mut needs_owner: usize = 0;
+    let mut recent_posts: Vec<(String, Value)> = Vec::new();
+
+    for a in &snap.agents {
+        let fw_id = crate::agent_router::to_fw_agent_id(&a.id);
+        let thread = dms.threads.get(&a.id);
+        let unread = thread.map(|t| t.unread).unwrap_or(0);
+        let last_post_at = thread
+            .and_then(|t| t.messages.last())
+            .map(|m| m.created_at.clone());
+        if a.status == "wait" || unread > 0 {
+            needs_owner += 1;
+        }
+        if let Some(t) = thread {
+            for m in t.messages.iter().rev().take(2) {
+                if m.sender == "agent" {
+                    let (short_body, _) = truncate_utf8_bytes(&m.body, 80);
+                    recent_posts.push((
+                        m.created_at.clone(),
+                        json!({
+                            "id": m.id,
+                            "author_agent_id": a.id,
+                            "body": short_body,
+                            "created_at": m.created_at,
+                        }),
+                    ));
+                }
+            }
+        }
+        agents_arr.push(json!({
+            "id": a.id,
+            "fw_id": fw_id,
+            "status": a.status,
+            "last_post_at": last_post_at,
+            "unread_dms_owner": unread,
+        }));
+    }
+
+    recent_posts.sort_by(|a, b| b.0.cmp(&a.0));
+    let latest_posts: Vec<Value> = recent_posts.into_iter().take(5).map(|(_, v)| v).collect();
+
+    let payload = json!({
+        "agents": agents_arr,
+        "needs_owner_total": needs_owner,
+        "latest_posts": latest_posts,
+    });
+    let mut out = payload.to_string();
+    if out.len() > MAX_FEED_BYTES {
+        let compact = json!({
+            "agents": agents_arr,
+            "needs_owner_total": needs_owner,
+            "latest_posts": [],
+        });
+        out = compact.to_string();
+    }
+    out
+}
+
+pub fn build_dm_get_json(hub: &PatioBridgeHub, requested_agent: &str, limit: usize) -> String {
+    let canonical = crate::agent_router::normalize_agent_id(requested_agent);
+    let dms = hub.dms.lock().unwrap();
+    let lim = limit.clamp(1, 6);
+    let (unread, msgs): (u32, Vec<Value>) = match dms.threads.get(&canonical) {
+        Some(t) => {
+            let start = t.messages.len().saturating_sub(lim);
+            let slice = t.messages[start..]
+                .iter()
+                .map(|m| {
+                    let (body, trunc) = truncate_utf8_bytes(&m.body, MAX_DM_BODY_BYTES);
+                    json!({
+                        "id": m.id,
+                        "sender": m.sender,
+                        "body": body,
+                        "created_at": m.created_at,
+                        "client_msg_id": m.client_msg_id,
+                        "truncated": m.truncated || trunc,
+                    })
+                })
+                .collect();
+            (t.unread, slice)
+        }
+        None => (0, Vec::new()),
+    };
+    json!({
+        "agent": requested_agent,
+        "unread": unread,
+        "messages": msgs,
+    })
+    .to_string()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DmPostOutcome {
+    Created(String),
+    Duplicate,
+    Conflict,
+    BadRequest(&'static str),
+}
+
+pub fn accept_dm_post(
+    hub: &PatioBridgeHub,
+    agent_raw: &str,
+    body_raw: &str,
+    client_msg_id: Option<&str>,
+) -> DmPostOutcome {
+    if !is_valid_agent_id(agent_raw) {
+        return DmPostOutcome::BadRequest("invalid_agent");
+    }
+    if body_raw.is_empty()
+        || body_raw.len() > MAX_POST_BODY_BYTES
+        || body_raw.contains('\0')
+        || body_raw.trim().is_empty()
+    {
+        return DmPostOutcome::BadRequest("invalid_body");
+    }
+    if let Some(cid) = client_msg_id {
+        if !is_valid_uuid(cid) {
+            return DmPostOutcome::BadRequest("invalid_client_msg_id");
+        }
+    }
+    let canonical = crate::agent_router::normalize_agent_id(agent_raw);
+    let mut dms = hub.dms.lock().unwrap();
+    if let Some(cid) = client_msg_id {
+        if let Some((prev_agent, prev_body)) = dms.idempotency.get(cid) {
+            if prev_agent == &canonical && prev_body == body_raw {
+                return DmPostOutcome::Duplicate;
+            }
+            return DmPostOutcome::Conflict;
+        }
+        dms.idempotency
+            .insert(cid.to_string(), (canonical.clone(), body_raw.to_string()));
+    }
+    let msg_id = generate_uuid_v4();
+    let (body, truncated) = truncate_utf8_bytes(body_raw, MAX_DM_BODY_BYTES);
+    let entry = dms.threads.entry(canonical).or_default();
+    entry.messages.push(DmMessage {
+        id: msg_id.clone(),
+        sender: "owner".into(),
+        body,
+        created_at: now_iso8601_utc(),
+        client_msg_id: client_msg_id.map(|s| s.to_string()),
+        truncated,
+    });
+    if entry.messages.len() > MAX_THREAD_MSGS {
+        let drop_n = entry.messages.len() - MAX_THREAD_MSGS;
+        entry.messages.drain(0..drop_n);
+    }
+    save_dms(&dms);
+    DmPostOutcome::Created(msg_id)
+}
+
+pub fn append_agent_reply(hub: &PatioBridgeHub, agent_id: &str, reply: &str) -> DmMessage {
+    let canonical = crate::agent_router::normalize_agent_id(agent_id);
+    let clean = crate::agent_router::strip_markdown_for_speech(reply);
+    let final_body = if clean.trim().is_empty() {
+        "OK".to_string()
+    } else {
+        clean
+    };
+    let (body, truncated) = truncate_utf8_bytes(&final_body, MAX_DM_BODY_BYTES);
+    let msg = DmMessage {
+        id: generate_uuid_v4(),
+        sender: "agent".into(),
+        body,
+        created_at: now_iso8601_utc(),
+        client_msg_id: None,
+        truncated,
+    };
+    let mut dms = hub.dms.lock().unwrap();
+    let entry = dms.threads.entry(canonical).or_default();
+    entry.messages.push(msg.clone());
+    entry.unread = entry.unread.saturating_add(1);
+    if entry.messages.len() > MAX_THREAD_MSGS {
+        let drop_n = entry.messages.len() - MAX_THREAD_MSGS;
+        entry.messages.drain(0..drop_n);
+    }
+    save_dms(&dms);
+    msg
+}
+
+fn spawn_agent_dispatch(
+    app: Option<AppHandle>,
+    hub: PatioBridgeState,
+    router: crate::agent_router::AgentRouterState,
+    agent_id: String,
+    prompt: String,
+) {
+    std::thread::spawn(move || {
+        let reply_text = match crate::agent_router::dispatch_to_agent(&router, &agent_id, &prompt) {
+            Ok(res) => res.reply,
+            Err(err) => format!("Route unavailable: {}", err),
+        };
+        let msg = append_agent_reply(&hub, &agent_id, &reply_text);
+        if let Some(a) = app {
+            let _ = a.emit(
+                "patio-bridge-dm",
+                json!({ "agent": agent_id, "message": msg }),
+            );
+            let _ = a.emit("patio-bridge-status", status_snapshot(&hub));
+        }
+    });
+}
+
+fn parse_query_params(url: &str) -> (&str, HashMap<String, String>) {
+    let mut map = HashMap::new();
+    let Some((path, qs)) = url.split_once('?') else {
+        return (url, map);
+    };
+    for pair in qs.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            map.insert(k.to_string(), v.to_string());
+        }
+    }
+    (path, map)
+}
+
+fn json_response(status: u16, body: String, extra_auth_hdr: bool) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let mut resp = tiny_http::Response::from_string(body).with_status_code(status);
+    if let Ok(h) = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]) {
+        resp = resp.with_header(h);
+    }
+    if let Ok(h) = tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]) {
+        resp = resp.with_header(h);
+    }
+    if extra_auth_hdr {
+        if let Ok(h) = tiny_http::Header::from_bytes(
+            &b"WWW-Authenticate"[..],
+            &b"Bearer realm=\"Patio device\""[..],
+        ) {
+            resp = resp.with_header(h);
+        }
+    }
+    resp
+}
+
+pub fn start_server(
+    app: AppHandle,
+    hub: PatioBridgeState,
+    agents: crate::agents::AgentsState,
+    router: crate::agent_router::AgentRouterState,
+    stopping: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        while !stopping.load(Ordering::SeqCst) {
+            let (enabled, port) = {
+                let c = hub.config.lock().unwrap();
+                (c.enabled, c.port)
+            };
+            if !enabled {
+                hub.listening.store(false, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
+            let bind_addr = format!("0.0.0.0:{}", port);
+            let Ok(server) = tiny_http::Server::http(&bind_addr) else {
+                hub.listening.store(false, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            hub.listening.store(true, Ordering::SeqCst);
+            let _ = app.emit("patio-bridge-status", status_snapshot(&hub));
+
+            while !stopping.load(Ordering::SeqCst) {
+                {
+                    let c = hub.config.lock().unwrap();
+                    if !c.enabled || c.port != port {
+                        break;
+                    }
+                }
+                let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(250)) else {
+                    continue;
+                };
+                let method = req.method().as_str().to_string();
+                let url = req.url().to_string();
+                let (path, params) = parse_query_params(&url);
+
+                if method == "GET" && path == "/api/device/health" {
+                    let body = json!({
+                        "ok": true,
+                        "service": "ai-buddy-patio-bridge",
+                        "port": port,
+                    })
+                    .to_string();
+                    let _ = req.respond(json_response(200, body, false));
+                    continue;
+                }
+
+                let auth_hdr = req
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("authorization"))
+                    .map(|h| h.value.as_str().to_string());
+                let expected = hub.token.lock().unwrap().clone();
+                if !verify_bearer(auth_hdr.as_deref(), &expected) {
+                    let body = json!({ "error": "Invalid device token" }).to_string();
+                    let _ = req.respond(json_response(401, body, true));
+                    continue;
+                }
+
+                {
+                    let mut cnt = hub.requests_served.lock().unwrap();
+                    *cnt = cnt.saturating_add(1);
+                    *hub.last_device_poll.lock().unwrap() = now_iso8601_utc();
+                }
+
+                if method == "GET" && path == "/api/device/feed" {
+                    let body = build_feed_json(&hub, &agents);
+                    let _ = req.respond(json_response(200, body, false));
+                    let _ = app.emit("patio-bridge-status", status_snapshot(&hub));
+                    continue;
+                }
+
+                if method == "GET" && path == "/api/device/dm" {
+                    let agent = params.get("agent").cloned().unwrap_or_default();
+                    if !is_valid_agent_id(&agent) {
+                        let body = json!({"ok":false,"error":{"code":"invalid_agent","retryable":false}}).to_string();
+                        let _ = req.respond(json_response(400, body, false));
+                        continue;
+                    }
+                    let limit = params
+                        .get("limit")
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(6);
+                    let body = build_dm_get_json(&hub, &agent, limit);
+                    let _ = req.respond(json_response(200, body, false));
+                    continue;
+                }
+
+                if method == "POST" && path == "/api/device/dm" {
+                    let mut raw_body = Vec::new();
+                    let _ = req.as_reader().take(4096).read_to_end(&mut raw_body);
+                    let Ok(v) = serde_json::from_slice::<Value>(&raw_body) else {
+                        let body = json!({"ok":false,"error":{"code":"invalid_json","retryable":false}}).to_string();
+                        let _ = req.respond(json_response(400, body, false));
+                        continue;
+                    };
+                    let agent = v.get("agent").and_then(|x| x.as_str()).unwrap_or("");
+                    let msg_body = v.get("body").and_then(|x| x.as_str()).unwrap_or("");
+                    let client_msg_id = v.get("client_msg_id").and_then(|x| x.as_str());
+
+                    match accept_dm_post(&hub, agent, msg_body, client_msg_id) {
+                        DmPostOutcome::Created(id) => {
+                            let canonical = crate::agent_router::normalize_agent_id(agent);
+                            let resp = json!({ "ok": true, "id": id }).to_string();
+                            let _ = req.respond(json_response(201, resp, false));
+                            let _ = app.emit(
+                                "patio-bridge-dm",
+                                json!({ "agent": canonical, "owner_sent": msg_body }),
+                            );
+                            spawn_agent_dispatch(
+                                Some(app.clone()),
+                                Arc::clone(&hub),
+                                Arc::clone(&router),
+                                canonical,
+                                msg_body.to_string(),
+                            );
+                        }
+                        DmPostOutcome::Duplicate => {
+                            let resp = json!({ "duplicate": true }).to_string();
+                            let _ = req.respond(json_response(200, resp, false));
+                        }
+                        DmPostOutcome::Conflict => {
+                            let resp = json!({"ok":false,"error":{"code":"conflict","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(409, resp, false));
+                        }
+                        DmPostOutcome::BadRequest(code) => {
+                            let resp = json!({"ok":false,"error":{"code":code,"retryable":false}}).to_string();
+                            let _ = req.respond(json_response(400, resp, false));
+                        }
+                    }
+                    continue;
+                }
+
+                let body = json!({"ok":false,"error":{"code":"not_found","retryable":false}}).to_string();
+                let _ = req.respond(json_response(404, body, false));
+            }
+            hub.listening.store(false, Ordering::SeqCst);
+        }
+    });
+}
+
+#[cfg(unix)]
+fn serial_exchange(port: &str, commands: &[String], wait_after_last_ms: u64) -> Result<String, String> {
+    use std::ffi::CString;
+
+    let c_port = CString::new(port).map_err(|_| "Invalid serial port path".to_string())?;
+    let fd = unsafe { libc::open(c_port.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+    if fd < 0 {
+        return Err(format!("Could not open serial port {}", port));
+    }
+
+    let result = (|| -> Result<String, String> {
+        let mut tio: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut tio) } != 0 {
+            return Err("tcgetattr failed on serial port".into());
+        }
+        tio.c_iflag = 0;
+        tio.c_oflag = 0;
+        tio.c_cflag = libc::CS8 | libc::CREAD | libc::CLOCAL;
+        tio.c_lflag = 0;
+        unsafe {
+            libc::cfsetispeed(&mut tio, libc::B115200);
+            libc::cfsetospeed(&mut tio, libc::B115200);
+            if libc::tcsetattr(fd, libc::TCSANOW, &tio) != 0 {
+                return Err("tcsetattr failed on serial port".into());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+
+        // Drain stale bytes
+        let mut drain = [0u8; 1024];
+        loop {
+            let n = unsafe { libc::read(fd, drain.as_mut_ptr() as *mut libc::c_void, drain.len()) };
+            if n <= 0 {
+                break;
+            }
+        }
+
+        let mut captured = Vec::new();
+        for (idx, cmd) in commands.iter().enumerate() {
+            let line = format!("{}\r\n", cmd);
+            let bytes = line.as_bytes();
+            let mut written = 0;
+            while written < bytes.len() {
+                let n = unsafe {
+                    libc::write(
+                        fd,
+                        bytes[written..].as_ptr() as *const libc::c_void,
+                        bytes.len() - written,
+                    )
+                };
+                if n < 0 {
+                    std::thread::sleep(Duration::from_millis(15));
+                    continue;
+                }
+                written += n as usize;
+            }
+            let wait_ms = if idx + 1 == commands.len() {
+                wait_after_last_ms
+            } else {
+                260
+            };
+            let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
+            while std::time::Instant::now() < deadline {
+                let mut buf = [0u8; 1024];
+                let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+                if n > 0 {
+                    captured.extend_from_slice(&buf[..n as usize]);
+                } else {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+        Ok(String::from_utf8_lossy(&captured).to_string())
+    })();
+
+    unsafe {
+        libc::close(fd);
+    }
+    result
+}
+
+#[cfg(not(unix))]
+fn serial_exchange(_port: &str, _commands: &[String], _wait_after_last_ms: u64) -> Result<String, String> {
+    Err("USB serial provisioning is currently supported on macOS/Linux".into())
+}
+
+fn sanitize_serial_output(raw: &str, secret_token: &str) -> String {
+    let mut s = raw.replace(secret_token, "[REDACTED]");
+    // Keep only readable lines, trimming ANSI/CR noise
+    let lines: Vec<String> = s
+        .lines()
+        .map(|l| l.trim_end_matches('\r').trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    s = lines.join("\n");
+    s
+}
+
+#[tauri::command]
+pub fn patio_bridge_status(st: State<'_, PatioBridgeState>) -> PatioBridgeStatus {
+    status_snapshot(&st)
+}
+
+#[tauri::command]
+pub fn patio_bridge_set_config(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    enabled: Option<bool>,
+    port: Option<u16>,
+    patio_web_url: Option<String>,
+    prefer_tailscale: Option<bool>,
+) -> Result<PatioBridgeStatus, String> {
+    {
+        let mut cfg = st.config.lock().unwrap();
+        if let Some(e) = enabled {
+            cfg.enabled = e;
+        }
+        if let Some(p) = port {
+            if p < 1024 {
+                return Err("Port must be >= 1024".into());
+            }
+            cfg.port = p;
+        }
+        if let Some(u) = patio_web_url {
+            let trimmed = u.trim().trim_end_matches('/').to_string();
+            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+                return Err("Patio URL must start with https:// or http://".into());
+            }
+            cfg.patio_web_url = trimmed;
+        }
+        if let Some(pt) = prefer_tailscale {
+            cfg.prefer_tailscale = pt;
+        }
+        save_config(&cfg);
+    }
+    let snap = status_snapshot(&st);
+    let _ = app.emit("patio-bridge-status", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn patio_bridge_rotate_token(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+) -> PatioBridgeStatus {
+    let fresh = generate_hex_token_64();
+    save_token(&fresh);
+    *st.token.lock().unwrap() = fresh;
+    let snap = status_snapshot(&st);
+    let _ = app.emit("patio-bridge-status", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn patio_bridge_provision_serial(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    port: Option<String>,
+) -> Result<SerialProvisionResult, String> {
+    let target_port = match port.filter(|p| !p.trim().is_empty()) {
+        Some(p) => p,
+        None => list_serial_ports()
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No ESP32 USB serial port found (/dev/cu.usbmodem*)".to_string())?,
+    };
+    let snap = status_snapshot(&st);
+    let tok = st.token.lock().unwrap().clone();
+    if !is_valid_hex_token(&tok) {
+        return Err("Bridge device token is not initialized".into());
+    }
+    let cmds = vec![
+        format!("patio url {}", snap.bridge_url),
+        format!("patio token {}", tok),
+        "patio poll".to_string(),
+        "patio status".to_string(),
+    ];
+    let raw = serial_exchange(&target_port, &cmds, 1800)?;
+    let clean = sanitize_serial_output(&raw, &tok);
+    let health_ok = clean.contains("health=OK") || clean.contains("http=200");
+    let token_set = clean.contains("token=set") || !clean.contains("No token");
+    let _ = app.emit("patio-bridge-status", status_snapshot(&st));
+    Ok(SerialProvisionResult {
+        ok: token_set,
+        port: target_port,
+        bridge_url: snap.bridge_url,
+        health_ok,
+        token_set,
+        status_output: clean,
+    })
+}
+
+#[tauri::command]
+pub fn patio_bridge_serial_status(
+    st: State<'_, PatioBridgeState>,
+    port: Option<String>,
+) -> Result<SerialProvisionResult, String> {
+    let target_port = match port.filter(|p| !p.trim().is_empty()) {
+        Some(p) => p,
+        None => list_serial_ports()
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No ESP32 USB serial port found (/dev/cu.usbmodem*)".to_string())?,
+    };
+    let snap = status_snapshot(&st);
+    let tok = st.token.lock().unwrap().clone();
+    let raw = serial_exchange(&target_port, &["patio status".to_string()], 900)?;
+    let clean = sanitize_serial_output(&raw, &tok);
+    let health_ok = clean.contains("health=OK") || clean.contains("http=200");
+    let token_set = clean.contains("token=set") && !clean.contains("No token");
+    Ok(SerialProvisionResult {
+        ok: true,
+        port: target_port,
+        bridge_url: snap.bridge_url,
+        health_ok,
+        token_set,
+        status_output: clean,
+    })
+}
+
+#[tauri::command]
+pub fn patio_bridge_dms_get(st: State<'_, PatioBridgeState>, agent_id: String) -> DmThread {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    st.dms
+        .lock()
+        .unwrap()
+        .threads
+        .get(&canonical)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn patio_bridge_dm_mark_read(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    agent_id: String,
+) -> PatioBridgeStatus {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    {
+        let mut dms = st.dms.lock().unwrap();
+        if let Some(t) = dms.threads.get_mut(&canonical) {
+            t.unread = 0;
+            save_dms(&dms);
+        }
+    }
+    let snap = status_snapshot(&st);
+    let _ = app.emit("patio-bridge-status", &snap);
+    snap
+}
+
+#[tauri::command]
+pub fn patio_bridge_dm_send(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    router: State<'_, crate::agent_router::AgentRouterState>,
+    agent_id: String,
+    body: String,
+) -> Result<DmThread, String> {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Err("Message body cannot be empty".into());
+    }
+    let (short_body, _) = truncate_utf8_bytes(trimmed, MAX_POST_BODY_BYTES);
+    match accept_dm_post(&st, &canonical, &short_body, Some(&generate_uuid_v4())) {
+        DmPostOutcome::Created(_) => {
+            spawn_agent_dispatch(
+                Some(app),
+                Arc::clone(&st),
+                Arc::clone(&router),
+                canonical.clone(),
+                short_body,
+            );
+            Ok(st
+                .dms
+                .lock()
+                .unwrap()
+                .threads
+                .get(&canonical)
+                .cloned()
+                .unwrap_or_default())
+        }
+        DmPostOutcome::BadRequest(c) => Err(format!("Invalid message: {}", c)),
+        _ => Err("Could not queue DM".into()),
+    }
+}
+
+#[tauri::command]
+pub fn patio_open_window(app: AppHandle, st: State<'_, PatioBridgeState>) -> Result<(), String> {
+    let url_str = st.config.lock().unwrap().patio_web_url.clone();
+    if let Some(win) = app.get_webview_window("patio-microapp") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let parsed = tauri::Url::parse(&url_str).map_err(|e| format!("Invalid Patio URL: {}", e))?;
+    tauri::WebviewWindowBuilder::new(&app, "patio-microapp", tauri::WebviewUrl::External(parsed))
+        .title("AI Buddy · Patio")
+        .inner_size(980.0, 720.0)
+        .min_inner_size(480.0, 520.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("Could not open Patio window: {}", e))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_generation_and_constant_time_verify() {
+        let t = generate_hex_token_64();
+        assert!(is_valid_hex_token(&t));
+        assert!(verify_bearer(Some(&format!("Bearer {}", t)), &t));
+        assert!(verify_bearer(Some(&format!("Bearer {}", t.to_uppercase())), &t));
+        assert!(!verify_bearer(Some("Bearer deadbeef"), &t));
+        assert!(!verify_bearer(None, &t));
+    }
+
+    #[test]
+    fn agent_id_and_uuid_validation() {
+        assert!(is_valid_agent_id("claude_code"));
+        assert!(is_valid_agent_id("hermes-pana"));
+        assert!(!is_valid_agent_id(""));
+        assert!(!is_valid_agent_id("_bad"));
+        assert!(!is_valid_agent_id("Claude"));
+        let u = generate_uuid_v4();
+        assert!(is_valid_uuid(&u));
+        assert!(!is_valid_uuid("not-a-uuid"));
+    }
+
+    #[test]
+    fn utf8_truncation_is_char_boundary_safe() {
+        let s = "hello 🚀 world";
+        let (t, trunc) = truncate_utf8_bytes(s, 8);
+        assert!(trunc);
+        assert!(t.len() <= 8);
+        assert_eq!(t, "hello ");
+        let (full, trunc2) = truncate_utf8_bytes("short", 256);
+        assert!(!trunc2);
+        assert_eq!(full, "short");
+    }
+
+    #[test]
+    fn dm_post_idempotency_and_conflict() {
+        let hub = Arc::new(PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(generate_hex_token_64()),
+            dms: Mutex::new(PersistedDms::default()),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+        });
+        let cid = generate_uuid_v4();
+        match accept_dm_post(&hub, "claude_code", "Status?", Some(&cid)) {
+            DmPostOutcome::Created(id) => assert!(is_valid_uuid(&id)),
+            other => panic!("expected Created, got {:?}", other),
+        }
+        assert_eq!(
+            accept_dm_post(&hub, "claude_code", "Status?", Some(&cid)),
+            DmPostOutcome::Duplicate
+        );
+        assert_eq!(
+            accept_dm_post(&hub, "claude_code", "Different", Some(&cid)),
+            DmPostOutcome::Conflict
+        );
+        let dm_json = build_dm_get_json(&hub, "claude_code", 6);
+        let v: Value = serde_json::from_str(&dm_json).unwrap();
+        assert_eq!(v["agent"], "claude_code");
+        assert_eq!(v["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(v["messages"][0]["body"], "Status?");
+    }
+
+    #[test]
+    fn feed_json_is_valid_and_bounded() {
+        let hub = Arc::new(PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(generate_hex_token_64()),
+            dms: Mutex::new(PersistedDms::default()),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+        });
+        let agents = crate::agents::new_state();
+        let feed = build_feed_json(&hub, &agents);
+        assert!(feed.len() < MAX_FEED_BYTES);
+        let v: Value = serde_json::from_str(&feed).unwrap();
+        assert_eq!(v["agents"].as_array().unwrap().len(), 16);
+    }
+}
