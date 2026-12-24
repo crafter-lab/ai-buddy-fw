@@ -10,10 +10,10 @@ pub fn install(a: &AppHandle) -> tauri::Result<()> {
     let settings = MenuItem::with_id(a, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let application = Submenu::with_items(
         a,
-        "AI Buddy Hub",
+        "AI Buddy",
         true,
         &[
-            &Native::about(a, Some("About AI Buddy Hub"), None)?,
+            &Native::about(a, Some("About AI Buddy"), None)?,
             &settings,
             &Native::separator(a)?,
             &Native::hide(a, None)?,
@@ -25,8 +25,7 @@ pub fn install(a: &AppHandle) -> tauri::Result<()> {
         "File",
         true,
         &[
-            &item(a, "feed", "Open Feed")?,
-            &item(a, "messages", "Open Messages")?,
+            &item(a, "web", "Open Web Hub")?,
             &Native::separator(a)?,
             &Native::close_window(a, None)?,
         ],
@@ -52,9 +51,9 @@ pub fn install(a: &AppHandle) -> tauri::Result<()> {
         &[
             &item(a, "overview", "Overview")?,
             &item(a, "device", "Device")?,
-            &item(a, "feed", "Feed")?,
-            &item(a, "patio", "Patio")?,
-            &item(a, "messages", "Messages")?,
+            &item(a, "tailscale", "Tailscale")?,
+            &item(a, "mcps", "MCPs")?,
+            &item(a, "agents", "Agents")?,
         ],
     )?;
     let device = Submenu::with_items(
@@ -62,9 +61,9 @@ pub fn install(a: &AppHandle) -> tauri::Result<()> {
         "Device",
         true,
         &[
-            &item(a, "connect_sim", "Connect Simulator")?,
-            &item(a, "pair", "Pair")?,
-            &item(a, "hello", "Reconnect")?,
+            &item(a, "ports", "Refresh Ports")?,
+            &item(a, "status", "Send Patio Status")?,
+            &item(a, "poll", "Send Patio Poll")?,
             &item(a, "diagnostics", "Diagnostics")?,
         ],
     )?;
@@ -76,8 +75,7 @@ pub fn install(a: &AppHandle) -> tauri::Result<()> {
             &Native::minimize(a, None)?,
             &Native::zoom(a, None)?,
             &Native::separator(a)?,
-            &item(a, "hub", "Hub")?,
-            &item(a, "patio", "Patio")?,
+            &item(a, "hub", "AI Buddy Hub")?,
         ],
     )?;
     let help = Submenu::with_items(a, "Help", true, &[&item(a, "logs", "Open Logs")?])?;

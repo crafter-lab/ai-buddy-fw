@@ -1,100 +1,160 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Buddy Hub</title>
-  <link rel="stylesheet" href="tokens.css">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="app.js"></script>
-</head>
-<body>
-  <aside>
-    <div class="drag" data-tauri-drag-region></div>
-    <strong class="brand">AI Buddy Hub</strong>
-    <nav aria-label="Hub">
-      <button data-action="overview" aria-current="page">
-        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 10h18M10 10v11"/></svg>Overview
-      </button>
-      <button data-action="device">
-        <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M9 9v2m6-2v2m-5 5h4"/></svg>Device
-      </button>
-      <div class="divider"></div>
-      <button data-action="open_feed">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 14h6"/></svg>Feed
-      </button>
-      <button data-action="open_patio">
-        <svg viewBox="0 0 24 24"><path d="M12 21v-8M12 16C4 16 3 11 3 7c6 0 9 3 9 9Zm0-4c0-6 4-9 9-9 0 6-3 9-9 9Z"/></svg>Patio
-      </button>
-      <button data-action="open_dms">
-        <svg viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/><path d="M8 11h8"/></svg>Messages
-      </button>
-      <div class="divider"></div>
-      <button data-action="settings">
-        <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Settings
-      </button>
-    </nav>
-  </aside>
-  <main>
-    <header data-tauri-drag-region>
-      <h1 id="title">Overview</h1>
-      <span id="status" role="status">Checking link</span>
-    </header>
-    <p id="error" role="alert" hidden></p>
-    <section id="overview">
-      <div class="card hero">
-        <svg viewBox="0 0 96 88" aria-hidden="true">
-          <rect x="17" y="10" width="66" height="70" rx="16" fill="currentColor"/>
-          <rect x="12" y="6" width="66" height="70" rx="16" fill="var(--accent-soft)"/>
-          <rect x="19" y="14" width="52" height="40" rx="10" fill="var(--accent)"/>
-          <path d="M33 32v-4h4v4h4v4h8v-4h4v-4h4v16H33Z" stroke="none" fill="var(--surface)"/>
-          <path d="M40 38v2m10-2v2" stroke="var(--accent)"/>
-          <path d="M24 65h12m-6-6v12"/><circle cx="60" cy="64" r="4"/>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>AI Buddy</title>
+    <link rel="stylesheet" href="tokens.css">
+    <link rel="stylesheet" href="style.css">
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <aside data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="currentColor" />
+          <g stroke="#fffefb" fill="none" stroke-width="2" stroke-linecap="round">
+            <rect x="6" y="9" width="20" height="15" rx="5" />
+            <path d="M16 6v3m-4 6v3m8-3v3" />
+          </g>
         </svg>
-        <div><h2>Device simulator</h2><p id="summary">Reading simulator status…</p></div>
-        <button class="primary" data-action="connect_sim">Connect simulator</button>
-        <button data-action="device" id="manage" hidden>Manage device</button>
+        AI Buddy
       </div>
-      <h3>Link details</h3>
-      <div class="card">
-        <div class="row">Transport<span>Simulator TCP 127.0.0.1:7421</span></div>
-        <div class="row">Pairing<span data-pairing></span></div>
-        <div class="row">Session<span id="session"></span></div>
-        <div class="row" id="battery" hidden>Battery<span></span></div>
+      <nav aria-label="Sections"></nav>
+    </aside>
+    <main>
+      <header data-tauri-drag-region>
+        <h1 data-tauri-drag-region>Overview</h1>
+        <button class="web">Open Web Hub ↗</button>
+      </header>
+      <div id="content">
+        <p id="preview" hidden>Open AI Buddy on your Mac for live hardware &amp; local system access.</p>
+        <p id="error" role="alert" hidden></p>
+        <section id="overview">
+          <div class="toolbar">
+            <h2>Local environment</h2>
+            <button data-refresh="all">Refresh All</button>
+          </div>
+          <div class="grid" id="cards"></div>
+        </section>
+        <section id="device" hidden>
+          <div class="toolbar">
+            <h2>ESP32 Device</h2>
+            <button data-refresh="device">Refresh</button>
+          </div>
+          <article>
+            <label for="port">USB serial port</label>
+            <select id="port" disabled></select>
+            <div class="row"><span>Local firmware</span><strong id="firmware"></strong></div>
+            <small id="fwPath"></small>
+          </article>
+          <article>
+            <div class="toolbar"><h2>Patio CLI</h2><small>115200 baud · 8N1</small></div>
+            <fieldset id="cli" disabled>
+              <div class="row">
+                <button data-send="status">patio status</button>
+                <button data-send="poll">patio poll</button>
+              </div>
+              <div class="row">
+                <input id="url" aria-label="Patio URL" placeholder="Patio URL" type="url"><button
+                  id="useIp"
+                >
+                  Use Tailscale URL
+                </button>
+                <button data-send="url">Send URL</button>
+              </div>
+              <form class="row" id="tokenForm" autocomplete="off">
+                <input
+                  id="token"
+                  aria-label="Patio token"
+                  placeholder="Patio token"
+                  type="password"
+                  autocomplete="off"
+                ><button type="submit">Send Token</button>
+              </form>
+              <div class="row">
+                <input id="agent" aria-label="Agent ID" placeholder="Agent ID"><input
+                  id="message"
+                  aria-label="Message"
+                  placeholder="Message"
+                ><button data-send="dm">Send DM</button>
+              </div>
+            </fieldset>
+          </article>
+          <article>
+            <h2>Serial log</h2>
+            <pre id="serial" role="log">No commands sent.</pre>
+          </article>
+        </section>
+        <section id="tailscale" hidden>
+          <div class="toolbar">
+            <h2>This Mac</h2>
+            <button data-refresh="tailscale">Refresh</button>
+          </div>
+          <article id="self"></article>
+          <article>
+            <h2>Peers</h2>
+            <div id="peers"></div>
+          </article>
+        </section>
+        <section id="mcps" hidden>
+          <div class="toolbar">
+            <h2>Local MCPs</h2>
+            <button data-refresh="mcps">Refresh</button>
+          </div>
+          <p>Credentials and env vars are never read or displayed.</p>
+          <article id="runtime"></article>
+          <div id="sources"></div>
+        </section>
+        <section id="agents" hidden>
+          <div class="toolbar">
+            <h2>Local command-line tools</h2>
+            <button data-refresh="agents">Refresh</button>
+          </div>
+          <div id="tools" class="grid"></div>
+          <article>
+            <h2>Patio Autoreply Watcher</h2>
+            <div id="watcher"></div>
+            <div class="row">
+              <button id="runPoll" disabled>Run Poll Now</button>
+              <button id="restart" disabled>Restart Watcher</button>
+            </div>
+            <p id="result" role="status"></p>
+            <h3>Recent activity</h3>
+            <pre id="tail"></pre>
+          </article>
+        </section>
+        <section id="settings" hidden>
+          <article>
+            <label for="hubUrl">Web Hub URL</label>
+            <div class="row">
+              <input type="url" id="hubUrl" disabled value="https://ai-buddy-patio.lovable.app"><button
+                id="save"
+                class="primary"
+                disabled
+              >
+                Save
+              </button>
+              <button class="web">Open Web Hub ↗</button>
+            </div>
+            <small id="saved" role="status">HTTPS only. Opens in your default browser.</small>
+          </article>
+          <article id="diagnostics">
+            <h2>Diagnostics</h2>
+            <div class="row"><strong>Simulator TCP</strong><code>127.0.0.1:7421</code></div>
+            <p id="simState"></p>
+            <div class="row">
+              <button id="connect_sim" disabled>Connect</button>
+              <button id="pair" disabled>Pair</button>
+              <button id="hello" disabled>Reconnect</button>
+              <button id="unpair" disabled>Unpair</button>
+            </div>
+            <strong id="sas"></strong><h3>Protocol log</h3>
+            <pre role="log" id="protocol">No protocol events.</pre>
+          </article>
+        </section>
       </div>
-      <h3>Direct message</h3>
-      <form class="card row">
-        <label for="agent">Agent ID</label>
-        <input id="agent" name="agent" required pattern="[a-z0-9_]{1,64}" maxlength="64" autocapitalize="off" spellcheck="false" title="Use lowercase letters, numbers or underscores.">
-        <button>Open conversation</button>
-      </form>
-    </section>
-    <section id="device" hidden>
-      <div class="card">
-        <div class="row"><div><h2>Simulator</h2><p>Simulator TCP 127.0.0.1:7421</p></div><button class="primary" data-action="connect_sim">Connect simulator</button><span id="connected" hidden>Connected</span></div>
-        <div class="row"><div>Pairing<p data-pairing></p></div><button data-action="pair">Pair</button><button data-action="unpair">Unpair</button></div>
-        <div class="row"><div>Session<p>Send a new hello to the paired simulator.</p></div><button data-action="hello">Reconnect</button></div>
-      </div>
-      <div class="card code" hidden>
-        <h2>Pairing code</h2><output id="sas"></output>
-        <p>Enter these three numbers in the simulator to confirm pairing.</p>
-      </div>
-    </section>
-    <section id="settings" hidden>
-      <h3>Modules</h3>
-      <div class="card">
-        <div class="row">Simulator link<span>TCP</span></div>
-        <div class="row">Patio window<button data-action="open_patio_browser">Open in browser</button></div>
-        <div class="row">Private art cache<span>App data folder</span></div>
-      </div>
-      <h3 id="diagnostics" tabindex="-1">Diagnostics (simulator)</h3>
-      <div class="card">
-        <div class="row">Simulator TCP 127.0.0.1:7421<button data-action="connect_sim">Connect simulator</button><span id="transport"></span></div>
-        <div class="row">Pairing store<span id="path"></span></div>
-        <div class="row">Last link event<span id="last">None this session</span></div>
-        <div class="log">Protocol log<pre id="log">Waiting for link events.</pre></div>
-      </div>
-    </section>
-  </main>
-</body>
+    </main>
+  </body>
 </html>

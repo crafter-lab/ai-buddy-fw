@@ -1,19 +1,18 @@
-use crate::patio;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 type Action = Result<(), String>;
 
 #[tauri::command]
 pub fn open_feed(app: AppHandle) -> Action {
-    patio::navigate(&app, "/")
+    navigate(&app, "/")
 }
 #[tauri::command]
 pub fn open_patio(app: AppHandle) -> Action {
-    patio::navigate(&app, "/patio")
+    navigate(&app, "/patio")
 }
 #[tauri::command]
 pub fn open_dms(app: AppHandle) -> Action {
-    patio::navigate(&app, "/dms")
+    navigate(&app, "/dms")
 }
 
 fn dm_path(id: &str) -> Result<String, String> {
@@ -28,20 +27,56 @@ fn dm_path(id: &str) -> Result<String, String> {
 }
 #[tauri::command]
 pub fn open_dm(app: AppHandle, agent_id: String) -> Action {
-    patio::navigate(&app, &dm_path(&agent_id)?)
+    navigate(&app, &dm_path(&agent_id)?)
 }
 
+const DEFAULT: &str = "https://ai-buddy-patio.lovable.app";
+fn https(value: &str) -> Result<tauri::Url, String> {
+    let url = tauri::Url::parse(value).map_err(|_| "Invalid URL.")?;
+    if !value
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        || value.chars().any(char::is_whitespace)
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Enter an HTTPS URL without credentials.".into());
+    }
+    Ok(url)
+}
+fn settings(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("web-hub.json"))
+        .map_err(|e| e.to_string())
+}
 #[tauri::command]
-pub fn open_patio_browser() -> Action {
-    open_external(patio::PATIO.into())
+pub fn get_web_hub_url(app: AppHandle) -> String {
+    settings(&app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|v| serde_json::from_slice::<String>(&v).ok())
+        .filter(|s| https(s).is_ok())
+        .unwrap_or_else(|| DEFAULT.into())
+}
+#[tauri::command]
+pub fn save_web_hub_url(app: AppHandle, url: String) -> Action {
+    https(&url)?;
+    let path = settings(&app)?;
+    std::fs::create_dir_all(path.parent().unwrap())
+        .and_then(|_| std::fs::write(path, serde_json::to_vec(&url)?))
+        .map_err(|e| e.to_string())
+}
+fn navigate(app: &AppHandle, path: &str) -> Action {
+    let url = https(&get_web_hub_url(app.clone()))?
+        .join(path)
+        .map_err(|_| "Invalid route.")?;
+    open_external(url.into())
 }
 #[tauri::command]
 pub fn open_external(url: String) -> Action {
-    let url = tauri::Url::parse(&url).map_err(|_| "Invalid URL.")?;
-    if url.scheme() != "https" {
-        return Err("Only HTTPS links can be opened.".into());
-    }
-    open::that(url.as_str()).map_err(|e| format!("Could not open browser: {e}"))
+    open::that(https(&url)?.as_str()).map_err(|_| "Could not open browser.".into())
 }
 
 pub fn restore(app: &AppHandle) -> Action {
@@ -61,19 +96,19 @@ pub fn report(app: &AppHandle, error: String) {
 #[cfg(target_os = "macos")]
 pub fn dispatch(app: &AppHandle, id: &str) {
     let result = match id {
-        "feed" => open_feed(app.clone()),
-        "patio" => open_patio(app.clone()),
-        "messages" => open_dms(app.clone()),
+        "web" => open_external(get_web_hub_url(app.clone())),
         "hub" => restore(app),
-        "overview" | "device" | "settings" | "diagnostics" | "connect_sim" | "pair" | "hello" => {
-            restore(app).and_then(|_| {
-                app.emit_to("main", "hub-action", id)
-                    .map_err(|e| e.to_string())
-            })
+        "overview" | "device" | "settings" | "diagnostics" | "tailscale" | "mcps" | "agents"
+        | "ports" | "status" | "poll" => restore(app).and_then(|_| {
+            app.emit_to("main", "hub-action", id)
+                .map_err(|e| e.to_string())
+        }),
+        "logs" if crate::agents::root().join("logs").is_dir() => {
+            open::that(crate::agents::root().join("logs")).map_err(|e| e.to_string())
         }
         "logs" => app
             .path()
-            .app_data_dir()
+            .app_log_dir()
             .map_err(|e| e.to_string())
             .and_then(|dir| {
                 std::fs::create_dir_all(&dir)
@@ -158,6 +193,19 @@ pub fn setup(w: WebviewWindow) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn https_only() {
+        assert!(https(DEFAULT).is_ok());
+        for url in [
+            "http://example.com",
+            "javascript:alert(1)",
+            "file:///tmp",
+            "https://",
+            "https://user:pw@example.com",
+        ] {
+            assert!(https(url).is_err());
+        }
+    }
     #[test]
     fn dm_ids() {
         assert_eq!(dm_path("claude_code").unwrap(), "/dms/claude_code");

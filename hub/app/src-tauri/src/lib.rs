@@ -7,7 +7,11 @@ mod platform {
         pub mod tray;
     }
 }
-mod patio;
+mod agents;
+mod device_serial;
+mod local_env;
+mod mcps;
+mod tailscale;
 
 use ab_link::{os_rng, Event, Link, Pairing, Role};
 use serde_json::json;
@@ -62,8 +66,6 @@ fn emit(app: &AppHandle, event: serde_json::Value) {
 }
 fn connection(app: &AppHandle, on: bool) {
     emit(app, json!({"kind":"conn","on":on}));
-    #[cfg(target_os = "macos")]
-    platform::macos::tray::connected(app, on);
 }
 impl Hub {
     fn current(&self, generation: u64) -> bool {
@@ -256,9 +258,17 @@ pub fn run() {
             windows::open_patio,
             windows::open_dms,
             windows::open_dm,
-            windows::open_patio_browser,
             windows::open_external,
-            patio::cache_private_art
+            windows::get_web_hub_url,
+            windows::save_web_hub_url,
+            device_serial::list_serial_ports,
+            device_serial::get_firmware_info,
+            device_serial::send_serial_command,
+            tailscale::get_tailscale_status,
+            mcps::list_local_mcps,
+            agents::get_local_agents,
+            agents::run_patio_poll_now,
+            agents::restart_patio_watcher
         ])
         .build(tauri::generate_context!())
         .expect("error building AI Buddy Hub")

@@ -1,9 +1,4 @@
 [[permission]]
 identifier = "hub-controls"
 description = "Local hub controls and window actions."
-commands.allow = ["connect_sim", "pair", "hello", "unpair", "send_remote", "open_patio", "open_patio_browser", "open_feed", "open_dms", "open_dm", "open_external", "hub_status"]
-
-[[permission]]
-identifier = "cache-private-art"
-description = "Refresh one owner-authorized Patio image."
-commands.allow = ["cache_private_art"]
+commands.allow = ["connect_sim", "pair", "hello", "unpair", "send_remote", "open_patio", "open_feed", "open_dms", "open_dm", "open_external", "hub_status", "get_web_hub_url", "save_web_hub_url", "list_serial_ports", "get_firmware_info", "send_serial_command", "get_tailscale_status", "list_local_mcps", "get_local_agents", "run_patio_poll_now", "restart_patio_watcher"]

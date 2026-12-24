@@ -1,7 +1,7 @@
 [package]
 name = "ai-buddy-hub"
 version = "0.6.0-dev"
-description = "AI Buddy Hub (Tauri 2): pairs with the device and carries the hub link v1"
+description = "AI Buddy for ESP32 and local Mac services"
 edition = "2021"
 license = "MIT"
 
@@ -14,8 +14,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 open = "5"
-reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
-tempfile = "3"
+libc = "0.2"
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
