@@ -432,7 +432,9 @@ static void on_tick(lv_timer_t *)
 
 static void build()
 {
-    s_root = lv_obj_create(lv_layer_top());
+    /* 0.8.9.1: lv_layer_sys() sits above the ring (also on lv_layer_sys). lv_layer_top() is below it,
+     * so Dragon Radar opened behind the ring and looked like it never opened. */
+    s_root = lv_obj_create(lv_layer_sys());
     lv_obj_set_size(s_root, kW, kW);
     lv_obj_set_pos(s_root, 0, 0);
     lv_obj_set_style_bg_color(s_root, lv_color_hex(0x031409), 0);
@@ -440,7 +442,8 @@ static void build()
     lv_obj_set_style_border_width(s_root, 0, 0);
     lv_obj_set_style_pad_all(s_root, 0, 0);
     lv_obj_set_style_radius(s_root, 0, 0);
-    lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_root, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
 
     s_canvas = lv_obj_create(s_root);
     lv_obj_set_size(s_canvas, kW, kW);
@@ -448,7 +451,8 @@ static void build()
     lv_obj_set_style_bg_opa(s_canvas, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(s_canvas, 0, 0);
     lv_obj_set_style_pad_all(s_canvas, 0, 0);
-    lv_obj_remove_flag(s_canvas, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_canvas, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_add_flag(s_canvas, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_canvas, on_draw, LV_EVENT_DRAW_MAIN, nullptr);
     lv_obj_add_event_cb(s_canvas, on_input, LV_EVENT_ALL, nullptr);
 

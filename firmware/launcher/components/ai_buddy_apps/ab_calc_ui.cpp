@@ -137,7 +137,9 @@ static uint32_t key_fg(KeyKind kind)
 
 static void build()
 {
-    s_root = lv_obj_create(lv_layer_top());
+    /* 0.8.9.1: lv_layer_sys() sits above the ring (also on lv_layer_sys). lv_layer_top() is below it,
+     * so the calculator opened behind the ring and looked like it never opened. */
+    s_root = lv_obj_create(lv_layer_sys());
     lv_obj_set_size(s_root, kW, kW);
     lv_obj_set_pos(s_root, 0, 0);
     lv_obj_set_style_bg_color(s_root, lv_color_hex(0x090C12), 0);
@@ -145,7 +147,8 @@ static void build()
     lv_obj_set_style_border_width(s_root, 0, 0);
     lv_obj_set_style_pad_all(s_root, 0, 0);
     lv_obj_set_style_radius(s_root, 0, 0);
-    lv_obj_remove_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(s_root, (lv_obj_flag_t)(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE));
+    lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
 
     /* Display panel inside the upper circular chord */
     s_expr_lbl = lv_label_create(s_root);
