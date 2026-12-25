@@ -323,6 +323,99 @@ fn temp_file(prefix: &str, ext: &str) -> PathBuf {
     dir.join(format!("aibuddy-{prefix}-{ns}.{ext}"))
 }
 
+/// Wraps raw 16-bit signed little-endian mono PCM bytes into a standard 44-byte RIFF/WAVE buffer.
+pub fn pcm16_le_to_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
+    let data_len = pcm.len() as u32;
+    let byte_rate = sample_rate.saturating_mul(2);
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&data_len.saturating_add(36).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend_from_slice(pcm);
+    out
+}
+
+/// Reports whether the local STT backend (Omniroute /v1/audio/transcriptions) is ready.
+pub fn stt_engine_status() -> (bool, String) {
+    let key_ok = crate::agent_router::resolve_omniroute_key().is_some();
+    let up = crate::agent_router::omniroute_health_ok();
+    if key_ok && up {
+        (true, "Omniroute STT (:20128)".into())
+    } else if !up {
+        (false, "Omniroute offline (:20128)".into())
+    } else {
+        (false, "Missing local Omniroute API key for STT".into())
+    }
+}
+
+/// Transcribes a WAV audio payload using the configured local STT gateway (Omniroute).
+pub fn stt_transcribe_wav_bytes(wav: &[u8]) -> Result<String, String> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err("Invalid WAV audio payload".into());
+    }
+    let key = crate::agent_router::resolve_omniroute_key()
+        .ok_or_else(|| "STT unavailable: missing local Omniroute API key".to_string())?;
+    let wav_path = temp_file("dm-stt", "wav");
+    fs::write(&wav_path, wav).map_err(|e| format!("Failed writing temp WAV: {e}"))?;
+    let base = crate::agent_router::OMNIROUTE_BASE_URL;
+    let mut last_err = "Could not transcribe audio".to_string();
+    for model in [
+        "openrouter/openai/whisper-1",
+        "openrouter/deepgram/nova-3",
+        "whisper-1",
+    ] {
+        let out = Command::new("/usr/bin/curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "16",
+                "-X",
+                "POST",
+                &format!("{base}/v1/audio/transcriptions"),
+                "-H",
+                &format!("Authorization: Bearer {key}"),
+                "-F",
+                &format!("file=@{}", wav_path.to_string_lossy()),
+                "-F",
+                &format!("model={model}"),
+                "-F",
+                "language=es",
+            ])
+            .output();
+        if let Ok(o) = out {
+            let body = String::from_utf8_lossy(&o.stdout).to_string();
+            if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                if let Some(txt) = v.get("text").and_then(|x| x.as_str()) {
+                    let clean = txt.trim().to_string();
+                    if !clean.is_empty() {
+                        let _ = fs::remove_file(&wav_path);
+                        voice_log(&format!("dm stt ok via {model} ({} chars)", clean.chars().count()));
+                        return Ok(clean);
+                    }
+                }
+                if let Some(err) = v.get("error").and_then(|e| e.get("message")).and_then(|x| x.as_str()) {
+                    last_err = format!("STT ({model}): {}", err.chars().take(120).collect::<String>());
+                }
+            } else if !o.status.success() {
+                last_err = format!("STT gateway unreachable ({model})");
+            }
+        }
+    }
+    let _ = fs::remove_file(&wav_path);
+    voice_log(&format!("dm stt failed: {last_err}"));
+    Err(last_err)
+}
+
 fn stt_transcribe_opus(frames: &[Vec<u8>]) -> Result<String, String> {
     if frames.is_empty() {
         return Err("No se recibió audio del micrófono.".into());
@@ -950,6 +1043,19 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0], p1);
         assert_eq!(out[1], p2);
+    }
+
+    #[test]
+    fn pcm16_to_wav_builds_valid_riff_header() {
+        let pcm = vec![0u8; 3200];
+        let wav = pcm16_le_to_wav(&pcm, 16000);
+        assert_eq!(wav.len(), 3244);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16000);
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 3200);
+        assert!(stt_transcribe_wav_bytes(&[]).is_err());
+        assert!(stt_transcribe_wav_bytes(b"not-a-wav-at-all").is_err());
     }
 
     #[test]

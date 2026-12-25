@@ -371,8 +371,8 @@ static void patio_draw(void)
 /* The ring still receives chip taps. Only the thread captures vertical drags.
  * Its 352 px width fits even at y=108, the narrowest point of this band. */
 static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty;
-static lv_obj_t *s_reply[6], *s_bubbles[AB_PATIO_DM_LIMIT];
-static const char *const replies[] = {"Status?", "Next", "OK", "Wait", "Ping", "Refresh"};
+static lv_obj_t *s_reply[6], *s_reply_l[6], *s_bubbles[AB_PATIO_DM_LIMIT];
+static const char *const replies[] = {"Voz", "Status?", "Next", "OK", "Ping", "Refresh"};
 static const char *s_agent;
 static ab_patio_dm_t *s_dm;
 static uint32_t s_revision, s_chat_tick, s_rejected;
@@ -415,9 +415,10 @@ static void chat_init(void)
     }
     for (int i = 0; i < 6; i++) {
         int col = i % 3;
-        lv_obj_t *chip = s_reply[i] = mk_box(s_chat, 92, 31, i == 5 ? 0x242B36 : 0x103C34, 16);
+        uint32_t bg = i == 0 ? 0x134E4A : i == 5 ? 0x242B36 : 0x103C34;
+        lv_obj_t *chip = s_reply[i] = mk_box(s_chat, 92, 31, bg, 16);
         lv_obj_set_pos(chip, 87 + 100 * col, 288 + 33 * (i / 3));
-        label = mk_label(chip, &ab_font_hanken_16, i == 5 ? 0xDFE9F4 : 0x8FFFE0);
+        label = s_reply_l[i] = mk_label(chip, &ab_font_hanken_16, i == 5 ? 0xDFE9F4 : 0x8FFFE0);
         lv_label_set_text(label, replies[i]);
         lv_obj_center(label);
     }
@@ -433,6 +434,21 @@ static void chat_paint(void)
     if (!s_dm || !ab_patio_dm_snapshot(s_dm, &st) || strcmp(s_dm->agent, s_agent)) {
         return;
     }
+    ab_patio_voice_status_t vst;
+    ab_patio_voice_snapshot(&vst);
+    bool vrec = vst.state == AB_PATIO_VOICE_RECORDING;
+    bool vup = vst.state == AB_PATIO_VOICE_UPLOADING;
+    bool has_err = st.send_failed || s_dm->last_error[0] != 0 || vst.state == AB_PATIO_VOICE_ERROR;
+    lv_obj_set_style_bg_color(s_reply[0], lv_color_hex(vrec ? 0x991B1B : vup ? 0x78350F : 0x134E4A), 0);
+    if (vrec) {
+        lv_label_set_text(s_reply_l[0], "Enviar");
+        lv_label_set_text(s_reply_l[5], "Cancelar");
+    } else {
+        lv_label_set_text(s_reply_l[0], vup ? "Subiendo" : "Voz");
+        lv_label_set_text(s_reply_l[5], "Refresh");
+    }
+    lv_label_set_text(s_reply_l[4], has_err ? "Retry" : "Ping");
+
     const char *health = ab_patio_health_name(st.health);
     if (st.dm_http == 404 && st.wifi && st.health != AB_PATIO_AUTH_ERROR) {
         health = "Unsupported";
@@ -441,18 +457,44 @@ static void chat_paint(void)
     } else if (s_dm->stale && st.health == AB_PATIO_ONLINE) {
         health = "Stale";
     }
-    const char *delivery = s_rejected && lv_tick_elaps(s_rejected) < 1800 ? " / Not queued"
-                           : st.queued                                    ? " / Queued"
-                           : st.send_failed                               ? " / Failed"
-                           : st.sent                                      ? " / Sent"
-                                                                          : "";
     char line[64];
-    snprintf(line, sizeof line, "%s%s", health, delivery);
+    uint32_t dot_rgb = kAmber;
+    if (vrec) {
+        unsigned sec = (unsigned)(vst.elapsed_ms / 1000u);
+        snprintf(line, sizeof line, "Grabando 0:%02u · %d%%", sec, vst.level);
+        dot_rgb = 0xEF4444;
+    } else if (vup) {
+        snprintf(line, sizeof line, "Transcribiendo...");
+        dot_rgb = kAmber;
+    } else if (vst.state == AB_PATIO_VOICE_ERROR && vst.error[0]) {
+        snprintf(line, sizeof line, "Voz: %.24s", vst.error);
+        dot_rgb = 0xEF4444;
+    } else if (s_dm->thinking) {
+        snprintf(line, sizeof line, "%.16s · Pensando...", s_dm->backend[0] ? s_dm->backend : "Agente");
+        dot_rgb = kAmber;
+    } else if (st.health == AB_PATIO_BACKOFF || st.health == AB_PATIO_WIFI_DOWN) {
+        snprintf(line, sizeof line, "Offline · Abre AI Buddy");
+        dot_rgb = 0x6B7280;
+    } else {
+        const char *delivery = s_rejected && lv_tick_elaps(s_rejected) < 1800 ? " / Not queued"
+                               : st.queued                                    ? " / Queued"
+                               : st.send_failed                               ? " / Failed"
+                               : st.sent                                      ? " / Sent"
+                                                                              : "";
+        if (s_dm->backend[0] && !strcmp(health, "Online")) {
+            snprintf(line, sizeof line, "%.16s%s%s", s_dm->backend,
+                     (s_dm->has_reachable && !s_dm->reachable) ? " (off)" : "", delivery);
+            dot_rgb = (!s_dm->has_reachable || s_dm->reachable) ? 0x2EE6A6 : 0x6B7280;
+        } else {
+            snprintf(line, sizeof line, "%s%s", health, delivery);
+            dot_rgb = !strcmp(health, "Online") ? 0x2EE6A6 : kAmber;
+        }
+    }
     if (strcmp(line, lv_label_get_text(s_health))) {
         lv_label_set_text(s_health, line);
         lv_obj_update_layout(s_health);
         lv_obj_align_to(s_chat_dot, s_health, LV_ALIGN_OUT_LEFT_MID, -7, 0);
-        lv_obj_set_style_bg_color(s_chat_dot, lv_color_hex(!strcmp(health, "Online") ? 0x2EE6A6 : kAmber), 0);
+        lv_obj_set_style_bg_color(s_chat_dot, lv_color_hex(dot_rgb), 0);
     }
     if (!s_first && st.revision == s_revision) {
         return;
@@ -472,7 +514,7 @@ static void chat_paint(void)
         }
         const ab_patio_dm_msg_t *m = &s_dm->msg[i];
         bool owner = m->sender == AB_PATIO_DM_OWNER;
-        lv_label_set_text_fmt(b, "%s%s", m->body, m->truncated ? "..." : "");
+        lv_label_set_text_fmt(b, "%s%s%s", m->via_voice ? "[Voz] " : "", m->body, m->truncated ? "..." : "");
         lv_obj_set_style_bg_color(b, lv_color_hex(owner ? 0x09604E : 0x243043), 0);
         lv_obj_update_layout(b);
         lv_obj_set_pos(b, owner ? 344 - lv_obj_get_width(b) : 8, y);
@@ -583,7 +625,7 @@ static void anim_cb(lv_timer_t *t)
 static void show_only(ab_wui_scene_t sc)
 {
 #ifdef AB_PATIO_FEED
-    if (s_scene == AB_WUI_CHAT && sc != AB_WUI_CHAT) { ab_patio_dm_close(); }
+    if (s_scene == AB_WUI_CHAT && sc != AB_WUI_CHAT) { ab_patio_voice_cancel(); ab_patio_dm_close(); }
     hide(s_chat, sc != AB_WUI_CHAT);
     hide(s_chat_entry, sc != AB_WUI_OFFICE);
     hide(s_title, sc == AB_WUI_CHAT);
@@ -1151,15 +1193,32 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
         return AB_WUI_ACT_OPEN_OFFICE;
     }
 #ifdef AB_PATIO_FEED
-    case AB_WUI_CHAT:
+    case AB_WUI_CHAT: {
+        ab_patio_voice_status_t vst;
+        ab_patio_voice_snapshot(&vst);
+        bool vrec = vst.state == AB_PATIO_VOICE_RECORDING;
         for (int i = 0; i < 6; i++) {
             if (!in_obj(s_reply[i], x, y, 0)) { continue; }
-            if (i == 5) { ab_patio_refresh(); }
-            else { s_rejected = ab_patio_dm_send(s_agent, replies[i]) ? 0 : lv_tick_get(); }
+            if (i == 0) {
+                if (vrec) { ab_patio_voice_stop(); }
+                else { s_rejected = ab_patio_voice_start(s_agent) ? 0 : lv_tick_get(); }
+            } else if (i == 5) {
+                if (vrec) { ab_patio_voice_cancel(); }
+                else { ab_patio_refresh(); }
+            } else if (i == 4 && !strcmp(lv_label_get_text(s_reply_l[4]), "Retry")) {
+                if (vst.state == AB_PATIO_VOICE_ERROR) {
+                    s_rejected = ab_patio_voice_start(s_agent) ? 0 : lv_tick_get();
+                } else {
+                    s_rejected = ab_patio_dm_retry(s_agent) ? 0 : lv_tick_get();
+                }
+            } else if (!vrec) {
+                s_rejected = ab_patio_dm_send(s_agent, replies[i]) ? 0 : lv_tick_get();
+            }
             chat_paint();
             break;
         }
         return AB_WUI_ACT_NONE;
+    }
 #endif
     case AB_WUI_OFFICE:
 #ifdef AB_PATIO_FEED

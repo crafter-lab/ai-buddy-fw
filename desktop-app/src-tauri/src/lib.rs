@@ -696,6 +696,7 @@ pub fn run() {
             agent_router::agent_router_search_beeper,
             agent_router::agent_router_send_message,
             agent_router::agent_router_clear_history,
+            agent_router::agent_router_probe_backend,
             mcp_apps::mcp_apps_get,
             mcp_apps::mcp_sync_live,
             mcp_apps::mcp_connector_toggle,
@@ -723,6 +724,9 @@ pub fn run() {
             patio_bridge::patio_bridge_dms_get,
             patio_bridge::patio_bridge_dm_send,
             patio_bridge::patio_bridge_dm_mark_read,
+            patio_bridge::patio_bridge_agents_status,
+            patio_bridge::patio_bridge_dm_retry,
+            patio_bridge::patio_bridge_dm_clear,
             patio_bridge::patio_open_window
         ]);
 

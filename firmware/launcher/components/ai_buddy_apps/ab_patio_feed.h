@@ -78,6 +78,12 @@ bool ab_patio_token_valid(const char *tok);
 #define AB_PATIO_BACKOFF_MAX_MS 60000
 #define AB_PATIO_FEED_POLL_MS   60000
 #define AB_PATIO_DM_POLL_MS     8000  /* only while chat scene open and awake */
+#define AB_PATIO_DM_POLL_FAST_MS 1800 /* while agent is thinking */
+#define AB_PATIO_VOICE_MAX_SEC   10
+#define AB_PATIO_VOICE_MAX_PCM   (16000 * 2 * AB_PATIO_VOICE_MAX_SEC)
+#define AB_PATIO_VOICE_WAV_CAP   (44 + AB_PATIO_VOICE_MAX_PCM)
+#define AB_PATIO_BACKEND_MAX     20
+#define AB_PATIO_ERR_MAX         64
 
 typedef enum {
     AB_PATIO_DISABLED = 0,
@@ -103,6 +109,7 @@ typedef struct {
     char body[AB_PATIO_DM_BODY_RX];
     uint8_t sender;
     bool truncated;
+    bool via_voice;
 } ab_patio_dm_msg_t;
 
 typedef struct {
@@ -110,9 +117,30 @@ typedef struct {
     bool stale;
     char agent[AB_PATIO_ID_MAX];
     int unread;
+    bool thinking;
+    bool has_reachable;
+    bool reachable;
+    char backend[AB_PATIO_BACKEND_MAX];
+    char last_error[AB_PATIO_ERR_MAX];
     int n;
     ab_patio_dm_msg_t msg[AB_PATIO_DM_LIMIT];
 } ab_patio_dm_t;
+
+typedef enum {
+    AB_PATIO_VOICE_IDLE = 0,
+    AB_PATIO_VOICE_RECORDING,
+    AB_PATIO_VOICE_UPLOADING,
+    AB_PATIO_VOICE_DONE,
+    AB_PATIO_VOICE_ERROR,
+} ab_patio_voice_state_t;
+
+typedef struct {
+    ab_patio_voice_state_t state;
+    uint32_t elapsed_ms;
+    int level;
+    int last_http;
+    char error[AB_PATIO_ERR_MAX];
+} ab_patio_voice_status_t;
 
 typedef struct {
     bool used;
@@ -141,12 +169,20 @@ typedef struct {
 #define AB_PATIO_DEFAULT_URL "https://ai-buddy-patio.lovable.app"
 bool ab_patio_url_ok(const char *url);
 uint32_t ab_patio_backoff_ms(unsigned failures, uint32_t random);
+void ab_patio_wav_write_header(uint8_t out[44], uint32_t pcm_bytes, uint32_t sample_rate);
+uint32_t ab_patio_dm_poll_interval_ms(bool thinking);
+bool ab_patio_voice_ack_parse(const char *json, size_t len, int status, bool *thinking_out);
 
 #ifdef ESP_PLATFORM
 void ab_patio_feed_on_net(bool up);
 bool ab_patio_dm_open(const char *agent);
 void ab_patio_dm_close(void);
 bool ab_patio_dm_send(const char *agent, const char *body);
+bool ab_patio_dm_retry(const char *agent);
+bool ab_patio_voice_start(const char *agent);
+void ab_patio_voice_stop(void);
+void ab_patio_voice_cancel(void);
+void ab_patio_voice_snapshot(ab_patio_voice_status_t *out);
 void ab_patio_refresh(void);
 bool ab_patio_dm_snapshot(ab_patio_dm_t *out, ab_patio_status_t *status);
 const char *ab_patio_health_name(ab_patio_health_t health);

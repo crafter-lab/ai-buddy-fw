@@ -799,6 +799,7 @@
               <div class="row-actions">
                 <input class="text-input" id="inspTestPrompt" type="text" placeholder="Probar mensaje con este agente ahora..." aria-label="Mensaje de prueba para el agente" />
                 <button class="btn" id="btnTestAgentMsg" type="button">Enviar</button>
+                <button class="btn" id="btnInspProbeRoute" type="button">Probar conexión</button>
                 <button class="btn" id="btnClearAgentHistory" type="button">Nueva charla</button>
               </div>
             </div>
@@ -807,12 +808,15 @@
             </div>
             <div class="row">
               <div class="row-stack">
-                <div class="row-title">Device DM Thread (0.8.7 Bridge)</div>
+                <div class="row-title">Agent Chat Thread (0.9.1 Bridge + Voice)</div>
                 <div class="row-sub" id="inspDmMeta">Shared with ESP32 Agent Chat over local Mac Bridge (:7435).</div>
               </div>
               <div class="row-actions">
+                <span class="tag mono" id="inspDmBackendBadge">Checking...</span>
                 <span class="tag mono" id="inspDmUnread">0 unread</span>
                 <button class="btn" id="btnDmBridgeMarkRead" type="button">Mark read</button>
+                <button class="btn" id="btnDmBridgeRetry" type="button">Retry</button>
+                <button class="btn" id="btnDmBridgeClear" type="button">Clear</button>
               </div>
             </div>
             <div class="dm-thread-box" id="inspDmThread"></div>

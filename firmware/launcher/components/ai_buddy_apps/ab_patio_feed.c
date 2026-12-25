@@ -18,6 +18,7 @@
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "ab_escuchar_abec.h"   /* ab_zeroize */
+#include "ab_audio_cap.h"
 static const char *TAG = "AbPatio";
 static const char *kNvsToken = "patio_tok";
 static const char *kNvsOn = "patio_on";
@@ -25,6 +26,18 @@ static SemaphoreHandle_t s_mx;
 static TaskHandle_t s_task;
 static uint32_t s_gen;
 static char s_token[65];
+static char s_last_agent[AB_PATIO_ID_MAX];
+static char s_last_body[AB_PATIO_DM_BODY_TX];
+static SemaphoreHandle_t s_v_mx;
+static ab_patio_voice_status_t s_v_st;
+static volatile int s_v_stop;
+static volatile int s_v_cancel;
+static volatile int s_v_rec_running;
+static uint8_t *s_v_up_buf;
+static size_t s_v_up_len;
+static char s_v_up_agent[AB_PATIO_ID_MAX];
+typedef struct { uint8_t *buf; char agent[AB_PATIO_ID_MAX]; } patio_vrec_arg_t;
+static patio_vrec_arg_t s_v_arg;
 #endif
 
 /* ------------------------------------------------------------------ scanner */
@@ -473,6 +486,66 @@ static int request(route_t route, const char *origin, const char *token, const c
     return status;
 }
 
+static int voice_upload_request(const char *origin, const char *token, const char *agent,
+                                const uint8_t *wav, size_t wav_len)
+{
+    char url[AB_PATIO_URL_MAX + 96], auth[80];
+    snprintf(url, sizeof url, "%s/api/device/dm/voice?agent=%s", origin, agent);
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = HTTP_METHOD_POST,
+        .timeout_ms = 20000,
+        .disable_auto_redirect = true,
+        .buffer_size = 1024,
+        .buffer_size_tx = 1024,
+        .crt_bundle_attach = !strncmp(origin, "https://", 8) ? esp_crt_bundle_attach : NULL,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) {
+        return -1;
+    }
+    int status = -1;
+    snprintf(auth, sizeof auth, "Bearer %s", token);
+    bool headers = esp_http_client_set_header(h, "Authorization", auth) == ESP_OK &&
+                   esp_http_client_set_header(h, "Accept", "application/json") == ESP_OK &&
+                   esp_http_client_set_header(h, "Accept-Encoding", "identity") == ESP_OK &&
+                   esp_http_client_set_header(h, "Content-Type", "audio/wav") == ESP_OK;
+    ab_zeroize(auth, sizeof auth);
+    if (headers && esp_http_client_open(h, (int)wav_len) == ESP_OK) {
+        size_t sent = 0;
+        bool write_ok = true;
+        while (sent < wav_len) {
+            size_t chunk = wav_len - sent;
+            if (chunk > 4096) { chunk = 4096; }
+            int wr = esp_http_client_write(h, (const char *)(wav + sent), (int)chunk);
+            if (wr <= 0) {
+                write_ok = false;
+                break;
+            }
+            sent += (size_t)wr;
+        }
+        if (write_ok && esp_http_client_fetch_headers(h) >= 0) {
+            status = esp_http_client_get_status_code(h);
+            size_t got = 0;
+            while (got < sizeof w->response - 1) {
+                int n = esp_http_client_read(h, w->response + got, sizeof w->response - 1 - got);
+                if (n <= 0) { break; }
+                got += (size_t)n;
+            }
+            w->response[got] = 0;
+        }
+    }
+    if (status < 0) {
+        int error = 0, flags = 0;
+        if (esp_http_client_get_and_clear_last_tls_error(h, &error, &flags) == ESP_OK && (error || flags)) {
+            status = -2;
+        }
+    }
+    esp_http_client_close(h);
+    esp_http_client_cleanup(h);
+    return status;
+}
+
 static void stale(void)
 {
     bool newly_stale = w->state.feed.valid && !w->state.feed.stale;
@@ -572,7 +645,7 @@ static void finish(route_t r, int code, bool ok)
     }
     if (ok) {
         job->failures = 0;
-        job->due = now + (r == FEED ? AB_PATIO_FEED_POLL_MS : r == THREAD ? AB_PATIO_DM_POLL_MS : 0);
+        job->due = now + (r == FEED ? AB_PATIO_FEED_POLL_MS : r == THREAD ? ab_patio_dm_poll_interval_ms(s->dm.thinking) : 0);
         st->last_ok_us = esp_timer_get_time();
         st->health = (s->dm.stale || s->feed.stale) ? AB_PATIO_STALE : AB_PATIO_ONLINE;
         if (r == FEED && s->visible && st->dm_http && !s->dm.valid) {
@@ -599,6 +672,59 @@ static void poll_task(void *arg)
     for (;;) {
         char origin[AB_PATIO_URL_MAX], agent[AB_PATIO_ID_MAX], token[65];
         int64_t wait;
+        uint8_t *vbuf = NULL;
+        size_t vlen = 0;
+        char vagent[AB_PATIO_ID_MAX] = {0};
+        if (s_v_mx) {
+            xSemaphoreTake(s_v_mx, portMAX_DELAY);
+            if (s_v_up_buf) {
+                vbuf = s_v_up_buf;
+                vlen = s_v_up_len;
+                strcpy(vagent, s_v_up_agent);
+                s_v_up_buf = NULL;
+                s_v_up_len = 0;
+            }
+            xSemaphoreGive(s_v_mx);
+        }
+        if (vbuf) {
+            xSemaphoreTake(s_mx, portMAX_DELAY);
+            bool can_up = s->status.token_set && s->status.wifi && s->status.url[0];
+            strcpy(origin, s->status.url);
+            strcpy(token, s_token);
+            xSemaphoreGive(s_mx);
+            int vcode = -1;
+            bool vok = false;
+            bool vthink = false;
+            if (can_up) {
+                vcode = voice_upload_request(origin, token, vagent, vbuf, vlen);
+                vok = ab_patio_voice_ack_parse(w->response, strlen(w->response), vcode, &vthink);
+                ab_zeroize(w->response, sizeof w->response);
+            }
+            ab_zeroize(token, sizeof token);
+            free(vbuf);
+            xSemaphoreTake(s_v_mx, portMAX_DELAY);
+            s_v_st.last_http = vcode;
+            if (vok) {
+                s_v_st.state = AB_PATIO_VOICE_DONE;
+                s_v_st.error[0] = 0;
+            } else {
+                s_v_st.state = AB_PATIO_VOICE_ERROR;
+                snprintf(s_v_st.error, sizeof s_v_st.error, "%s",
+                         !can_up ? "Offline" : vcode == 401 ? "Auth error" : vcode == 503 ? "STT offline" : "Upload failed");
+            }
+            xSemaphoreGive(s_v_mx);
+            if (vok) {
+                xSemaphoreTake(s_mx, portMAX_DELAY);
+                if (!strcmp(s->dm.agent, vagent)) {
+                    s->dm.thinking = vthink;
+                    s->status.revision++;
+                }
+                w->fetch = true;
+                w->route[THREAD].due = 0;
+                xSemaphoreGive(s_mx);
+            }
+            continue;
+        }
         xSemaphoreTake(s_mx, portMAX_DELAY);
         route_t r = choose(esp_timer_get_time() / 1000, &wait);
         if (r == IDLE) {
@@ -683,6 +809,7 @@ void ab_patio_feed_init(void)
         return;
     }
     s_mx = xSemaphoreCreateMutex();
+    s_v_mx = xSemaphoreCreateMutex();
     if (!s_mx) {
         heap_caps_free(w);
         w = NULL;
@@ -870,7 +997,152 @@ static bool submit(const char *agent, const char *body, bool serial)
     }
     return ok;
 }
-bool ab_patio_dm_send(const char *agent, const char *body) { return body && submit(agent, body, false); }
+bool ab_patio_dm_send(const char *agent, const char *body)
+{
+    if (!body || !ab_patio_agent_ok(agent) || !ab_patio_body_ok(body)) {
+        return false;
+    }
+    if (s_mx) {
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        snprintf(s_last_agent, sizeof s_last_agent, "%s", agent);
+        snprintf(s_last_body, sizeof s_last_body, "%s", body);
+        xSemaphoreGive(s_mx);
+    }
+    return submit(agent, body, false);
+}
+
+bool ab_patio_dm_retry(const char *agent)
+{
+    if (!s_mx || !ab_patio_agent_ok(agent)) {
+        return false;
+    }
+    char body[AB_PATIO_DM_BODY_TX] = {0};
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    bool have = !strcmp(s_last_agent, agent) && s_last_body[0];
+    if (have) {
+        snprintf(body, sizeof body, "%s", s_last_body);
+    }
+    xSemaphoreGive(s_mx);
+    return have && submit(agent, body, false);
+}
+
+static void patio_vrec_task(void *arg)
+{
+    patio_vrec_arg_t *a = (patio_vrec_arg_t *)arg;
+    uint8_t *buf = a->buf;
+    char agent[AB_PATIO_ID_MAX];
+    snprintf(agent, sizeof agent, "%s", a->agent);
+    int16_t frame[AB_CAP_FRAME_SAMPS];
+    size_t pcm_bytes = 0;
+    ab_audio_cap_flush(AB_CAP_USER_PATIO);
+    while (!__atomic_load_n(&s_v_stop, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&s_v_cancel, __ATOMIC_ACQUIRE) &&
+           pcm_bytes + AB_CAP_FRAME_BYTES <= AB_PATIO_VOICE_MAX_PCM) {
+        int peak = 0;
+        if (ab_audio_cap_read(AB_CAP_USER_PATIO, frame, 50, &peak)) {
+            memcpy(buf + 44 + pcm_bytes, frame, AB_CAP_FRAME_BYTES);
+            pcm_bytes += AB_CAP_FRAME_BYTES;
+            xSemaphoreTake(s_v_mx, portMAX_DELAY);
+            s_v_st.elapsed_ms = (uint32_t)(pcm_bytes / 32u);
+            s_v_st.level = ab_audio_cap_level();
+            xSemaphoreGive(s_v_mx);
+        }
+    }
+    ab_audio_cap_release(AB_CAP_USER_PATIO);
+    if (__atomic_load_n(&s_v_cancel, __ATOMIC_ACQUIRE)) {
+        free(buf);
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        memset(&s_v_st, 0, sizeof s_v_st);
+        s_v_st.state = AB_PATIO_VOICE_IDLE;
+        xSemaphoreGive(s_v_mx);
+    } else if (pcm_bytes < 3200u) {
+        free(buf);
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        s_v_st.state = AB_PATIO_VOICE_ERROR;
+        snprintf(s_v_st.error, sizeof s_v_st.error, "Audio too short");
+        xSemaphoreGive(s_v_mx);
+    } else {
+        ab_patio_wav_write_header(buf, (uint32_t)pcm_bytes, AB_CAP_RATE);
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        if (s_v_up_buf) { free(s_v_up_buf); }
+        s_v_up_buf = buf;
+        s_v_up_len = 44u + pcm_bytes;
+        snprintf(s_v_up_agent, sizeof s_v_up_agent, "%s", agent);
+        s_v_st.state = AB_PATIO_VOICE_UPLOADING;
+        s_v_st.level = 0;
+        xSemaphoreGive(s_v_mx);
+        wake();
+    }
+    __atomic_store_n(&s_v_rec_running, 0, __ATOMIC_RELEASE);
+    vTaskDelete(NULL);
+}
+
+bool ab_patio_voice_start(const char *agent)
+{
+    if (!s_v_mx || !ab_patio_agent_ok(agent)) {
+        return false;
+    }
+    if (__atomic_load_n(&s_v_rec_running, __ATOMIC_ACQUIRE)) {
+        return false;
+    }
+    xSemaphoreTake(s_v_mx, portMAX_DELAY);
+    bool busy = s_v_up_buf != NULL || s_v_st.state == AB_PATIO_VOICE_UPLOADING;
+    xSemaphoreGive(s_v_mx);
+    if (busy) {
+        return false;
+    }
+    /* Strictly PSRAM: never fall back to internal DRAM for 320 KB WAV buffer. */
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(AB_PATIO_VOICE_WAV_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        s_v_st.state = AB_PATIO_VOICE_ERROR;
+        snprintf(s_v_st.error, sizeof s_v_st.error, "Low PSRAM");
+        xSemaphoreGive(s_v_mx);
+        return false;
+    }
+    if (!ab_audio_cap_acquire(AB_CAP_USER_PATIO)) {
+        free(buf);
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        s_v_st.state = AB_PATIO_VOICE_ERROR;
+        snprintf(s_v_st.error, sizeof s_v_st.error, "Mic busy");
+        xSemaphoreGive(s_v_mx);
+        return false;
+    }
+    __atomic_store_n(&s_v_stop, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_v_cancel, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_v_rec_running, 1, __ATOMIC_RELEASE);
+    s_v_arg.buf = buf;
+    snprintf(s_v_arg.agent, sizeof s_v_arg.agent, "%s", agent);
+    xSemaphoreTake(s_v_mx, portMAX_DELAY);
+    memset(&s_v_st, 0, sizeof s_v_st);
+    s_v_st.state = AB_PATIO_VOICE_RECORDING;
+    xSemaphoreGive(s_v_mx);
+    TaskHandle_t t = NULL;
+    if (xTaskCreatePinnedToCoreWithCaps(patio_vrec_task, "patio_vrec", 4096, &s_v_arg, 2, &t, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+        ab_audio_cap_release(AB_CAP_USER_PATIO);
+        free(buf);
+        __atomic_store_n(&s_v_rec_running, 0, __ATOMIC_RELEASE);
+        xSemaphoreTake(s_v_mx, portMAX_DELAY);
+        s_v_st.state = AB_PATIO_VOICE_ERROR;
+        snprintf(s_v_st.error, sizeof s_v_st.error, "Rec task fail");
+        xSemaphoreGive(s_v_mx);
+        return false;
+    }
+    return true;
+}
+
+void ab_patio_voice_stop(void) { __atomic_store_n(&s_v_stop, 1, __ATOMIC_RELEASE); }
+void ab_patio_voice_cancel(void) { __atomic_store_n(&s_v_cancel, 1, __ATOMIC_RELEASE); }
+
+void ab_patio_voice_snapshot(ab_patio_voice_status_t *out)
+{
+    if (!out) { return; }
+    memset(out, 0, sizeof *out);
+    if (!s_v_mx) { return; }
+    xSemaphoreTake(s_v_mx, portMAX_DELAY);
+    *out = s_v_st;
+    xSemaphoreGive(s_v_mx);
+}
 
 void ab_patio_feed_serial_cmd(const char *arg)
 {

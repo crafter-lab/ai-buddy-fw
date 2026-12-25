@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Read;
 use std::net::UdpSocket;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
@@ -23,6 +23,9 @@ const KEYCHAIN_ACCOUNT: &str = "device_token";
 const MAX_FEED_BYTES: usize = 8192;
 const MAX_DM_BODY_BYTES: usize = 256;
 const MAX_POST_BODY_BYTES: usize = 160;
+pub const MAX_VOICE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IN_FLIGHT_AGENTS: usize = 6;
+const MAX_IN_FLIGHT_VOICE: usize = 4;
 const MAX_THREAD_MSGS: usize = 40;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +48,10 @@ impl Default for PatioBridgeConfig {
     }
 }
 
+fn default_via() -> String {
+    "text".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DmMessage {
     pub id: String,
@@ -53,6 +60,8 @@ pub struct DmMessage {
     pub created_at: String,
     pub client_msg_id: Option<String>,
     pub truncated: bool,
+    #[serde(default = "default_via")]
+    pub via: String, // "text" | "voice"
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -130,6 +139,27 @@ pub struct OtaStatusView {
     pub error: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct AgentStatusItem {
+    pub id: String,
+    pub fw_id: String,
+    pub backend: String,
+    pub model: String,
+    pub reachable: bool,
+    pub status_detail: String,
+    pub thinking: bool,
+    pub unread: u32,
+    pub last_error: Option<String>,
+    pub last_preview: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AgentsStatusSnapshot {
+    pub stt_ready: bool,
+    pub stt_detail: String,
+    pub agents: Vec<AgentStatusItem>,
+}
+
 pub struct PatioBridgeHub {
     pub config: Mutex<PatioBridgeConfig>,
     pub listening: AtomicBool,
@@ -138,6 +168,10 @@ pub struct PatioBridgeHub {
     ota: Mutex<Option<OtaStagedConfig>>,
     requests_served: Mutex<u64>,
     last_device_poll: Mutex<String>,
+    thinking: Mutex<HashMap<String, std::time::Instant>>,
+    last_error: Mutex<HashMap<String, String>>,
+    in_flight_agents: Arc<AtomicUsize>,
+    in_flight_voice: Arc<AtomicUsize>,
 }
 
 pub type PatioBridgeState = Arc<PatioBridgeHub>;
@@ -639,6 +673,10 @@ pub fn new_state() -> PatioBridgeState {
         ota: Mutex::new(load_ota_staged()),
         requests_served: Mutex::new(0),
         last_device_poll: Mutex::new(String::new()),
+        thinking: Mutex::new(HashMap::new()),
+        last_error: Mutex::new(HashMap::new()),
+        in_flight_agents: Arc::new(AtomicUsize::new(0)),
+        in_flight_voice: Arc::new(AtomicUsize::new(0)),
     })
 }
 
@@ -747,34 +785,74 @@ pub fn build_feed_json(hub: &PatioBridgeHub, agents_hub: &crate::agents::AgentsH
     out
 }
 
-pub fn build_dm_get_json(hub: &PatioBridgeHub, requested_agent: &str, limit: usize) -> String {
-    let canonical = crate::agent_router::normalize_agent_id(requested_agent);
-    let dms = hub.dms.lock().unwrap();
-    let lim = limit.clamp(1, 6);
-    let (unread, msgs): (u32, Vec<Value>) = match dms.threads.get(&canonical) {
-        Some(t) => {
-            let start = t.messages.len().saturating_sub(lim);
-            let slice = t.messages[start..]
-                .iter()
-                .map(|m| {
-                    let (body, trunc) = truncate_utf8_bytes(&m.body, MAX_DM_BODY_BYTES);
-                    json!({
-                        "id": m.id,
-                        "sender": m.sender,
-                        "body": body,
-                        "created_at": m.created_at,
-                        "client_msg_id": m.client_msg_id,
-                        "truncated": m.truncated || trunc,
-                    })
-                })
-                .collect();
-            (t.unread, slice)
+pub fn is_agent_thinking(hub: &PatioBridgeHub, canonical: &str) -> bool {
+    let mut map = hub.thinking.lock().unwrap();
+    if let Some(started) = map.get(canonical) {
+        if started.elapsed() < Duration::from_secs(75) {
+            return true;
         }
-        None => (0, Vec::new()),
+        map.remove(canonical);
+    }
+    false
+}
+
+pub fn build_dm_get_json(hub: &PatioBridgeHub, requested_agent: &str, limit: usize) -> String {
+    build_dm_get_json_with_router(hub, None, requested_agent, limit)
+}
+
+pub fn build_dm_get_json_with_router(
+    hub: &PatioBridgeHub,
+    router: Option<&crate::agent_router::AgentRouterHub>,
+    requested_agent: &str,
+    limit: usize,
+) -> String {
+    let canonical = crate::agent_router::normalize_agent_id(requested_agent);
+    let lim = limit.clamp(1, 6);
+    let (unread, msgs): (u32, Vec<Value>) = {
+        let dms = hub.dms.lock().unwrap();
+        match dms.threads.get(&canonical) {
+            Some(t) => {
+                let start = t.messages.len().saturating_sub(lim);
+                let slice = t.messages[start..]
+                    .iter()
+                    .map(|m| {
+                        let (body, trunc) = truncate_utf8_bytes(&m.body, MAX_DM_BODY_BYTES);
+                        let via = if m.via.is_empty() { "text" } else { m.via.as_str() };
+                        json!({
+                            "id": m.id,
+                            "sender": m.sender,
+                            "body": body,
+                            "created_at": m.created_at,
+                            "client_msg_id": m.client_msg_id,
+                            "truncated": m.truncated || trunc,
+                            "via": via,
+                        })
+                    })
+                    .collect();
+                (t.unread, slice)
+            }
+            None => (0, Vec::new()),
+        }
+    };
+    let thinking = is_agent_thinking(hub, &canonical);
+    let last_error = hub.last_error.lock().unwrap().get(&canonical).map(|e| truncate_utf8_bytes(e, 60).0);
+    let (backend, reachable) = if let Some(r) = router {
+        let omni_ok = crate::agent_router::omniroute_health_ok();
+        let omni_key = crate::agent_router::resolve_omniroute_key().is_some();
+        let beeper_ok = crate::tunnel_apps::beeper_token_saved_public();
+        let (kind, _model, ok, _detail) =
+            crate::agent_router::route_health_summary(r, &canonical, omni_ok, omni_key, beeper_ok);
+        (kind, ok)
+    } else {
+        ("omniroute".to_string(), true)
     };
     json!({
         "agent": requested_agent,
         "unread": unread,
+        "thinking": thinking,
+        "backend": truncate_utf8_bytes(&backend, 18).0,
+        "reachable": reachable,
+        "last_error": last_error,
         "messages": msgs,
     })
     .to_string()
@@ -793,6 +871,16 @@ pub fn accept_dm_post(
     agent_raw: &str,
     body_raw: &str,
     client_msg_id: Option<&str>,
+) -> DmPostOutcome {
+    accept_dm_post_with_via(hub, agent_raw, body_raw, client_msg_id, "text")
+}
+
+pub fn accept_dm_post_with_via(
+    hub: &PatioBridgeHub,
+    agent_raw: &str,
+    body_raw: &str,
+    client_msg_id: Option<&str>,
+    via: &str,
 ) -> DmPostOutcome {
     if !is_valid_agent_id(agent_raw) {
         return DmPostOutcome::BadRequest("invalid_agent");
@@ -831,6 +919,7 @@ pub fn accept_dm_post(
         created_at: now_iso8601_utc(),
         client_msg_id: client_msg_id.map(|s| s.to_string()),
         truncated,
+        via: via.into(),
     });
     if entry.messages.len() > MAX_THREAD_MSGS {
         let drop_n = entry.messages.len() - MAX_THREAD_MSGS;
@@ -856,6 +945,7 @@ pub fn append_agent_reply(hub: &PatioBridgeHub, agent_id: &str, reply: &str) -> 
         created_at: now_iso8601_utc(),
         client_msg_id: None,
         truncated,
+        via: "text".into(),
     };
     let mut dms = hub.dms.lock().unwrap();
     let entry = dms.threads.entry(canonical).or_default();
@@ -869,6 +959,114 @@ pub fn append_agent_reply(hub: &PatioBridgeHub, agent_id: &str, reply: &str) -> 
     msg
 }
 
+struct DispatchGuard {
+    hub: PatioBridgeState,
+    agent_id: String,
+}
+
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        self.hub.thinking.lock().unwrap().remove(&self.agent_id);
+        self.hub.in_flight_agents.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct VoiceSlotGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for VoiceSlotGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn try_acquire_slot(counter: &Arc<AtomicUsize>, cap: usize) -> bool {
+    let mut cur = counter.load(Ordering::Acquire);
+    loop {
+        if cur >= cap {
+            return false;
+        }
+        match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(next) => cur = next,
+        }
+    }
+}
+
+pub fn build_agents_status_snapshot(
+    hub: &PatioBridgeHub,
+    agents_hub: &crate::agents::AgentsHub,
+    router: &crate::agent_router::AgentRouterHub,
+) -> AgentsStatusSnapshot {
+    let snap = crate::agents::snapshot(agents_hub);
+    let omni_ok = crate::agent_router::omniroute_health_ok();
+    let omni_key = crate::agent_router::resolve_omniroute_key().is_some();
+    let beeper_ok = crate::tunnel_apps::beeper_token_saved_public();
+    let (stt_ready, stt_detail) = if omni_ok && omni_key {
+        (true, "Omniroute STT (:20128)".into())
+    } else if !omni_ok {
+        (false, "Omniroute offline (:20128)".into())
+    } else {
+        (false, "Missing Omniroute API key".into())
+    };
+    // Snapshot thread metadata without holding dms lock across other locks.
+    let thread_meta: HashMap<String, (u32, String)> = {
+        let dms = hub.dms.lock().unwrap();
+        dms.threads
+            .iter()
+            .map(|(k, t)| {
+                let preview = t
+                    .messages
+                    .last()
+                    .map(|m| truncate_utf8_bytes(&m.body, 72).0)
+                    .unwrap_or_default();
+                (k.clone(), (t.unread, preview))
+            })
+            .collect()
+    };
+    let errs = hub.last_error.lock().unwrap().clone();
+    let mut items = Vec::with_capacity(snap.agents.len());
+    for a in &snap.agents {
+        let (backend, model, reachable, status_detail) =
+            crate::agent_router::route_health_summary(router, &a.id, omni_ok, omni_key, beeper_ok);
+        let (unread, last_preview) = thread_meta.get(&a.id).cloned().unwrap_or_default();
+        items.push(AgentStatusItem {
+            id: a.id.clone(),
+            fw_id: crate::agent_router::to_fw_agent_id(&a.id).into(),
+            backend,
+            model,
+            reachable,
+            status_detail,
+            thinking: is_agent_thinking(hub, &a.id),
+            unread,
+            last_error: errs.get(&a.id).cloned(),
+            last_preview,
+        });
+    }
+    AgentsStatusSnapshot {
+        stt_ready,
+        stt_detail,
+        agents: items,
+    }
+}
+
+fn recent_turns_for_seed(hub: &PatioBridgeHub, canonical: &str) -> Vec<(String, String)> {
+    let dms = hub.dms.lock().unwrap();
+    let Some(t) = dms.threads.get(canonical) else {
+        return Vec::new();
+    };
+    let end = t.messages.len().saturating_sub(1);
+    let start = end.saturating_sub(8);
+    t.messages[start..end]
+        .iter()
+        .map(|m| {
+            let role = if m.sender == "owner" { "user" } else { "assistant" };
+            (role.to_string(), m.body.clone())
+        })
+        .collect()
+}
+
 fn spawn_agent_dispatch(
     app: Option<AppHandle>,
     hub: PatioBridgeState,
@@ -876,20 +1074,108 @@ fn spawn_agent_dispatch(
     agent_id: String,
     prompt: String,
 ) {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    if !try_acquire_slot(&hub.in_flight_agents, MAX_IN_FLIGHT_AGENTS) {
+        let err_msg = "Hub busy (too many concurrent agent requests); retry shortly".to_string();
+        hub.last_error.lock().unwrap().insert(canonical.clone(), err_msg.clone());
+        let msg = append_agent_reply(&hub, &canonical, &err_msg);
+        if let Some(a) = app {
+            let _ = a.emit("patio-bridge-dm", json!({ "agent": canonical, "message": msg, "thinking": false }));
+        }
+        return;
+    }
+    hub.last_error.lock().unwrap().remove(&canonical);
+    hub.thinking.lock().unwrap().insert(canonical.clone(), std::time::Instant::now());
+    if let Some(ref a) = app {
+        let _ = a.emit("patio-bridge-dm", json!({ "agent": canonical, "thinking": true }));
+    }
+    let prior = recent_turns_for_seed(&hub, &canonical);
     std::thread::spawn(move || {
-        let reply_text = match crate::agent_router::dispatch_to_agent(&router, &agent_id, &prompt) {
-            Ok(res) => res.reply,
-            Err(err) => format!("Route unavailable: {}", err),
+        let _guard = DispatchGuard {
+            hub: Arc::clone(&hub),
+            agent_id: canonical.clone(),
         };
-        let msg = append_agent_reply(&hub, &agent_id, &reply_text);
+        crate::agent_router::seed_history_if_empty(&router, &canonical, &prior);
+        let (reply_text, err_opt) = match crate::agent_router::dispatch_to_agent(&router, &canonical, &prompt) {
+            Ok(res) => (res.reply, None),
+            Err(err) => {
+                let clean = crate::agent_router::sanitize_backend_error("agent", &err);
+                (clean.clone(), Some(clean))
+            }
+        };
+        if let Some(ref e) = err_opt {
+            hub.last_error.lock().unwrap().insert(canonical.clone(), e.clone());
+        } else {
+            hub.last_error.lock().unwrap().remove(&canonical);
+        }
+        let msg = append_agent_reply(&hub, &canonical, &reply_text);
+        drop(_guard);
         if let Some(a) = app {
             let _ = a.emit(
                 "patio-bridge-dm",
-                json!({ "agent": agent_id, "message": msg }),
+                json!({ "agent": canonical, "message": msg, "thinking": false, "last_error": err_opt }),
             );
             let _ = a.emit("patio-bridge-status", status_snapshot(&hub));
         }
     });
+}
+
+#[derive(Debug)]
+pub enum VoiceDmOutcome {
+    Created { message_id: String, transcript: String },
+    BadRequest(&'static str),
+    SttError(String),
+}
+
+/// Validates audio payload (WAV or raw 16 kHz mono PCM16 LE), runs STT, persists the owner voice
+/// message, and returns Created so caller can respond 201 and trigger async agent dispatch.
+pub fn process_voice_dm_audio<F>(
+    hub: &PatioBridgeHub,
+    agent_raw: &str,
+    raw_audio: &[u8],
+    stt_fn: F,
+) -> VoiceDmOutcome
+where
+    F: FnOnce(&[u8]) -> Result<String, String>,
+{
+    if !is_valid_agent_id(agent_raw) {
+        return VoiceDmOutcome::BadRequest("invalid_agent");
+    }
+    if raw_audio.is_empty() || raw_audio.len() > MAX_VOICE_BYTES {
+        return VoiceDmOutcome::BadRequest("invalid_audio_size");
+    }
+    let wav_owned: Vec<u8>;
+    let wav_slice: &[u8] = if raw_audio.len() >= 44 && &raw_audio[0..4] == b"RIFF" && &raw_audio[8..12] == b"WAVE" {
+        raw_audio
+    } else {
+        if raw_audio.len() < 3200 || (raw_audio.len() % 2) != 0 {
+            return VoiceDmOutcome::BadRequest("invalid_pcm_audio");
+        }
+        wav_owned = crate::voice_gw::pcm16_le_to_wav(raw_audio, 16000);
+        &wav_owned
+    };
+    let transcript_raw = match stt_fn(wav_slice) {
+        Ok(t) => t,
+        Err(e) => {
+            let canonical = crate::agent_router::normalize_agent_id(agent_raw);
+            hub.last_error.lock().unwrap().insert(canonical, e.clone());
+            return VoiceDmOutcome::SttError(e);
+        }
+    };
+    let trimmed = transcript_raw.trim();
+    if trimmed.is_empty() {
+        return VoiceDmOutcome::SttError("No speech detected in audio".into());
+    }
+    let (short_body, _) = truncate_utf8_bytes(trimmed, MAX_POST_BODY_BYTES);
+    let cid = generate_uuid_v4();
+    match accept_dm_post_with_via(hub, agent_raw, &short_body, Some(&cid), "voice") {
+        DmPostOutcome::Created(id) => VoiceDmOutcome::Created {
+            message_id: id,
+            transcript: short_body,
+        },
+        DmPostOutcome::BadRequest(code) => VoiceDmOutcome::BadRequest(code),
+        _ => VoiceDmOutcome::BadRequest("voice_queue_failed"),
+    }
 }
 
 fn parse_query_params(url: &str) -> (&str, HashMap<String, String>) {
@@ -1012,7 +1298,7 @@ pub fn start_server(
                         .get("limit")
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(6);
-                    let body = build_dm_get_json(&hub, &agent, limit);
+                    let body = build_dm_get_json_with_router(&hub, Some(&router), &agent, limit);
                     let _ = req.respond(json_response(200, body, false));
                     continue;
                 }
@@ -1059,6 +1345,66 @@ pub fn start_server(
                             let _ = req.respond(json_response(400, resp, false));
                         }
                     }
+                    continue;
+                }
+
+                if method == "GET" && path == "/api/device/agents/status" {
+                    let snap = build_agents_status_snapshot(&hub, &agents, &router);
+                    let body = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
+                    let _ = req.respond(json_response(200, body, false));
+                    continue;
+                }
+
+                if method == "POST" && path == "/api/device/dm/voice" {
+                    if !try_acquire_slot(&hub.in_flight_voice, MAX_IN_FLIGHT_VOICE) {
+                        let body = json!({"ok":false,"error":{"code":"busy","retryable":true}}).to_string();
+                        let mut resp = json_response(429, body, false);
+                        if let Ok(h) = tiny_http::Header::from_bytes(&b"Connection"[..], &b"close"[..]) {
+                            resp = resp.with_header(h);
+                        }
+                        let _ = req.respond(resp);
+                        continue;
+                    }
+                    let voice_agent = params.get("agent").cloned().unwrap_or_default();
+                    let hub_c = Arc::clone(&hub);
+                    let router_c = Arc::clone(&router);
+                    let app_c = app.clone();
+                    let slot_counter = Arc::clone(&hub.in_flight_voice);
+                    std::thread::spawn(move || {
+                        let _slot = VoiceSlotGuard { counter: slot_counter };
+                        let mut raw_audio = Vec::new();
+                        let read_res = req
+                            .as_reader()
+                            .take((MAX_VOICE_BYTES as u64) + 1)
+                            .read_to_end(&mut raw_audio);
+                        if read_res.is_err() || raw_audio.len() > MAX_VOICE_BYTES {
+                            let body = json!({"ok":false,"error":{"code":"invalid_audio_size","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(400, body, false));
+                            return;
+                        }
+                        match process_voice_dm_audio(&hub_c, &voice_agent, &raw_audio, crate::voice_gw::stt_transcribe_wav_bytes) {
+                            VoiceDmOutcome::Created { message_id, transcript } => {
+                                let canonical = crate::agent_router::normalize_agent_id(&voice_agent);
+                                let resp = json!({
+                                    "ok": true,
+                                    "message_id": message_id,
+                                    "transcript": transcript,
+                                    "thinking": true,
+                                }).to_string();
+                                let _ = req.respond(json_response(201, resp, false));
+                                let _ = app_c.emit("patio-bridge-dm", json!({ "agent": canonical, "owner_sent": transcript, "via": "voice", "thinking": true }));
+                                spawn_agent_dispatch(Some(app_c), hub_c, router_c, canonical, transcript);
+                            }
+                            VoiceDmOutcome::BadRequest(code) => {
+                                let body = json!({"ok":false,"error":{"code":code,"retryable":false}}).to_string();
+                                let _ = req.respond(json_response(400, body, false));
+                            }
+                            VoiceDmOutcome::SttError(msg) => {
+                                let body = json!({"ok":false,"error":{"code":"stt_failed","message":msg,"retryable":true}}).to_string();
+                                let _ = req.respond(json_response(503, body, false));
+                            }
+                        }
+                    });
                     continue;
                 }
 
@@ -1510,6 +1856,60 @@ pub fn patio_bridge_ota_clear(st: State<'_, PatioBridgeState>) -> OtaStatusView 
     clear_ota_staged(&st)
 }
 
+#[tauri::command]
+pub fn patio_bridge_agents_status(
+    st: State<'_, PatioBridgeState>,
+    agents: State<'_, crate::agents::AgentsState>,
+    router: State<'_, crate::agent_router::AgentRouterState>,
+) -> AgentsStatusSnapshot {
+    build_agents_status_snapshot(&st, &agents, &router)
+}
+
+#[tauri::command]
+pub fn patio_bridge_dm_retry(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    router: State<'_, crate::agent_router::AgentRouterState>,
+    agent_id: String,
+) -> Result<DmThread, String> {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    let last_owner_body = {
+        let dms = st.dms.lock().unwrap();
+        dms.threads
+            .get(&canonical)
+            .and_then(|t| t.messages.iter().rev().find(|m| m.sender == "owner"))
+            .map(|m| m.body.clone())
+    };
+    let Some(prompt) = last_owner_body else {
+        return Err("No previous user message to retry".into());
+    };
+    st.last_error.lock().unwrap().remove(&canonical);
+    spawn_agent_dispatch(Some(app), Arc::clone(&st), Arc::clone(&router), canonical.clone(), prompt);
+    Ok(st.dms.lock().unwrap().threads.get(&canonical).cloned().unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn patio_bridge_dm_clear(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    router: State<'_, crate::agent_router::AgentRouterState>,
+    agent_id: String,
+) -> DmThread {
+    let canonical = crate::agent_router::normalize_agent_id(&agent_id);
+    {
+        let mut dms = st.dms.lock().unwrap();
+        dms.threads.remove(&canonical);
+        save_dms(&dms);
+    }
+    st.last_error.lock().unwrap().remove(&canonical);
+    st.thinking.lock().unwrap().remove(&canonical);
+    router.history.lock().unwrap().remove(&canonical);
+    router.claude_sessions.lock().unwrap().remove(&canonical);
+    let _ = app.emit("patio-bridge-dm", json!({ "agent": canonical, "cleared": true }));
+    let _ = app.emit("patio-bridge-status", status_snapshot(&st));
+    DmThread::default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1558,6 +1958,10 @@ mod tests {
             ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
         });
         let cid = generate_uuid_v4();
         match accept_dm_post(&hub, "claude_code", "Status?", Some(&cid)) {
@@ -1589,6 +1993,10 @@ mod tests {
             ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
         });
         let agents = crate::agents::new_state();
         let feed = build_feed_json(&hub, &agents);
@@ -1627,6 +2035,10 @@ mod tests {
             ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
         });
         assert!(build_ota_manifest(&hub).is_err());
 
@@ -1673,6 +2085,10 @@ mod tests {
             ota: Mutex::new(None),
             requests_served: Mutex::new(0),
             last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
         });
 
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -1769,5 +2185,81 @@ mod tests {
 
         let _ = srv_handle.join();
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn voice_dm_validates_and_persists_wav_and_pcm() {
+        let hub = PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(generate_hex_token_64()),
+            dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
+        };
+        // Invalid agent / empty / oversize
+        assert!(matches!(process_voice_dm_audio(&hub, "_bad", &[0u8; 4000], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_agent")));
+        assert!(matches!(process_voice_dm_audio(&hub, "hermes", &[], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_audio_size")));
+        assert!(matches!(process_voice_dm_audio(&hub, "hermes", &vec![0u8; MAX_VOICE_BYTES + 1], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_audio_size")));
+        assert!(matches!(process_voice_dm_audio(&hub, "hermes", &[0u8; 100], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_pcm_audio")));
+
+        // Valid raw PCM16 LE -> wrapped to WAV -> transcribed -> persisted with via="voice"
+        let pcm = vec![0u8; 3200];
+        let out = process_voice_dm_audio(&hub, "hermes", &pcm, |wav| {
+            assert_eq!(&wav[0..4], b"RIFF");
+            assert_eq!(&wav[8..12], b"WAVE");
+            Ok("Hola hermes desde voz".into())
+        });
+        match out {
+            VoiceDmOutcome::Created { message_id, transcript } => {
+                assert!(is_valid_uuid(&message_id));
+                assert_eq!(transcript, "Hola hermes desde voz");
+            }
+            other => panic!("expected Created, got {:?}", other),
+        }
+        let dm_json = build_dm_get_json(&hub, "hermes", 6);
+        let v: Value = serde_json::from_str(&dm_json).unwrap();
+        assert_eq!(v["messages"][0]["via"], "voice");
+        assert_eq!(v["messages"][0]["body"], "Hola hermes desde voz");
+        assert_eq!(v["thinking"], false);
+
+        // Valid WAV with STT error records last_error gracefully
+        let wav = crate::voice_gw::pcm16_le_to_wav(&pcm, 16000);
+        let err_out = process_voice_dm_audio(&hub, "hermes", &wav, |_| Err("STT offline".into()));
+        assert!(matches!(err_out, VoiceDmOutcome::SttError(_)));
+        let dm_json2 = build_dm_get_json(&hub, "hermes", 6);
+        let v2: Value = serde_json::from_str(&dm_json2).unwrap();
+        assert_eq!(v2["last_error"], "STT offline");
+    }
+
+    #[test]
+    fn dispatch_guard_clears_thinking_and_slot_on_drop() {
+        let hub = Arc::new(PatioBridgeHub {
+            config: Mutex::new(PatioBridgeConfig::default()),
+            listening: AtomicBool::new(false),
+            token: Mutex::new(generate_hex_token_64()),
+            dms: Mutex::new(PersistedDms::default()),
+            ota: Mutex::new(None),
+            requests_served: Mutex::new(0),
+            last_device_poll: Mutex::new(String::new()),
+            thinking: Mutex::new(HashMap::new()),
+            last_error: Mutex::new(HashMap::new()),
+            in_flight_agents: Arc::new(AtomicUsize::new(0)),
+            in_flight_voice: Arc::new(AtomicUsize::new(0)),
+        });
+        assert!(try_acquire_slot(&hub.in_flight_agents, 1));
+        assert!(!try_acquire_slot(&hub.in_flight_agents, 1));
+        hub.thinking.lock().unwrap().insert("codex".into(), std::time::Instant::now());
+        assert!(is_agent_thinking(&hub, "codex"));
+        {
+            let _g = DispatchGuard { hub: Arc::clone(&hub), agent_id: "codex".into() };
+        }
+        assert!(!is_agent_thinking(&hub, "codex"));
+        assert_eq!(hub.in_flight_agents.load(Ordering::Acquire), 0);
     }
 }

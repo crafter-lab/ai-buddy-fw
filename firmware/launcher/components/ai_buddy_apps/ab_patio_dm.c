@@ -381,6 +381,13 @@ static bool message(reader *r, ab_patio_dm_msg_t *m)
                 (!string(r, m->client_msg_id, sizeof m->client_msg_id) || !uuid(m->client_msg_id))) {
                 return false;
             }
+        } else if (!strcmp(k, "via")) {
+            char via[12];
+            bit = 64;
+            if (!string(r, via, sizeof via)) {
+                return false;
+            }
+            m->via_voice = !strcmp(via, "voice");
         } else if (!skip(r, 0)) {
             return false;
         }
@@ -457,6 +464,35 @@ static bool document(reader *r, ab_patio_dm_t *dm, int status)
                 if (!duplicate && !literal(r, "false")) {
                     return false;
                 }
+            } else if (dm && !strcmp(k, "thinking")) {
+                bit = 32;
+                dm->thinking = literal(r, "true");
+                if (!dm->thinking && !literal(r, "false")) {
+                    return false;
+                }
+            } else if (dm && !strcmp(k, "reachable")) {
+                bit = 64;
+                dm->has_reachable = true;
+                dm->reachable = literal(r, "true");
+                if (!dm->reachable && !literal(r, "false")) {
+                    return false;
+                }
+            } else if (dm && !strcmp(k, "backend")) {
+                bit = 128;
+                reader snap = *r;
+                if (!literal(r, "null") && !string(r, dm->backend, sizeof dm->backend)) {
+                    *r = snap;
+                    dm->backend[0] = 0;
+                    if (!string(r, NULL, 0)) { return false; }
+                }
+            } else if (dm && !strcmp(k, "last_error")) {
+                bit = 256;
+                reader snap = *r;
+                if (!literal(r, "null") && !string(r, dm->last_error, sizeof dm->last_error)) {
+                    *r = snap;
+                    dm->last_error[0] = 0;
+                    if (!string(r, NULL, 0)) { return false; }
+                }
             } else if (!skip(r, 0)) {
                 return false;
             }
@@ -496,4 +532,68 @@ bool ab_patio_dm_ack(const char *json, size_t len, int status)
     }
     reader r = {json, json + len};
     return (!len && status == 201) || document(&r, NULL, status);
+}
+
+static void wr_le16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFFu); p[1] = (uint8_t)(v >> 8); }
+static void wr_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+void ab_patio_wav_write_header(uint8_t out[44], uint32_t pcm_bytes, uint32_t sample_rate)
+{
+    if (!out) { return; }
+    uint32_t byte_rate = sample_rate * 2u;
+    memcpy(out + 0, "RIFF", 4);
+    wr_le32(out + 4, pcm_bytes + 36u);
+    memcpy(out + 8, "WAVEfmt ", 8);
+    wr_le32(out + 16, 16u);
+    wr_le16(out + 20, 1u);   /* PCM */
+    wr_le16(out + 22, 1u);   /* mono */
+    wr_le32(out + 24, sample_rate);
+    wr_le32(out + 28, byte_rate);
+    wr_le16(out + 32, 2u);   /* block align */
+    wr_le16(out + 34, 16u);  /* bits per sample */
+    memcpy(out + 36, "data", 4);
+    wr_le32(out + 40, pcm_bytes);
+}
+
+uint32_t ab_patio_dm_poll_interval_ms(bool thinking)
+{
+    return thinking ? AB_PATIO_DM_POLL_FAST_MS : AB_PATIO_DM_POLL_MS;
+}
+
+bool ab_patio_voice_ack_parse(const char *json, size_t len, int status, bool *thinking_out)
+{
+    if (thinking_out) { *thinking_out = false; }
+    if (status != 201 || !json || !len || len > AB_PATIO_HTTP_CAP || !utf8(json, len)) {
+        return false;
+    }
+    reader r = {json, json + len};
+    if (!take(&r, '{')) { return false; }
+    bool ok_seen = false;
+    bool thinking = false;
+    if (!take(&r, '}')) {
+        do {
+            char k[20];
+            if (!key(&r, k, sizeof k)) { return false; }
+            if (!strcmp(k, "error")) { return false; }
+            if (!strcmp(k, "ok")) {
+                if (!literal(&r, "true")) { return false; }
+                ok_seen = true;
+            } else if (!strcmp(k, "thinking")) {
+                thinking = literal(&r, "true");
+                if (!thinking && !literal(&r, "false")) { return false; }
+            } else if (!skip(&r, 0)) {
+                return false;
+            }
+        } while (take(&r, ','));
+        if (!take(&r, '}')) { return false; }
+    }
+    ws(&r);
+    if (r.p != r.end || !ok_seen) { return false; }
+    if (thinking_out) { *thinking_out = thinking; }
+    return true;
 }

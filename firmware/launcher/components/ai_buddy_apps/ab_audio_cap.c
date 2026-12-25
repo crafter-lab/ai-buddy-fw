@@ -39,7 +39,7 @@ uint32_t ab_audio_cap_drops(ab_cap_user_t user) { (void)user; return 0; }
 
 static const char *TAG = "AbCap";
 
-static const int kRingDepth[AB_CAP_USER_COUNT] = { 24, 64 };
+static const int kRingDepth[AB_CAP_USER_COUNT] = { 24, 64, 32 };
 
 typedef struct {
     int16_t *buf;        /* PSRAM: depth * AB_CAP_FRAME_SAMPS */

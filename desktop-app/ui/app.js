@@ -2727,11 +2727,31 @@
       box.appendChild(empty);
       return;
     }
+    const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+    const stList = (appState.agentsStatus && Array.isArray(appState.agentsStatus.agents)) ? appState.agentsStatus.agents : [];
+    const ast = stList.find((x) => x.id === aid) || null;
+    const badge = $("inspDmBackendBadge");
+    if (badge && ast) {
+      badge.textContent = ast.thinking ? "Thinking..." : (ast.reachable ? (ast.backend + " ready") : (ast.backend + " offline"));
+      badge.className = "tag mono " + (ast.thinking ? "accent" : (ast.reachable ? "ok" : ""));
+    }
+    const metaEl = $("inspDmMeta");
+    if (metaEl && ast) {
+      const sttTag = appState.agentsStatus.stt_ready ? "Voice STT ready" : ("Voice STT: " + (appState.agentsStatus.stt_detail || "offline"));
+      metaEl.textContent = ast.last_error ? ("Last error: " + ast.last_error) : (ast.status_detail + " · " + sttTag);
+    }
     for (const m of msgs) {
       const div = document.createElement("div");
       div.className = "dm-bubble " + (m.sender === "owner" ? "owner" : "agent");
-      div.innerHTML = "<div>" + escapeHtml(m.body) + '</div><div class="dm-bubble-meta mono">' + escapeHtml(m.sender) + " · " + escapeHtml((m.created_at || "").slice(11, 19)) + "</div>";
+      const viaTag = m.via === "voice" ? " [voice]" : "";
+      div.innerHTML = "<div>" + escapeHtml(m.body) + '</div><div class="dm-bubble-meta mono">' + escapeHtml(m.sender + viaTag) + " · " + escapeHtml((m.created_at || "").slice(11, 19)) + "</div>";
       box.appendChild(div);
+    }
+    if (ast && ast.thinking) {
+      const thDiv = document.createElement("div");
+      thDiv.className = "dm-bubble agent";
+      thDiv.innerHTML = "<div>Thinking...</div>";
+      box.appendChild(thDiv);
     }
     box.scrollTop = box.scrollHeight;
   }
@@ -2740,7 +2760,11 @@
     if (!invoke) return;
     const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
     try {
-      const th = await invoke("patio_bridge_dms_get", { agentId: aid });
+      const [th, agSt] = await Promise.all([
+        invoke("patio_bridge_dms_get", { agentId: aid }),
+        invoke("patio_bridge_agents_status").catch(() => null),
+      ]);
+      if (agSt) appState.agentsStatus = agSt;
       if (th) { appState.patioDmThread = th; renderSelectedAgentDmThread(); }
     } catch (_) {}
   }
@@ -2872,6 +2896,33 @@
         renderPatioView();
         refreshSelectedAgentDmThread();
       } catch (_) {}
+    });
+    $("btnDmBridgeRetry")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+      try {
+        const th = await invoke("patio_bridge_dm_retry", { agentId: aid });
+        if (th) { appState.patioDmThread = th; refreshSelectedAgentDmThread(); }
+      } catch (e) { const el = $("inspDmMeta"); if (el) el.textContent = "Retry error: " + String(e); }
+    });
+    $("btnDmBridgeClear")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+      try {
+        const th = await invoke("patio_bridge_dm_clear", { agentId: aid });
+        if (th) { appState.patioDmThread = th; refreshSelectedAgentDmThread(); }
+      } catch (_) {}
+    });
+    $("btnInspProbeRoute")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const aid = (appState.agents && appState.agents.selected_agent_id) || "claude_code";
+      const out = $("inspTestReply");
+      if (out) out.textContent = "Probing backend connection...";
+      try {
+        const res = await invoke("agent_router_probe_backend", { agentId: aid });
+        if (out) out.textContent = (res.reachable ? "ONLINE" : "OFFLINE") + " · " + res.kind + " (" + res.target + ") · " + res.detail + " (" + res.latency_ms + " ms)";
+        refreshSelectedAgentDmThread();
+      } catch (e) { if (out) out.textContent = "Probe error: " + String(e); }
     });
     if (listen) {
       listen("patio-bridge-status", ({ payload }) => {

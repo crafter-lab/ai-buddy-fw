@@ -12,3 +12,4 @@ cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_0891.c "$src/ab_sfx_synth.c" "
 "$tmp/t_0891"
 cc -std=c11 -Wall -Wextra -Werror "$@" -I"$src" t_090.c "$src/ab_ota_core.c" -o "$tmp/t_090"
 "$tmp/t_090"
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I../../components/ai_buddy_apps t_091.c ../../components/ai_buddy_apps/ab_patio_dm.c -o /tmp/t_091 && /tmp/t_091

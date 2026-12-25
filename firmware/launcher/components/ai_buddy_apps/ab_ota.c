@@ -113,7 +113,7 @@ void ab_ota_init(void)
     memset(&s_st, 0, sizeof(s_st));
     s_st.state = AB_OTA_IDLE;
     const esp_app_desc_t *app = esp_app_get_description();
-    strip_ver_prefix(app ? app->version : "0.9.0", s_st.current_ver, sizeof(s_st.current_ver));
+    strip_ver_prefix(app ? app->version : "0.9.1", s_st.current_ver, sizeof(s_st.current_ver));
     snprintf(s_st.running_slot, sizeof(s_st.running_slot), "%s", ab_ota_running_slot());
     refresh_hub_flag_locked();
     s_st.channel = s_st.has_hub_cfg ? AB_OTA_CH_HUB : AB_OTA_CH_GITHUB;
@@ -213,7 +213,7 @@ static esp_http_client_handle_t open_get_with_redirects(
         }
 
         esp_http_client_set_header(h, "Accept-Encoding", "identity");
-        esp_http_client_set_header(h, "User-Agent", "AI-Buddy-OTA/0.9.0");
+        esp_http_client_set_header(h, "User-Agent", "AI-Buddy-OTA/0.9.1");
         if (accept_hdr) {
             esp_http_client_set_header(h, "Accept", accept_hdr);
         }

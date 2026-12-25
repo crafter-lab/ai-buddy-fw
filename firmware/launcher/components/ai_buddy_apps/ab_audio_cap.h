@@ -17,7 +17,8 @@ extern "C" {
 typedef enum {
     AB_CAP_USER_XIAOZHI  = 0,
     AB_CAP_USER_ESCUCHAR = 1,
-    AB_CAP_USER_COUNT    = 2,
+    AB_CAP_USER_PATIO    = 2,
+    AB_CAP_USER_COUNT    = 3,
 } ab_cap_user_t;
 
 /* Acquire/release the microphone for a consumer. Opens ES7210 on 0->1, closes on 1->0. */

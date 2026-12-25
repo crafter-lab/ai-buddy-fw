@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -53,6 +54,16 @@ pub struct AgentRouterSnapshot {
     pub beeper_ready: bool,
     pub maritime_installed: bool,
     pub routes: HashMap<String, AgentRouteConfig>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BackendProbeResult {
+    pub agent_id: String,
+    pub kind: String,
+    pub target: String,
+    pub reachable: bool,
+    pub detail: String,
+    pub latency_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -409,6 +420,302 @@ pub fn call_omniroute_chat(
     }
 }
 
+const CLI_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_CLI_PIPE_BYTES: u64 = 64 * 1024;
+
+/// Runs a subprocess with a strict wall-clock timeout. Drains stdout/stderr on detached reader
+/// threads so a stuck child or grandchild holding pipes open can never stall the caller.
+pub fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn process: {e}"))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx_out, rx_out) = std::sync::mpsc::channel();
+    let (tx_err, rx_err) = std::sync::mpsc::channel();
+    if let Some(out) = stdout {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = out.take(MAX_CLI_PIPE_BYTES).read_to_end(&mut buf);
+            let _ = tx_out.send(String::from_utf8_lossy(&buf).trim().to_string());
+        });
+    } else {
+        let _ = tx_out.send(String::new());
+    }
+    if let Some(err) = stderr {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_CLI_PIPE_BYTES).read_to_end(&mut buf);
+            let _ = tx_err.send(String::from_utf8_lossy(&buf).trim().to_string());
+        });
+    } else {
+        let _ = tx_err.send(String::new());
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out_s = rx_out.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+                let err_s = rx_err.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+                return Ok((status.success(), out_s, err_s));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Backend timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Process wait error: {e}"));
+            }
+        }
+    }
+}
+
+/// Converts raw CLI/network errors into short, user-safe status messages without leaking stderr noise.
+pub fn sanitize_backend_error(kind: &str, raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("unrecognized_model") || lower.contains("invalid model") {
+        return format!("{kind}: model configuration error (check backend settings)");
+    }
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return format!("{kind}: request timed out");
+    }
+    if lower.contains("not found") || lower.contains("no encontrado") || lower.contains("enoent") {
+        return format!("{kind}: CLI binary not installed");
+    }
+    if lower.contains("unauthorized") || lower.contains("invalid_api_key") || lower.contains("401") {
+        return format!("{kind}: authentication required");
+    }
+    if lower.contains("connection refused") || lower.contains("unreachable") {
+        return format!("{kind}: service offline");
+    }
+    let clean: String = raw
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(96)
+        .collect();
+    if clean.is_empty() {
+        format!("{kind}: backend unavailable")
+    } else {
+        format!("{kind}: {clean}")
+    }
+}
+
+/// Seeds conversation history for an agent from persisted DM turns when in-memory history is empty.
+pub fn seed_history_if_empty(hub: &AgentRouterHub, raw_agent_id: &str, turns: &[(String, String)]) {
+    if turns.is_empty() {
+        return;
+    }
+    let id = normalize_agent_id(raw_agent_id);
+    let mut hmap = hub.history.lock().unwrap();
+    let entry = hmap.entry(id).or_default();
+    if entry.is_empty() {
+        let start = turns.len().saturating_sub(MAX_HISTORY_MSGS);
+        entry.extend_from_slice(&turns[start..]);
+    }
+}
+
+fn cli_bin_for_kind(kind: &str) -> Option<String> {
+    match kind {
+        "claude_cli" => find_bin(&[
+            "$HOME/.local/bin/claude",
+            "/opt/homebrew/bin/claude",
+            "/usr/local/bin/claude",
+        ]),
+        "codex_cli" => find_bin(&[
+            "$HOME/.npm-global/bin/codex",
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+        ]),
+        "agy_cli" => find_bin(&[
+            "$HOME/.local/bin/agy",
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+        ]),
+        "maritime" => maritime_bin(),
+        _ => None,
+    }
+}
+
+/// Fast non-blocking route summary used by /api/device/feed, /api/device/dm, and /api/device/agents/status.
+/// Returns (kind, target_or_model, reachable, detail).
+pub fn route_health_summary(
+    hub: &AgentRouterHub,
+    raw_agent_id: &str,
+    omniroute_ok: bool,
+    omniroute_key: bool,
+    beeper_ok: bool,
+) -> (String, String, bool, String) {
+    let id = normalize_agent_id(raw_agent_id);
+    let route = hub
+        .routes
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| default_route_for(&id));
+    match route.kind.as_str() {
+        "omniroute" | "xiaozhi" => {
+            let model = if route.omniroute_model.trim().is_empty() {
+                "auto/smart".to_string()
+            } else {
+                route.omniroute_model.clone()
+            };
+            let ok = omniroute_ok && omniroute_key;
+            let detail = if ok {
+                format!("Omniroute ({model}) ready")
+            } else if !omniroute_ok {
+                "Omniroute offline (:20128)".into()
+            } else {
+                "Omniroute key missing".into()
+            };
+            (route.kind, model, ok, detail)
+        }
+        "codex_cli" => {
+            let has_bin = cli_bin_for_kind("codex_cli").is_some();
+            let ok = has_bin || (omniroute_ok && omniroute_key);
+            let detail = if has_bin {
+                "Codex CLI ready".into()
+            } else if ok {
+                "Codex fallback via Omniroute".into()
+            } else {
+                "Codex CLI not installed".into()
+            };
+            (route.kind, "codex".into(), ok, detail)
+        }
+        "agy_cli" => {
+            let has_bin = cli_bin_for_kind("agy_cli").is_some();
+            let ok = has_bin || (omniroute_ok && omniroute_key);
+            let detail = if has_bin {
+                "Antigravity CLI ready".into()
+            } else if ok {
+                "Antigravity fallback via Omniroute".into()
+            } else {
+                "Antigravity CLI not installed".into()
+            };
+            (route.kind, "agy".into(), ok, detail)
+        }
+        "claude_cli" => {
+            let has_bin = cli_bin_for_kind("claude_cli").is_some();
+            let fallback = omniroute_ok && omniroute_key;
+            let ok = has_bin || fallback;
+            let detail = if has_bin && fallback {
+                "Claude CLI (Omniroute fallback)".into()
+            } else if has_bin {
+                "Claude CLI installed".into()
+            } else if fallback {
+                "Omniroute fallback ready".into()
+            } else {
+                "Claude CLI unavailable".into()
+            };
+            (route.kind, "claude".into(), ok, detail)
+        }
+        "beeper_chat" => {
+            let linked = !route.beeper_chat_id.trim().is_empty();
+            let ok = beeper_ok && linked;
+            let target = if !route.beeper_chat_label.trim().is_empty() {
+                route.beeper_chat_label.clone()
+            } else if linked {
+                route.beeper_chat_id.clone()
+            } else {
+                "unlinked".into()
+            };
+            let detail = if ok {
+                format!("Beeper linked ({target})")
+            } else if !beeper_ok {
+                "Beeper MCP token missing".into()
+            } else {
+                "Link a Beeper chat in inspector".into()
+            };
+            (route.kind, target, ok, detail)
+        }
+        "maritime" => {
+            let has_bin = cli_bin_for_kind("maritime").is_some();
+            let target = if route.maritime_agent.trim().is_empty() {
+                "OpenClaw Agent".into()
+            } else {
+                route.maritime_agent.clone()
+            };
+            let detail = if has_bin {
+                format!("Maritime CLI ({target})")
+            } else {
+                "Maritime CLI not installed".into()
+            };
+            (route.kind, target, has_bin, detail)
+        }
+        "custom_cmd" => {
+            let set = !route.custom_cmd.trim().is_empty();
+            let detail = if set {
+                "Custom shell command configured".into()
+            } else {
+                "Configure custom command".into()
+            };
+            (route.kind, "custom".into(), set, detail)
+        }
+        other => (other.to_string(), String::new(), false, "Unknown backend".into()),
+    }
+}
+
+/// Active connection probe invoked from the Desktop UI ("Test connection") without hanging.
+pub fn probe_backend(hub: &AgentRouterHub, raw_agent_id: &str) -> BackendProbeResult {
+    let t0 = Instant::now();
+    let id = normalize_agent_id(raw_agent_id);
+    let omni_ok = omniroute_health_ok();
+    let omni_key = resolve_omniroute_key().is_some();
+    let beeper_ok = crate::tunnel_apps::beeper_token_saved_public();
+    let (kind, target, mut reachable, mut detail) =
+        route_health_summary(hub, &id, omni_ok, omni_key, beeper_ok);
+    match kind.as_str() {
+        "codex_cli" | "agy_cli" | "maritime" => {
+            if let Some(bin) = cli_bin_for_kind(&kind) {
+                let mut cmd = Command::new(&bin);
+                cmd.env("PATH", enriched_path()).arg("--version");
+                if let Ok((ok, out, _)) = run_command_with_timeout(cmd, Duration::from_secs(4)) {
+                    if ok && !out.is_empty() {
+                        reachable = true;
+                        let ver: String = out.lines().next().unwrap_or("").chars().take(48).collect();
+                        detail = format!("CLI online ({ver})");
+                    }
+                }
+            }
+        }
+        "beeper_chat" if reachable => {
+            let cid = hub
+                .routes
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|r| r.beeper_chat_id.clone())
+                .unwrap_or_default();
+            match crate::tunnel_apps::beeper_list_messages_public(&cid) {
+                Ok(msgs) => { detail = format!("Beeper MCP online ({} msgs)", msgs.len()); }
+                Err(e) => { reachable = false; detail = sanitize_backend_error("beeper_chat", &e); }
+            }
+        }
+        _ => {}
+    }
+    BackendProbeResult {
+        agent_id: id,
+        kind,
+        target,
+        reachable,
+        detail,
+        latency_ms: t0.elapsed().as_millis() as u64,
+    }
+}
+
 fn enriched_path() -> String {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/nuevousuario".into());
     let cur = std::env::var("PATH").unwrap_or_default();
@@ -432,27 +739,21 @@ fn call_agy_cli(history: &[(String, String)], prompt: &str) -> Result<String, St
     let framed = format!(
         "[AI Buddy voz: responde natural en español sin markdown, en 1 a 4 frases para escuchar por altavoz] {prompt}"
     );
-    let out = Command::new(bin)
-        .env("PATH", enriched_path())
-        .args([
-            "-p",
-            &framed,
-            "--effort",
-            "low",
-            "--disable-slash-commands",
-            "--output-format",
-            "text",
-            "--print-timeout",
-            "30s",
-        ])
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Error ejecutando agy: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !txt.is_empty() {
-        Ok(txt)
-    } else {
-        call_omniroute_chat("Antigravity", "auto/smart", history, prompt)
+    let mut cmd = Command::new(bin);
+    cmd.env("PATH", enriched_path()).args([
+        "-p",
+        &framed,
+        "--effort",
+        "low",
+        "--disable-slash-commands",
+        "--output-format",
+        "text",
+        "--print-timeout",
+        "30s",
+    ]);
+    match run_command_with_timeout(cmd, CLI_TIMEOUT) {
+        Ok((true, txt, _)) if !txt.is_empty() => Ok(txt),
+        _ => call_omniroute_chat("Antigravity", "auto/smart", history, prompt),
     }
 }
 
@@ -472,26 +773,26 @@ fn call_claude_cli(hub: &AgentRouterHub, agent_id: &str, prompt: &str) -> Result
     } else {
         ("--session-id", uuid::Uuid::new_v4().to_string())
     };
-    let out = Command::new(&bin)
-        .env("PATH", enriched_path())
-        .args([flag, &sid, "-p", &framed, "--output-format", "text"])
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Error ejecutando Claude Code: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !txt.is_empty() {
-        hub.claude_sessions
-            .lock()
-            .unwrap()
-            .insert(agent_id.to_string(), sid);
-        Ok(txt)
-    } else {
-        // If resume failed (e.g. expired session), drop stale session id and retry fresh once.
-        if flag == "--resume" {
-            hub.claude_sessions.lock().unwrap().remove(agent_id);
+    let mut cmd = Command::new(&bin);
+    cmd.env("PATH", enriched_path())
+        .args([flag, &sid, "-p", &framed, "--output-format", "text"]);
+    match run_command_with_timeout(cmd, CLI_TIMEOUT) {
+        Ok((true, txt, _)) if !txt.is_empty() => {
+            hub.claude_sessions.lock().unwrap().insert(agent_id.to_string(), sid);
+            Ok(txt)
         }
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(format!("Claude Code no respondió: {}", err.chars().take(120).collect::<String>()))
+        Ok((_, _, err)) => {
+            if flag == "--resume" {
+                hub.claude_sessions.lock().unwrap().remove(agent_id);
+            }
+            Err(sanitize_backend_error("claude_cli", &err))
+        }
+        Err(e) => {
+            if flag == "--resume" {
+                hub.claude_sessions.lock().unwrap().remove(agent_id);
+            }
+            Err(sanitize_backend_error("claude_cli", &e))
+        }
     }
 }
 
@@ -515,17 +816,11 @@ fn call_codex_cli(history: &[(String, String)], prompt: &str) -> Result<String, 
     } else {
         format!("Contexto reciente:\n{ctx}\n\nResponde en español sin markdown en 1 a 4 frases para voz: {prompt}")
     };
-    let out = Command::new(bin)
-        .env("PATH", enriched_path())
-        .args(["exec", &framed])
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Error ejecutando Codex: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !txt.is_empty() {
-        Ok(txt)
-    } else {
-        call_omniroute_chat("Codex", "auto/smart", history, prompt)
+    let mut cmd = Command::new(bin);
+    cmd.env("PATH", enriched_path()).args(["exec", &framed]);
+    match run_command_with_timeout(cmd, CLI_TIMEOUT) {
+        Ok((true, txt, _)) if !txt.is_empty() => Ok(txt),
+        _ => call_omniroute_chat("Codex", "auto/smart", history, prompt),
     }
 }
 
@@ -576,18 +871,12 @@ fn call_maritime_agent(agent_name: &str, prompt: &str) -> Result<String, String>
                 .output();
         }
     }
-    let out = Command::new(&bin)
-        .env("PATH", enriched_path())
-        .args(["chat", target, prompt])
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Error llamando a Maritime: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !txt.is_empty() {
-        Ok(txt)
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(format!("Maritime ({target}) no respondió: {}", err.chars().take(120).collect::<String>()))
+    let mut cmd = Command::new(&bin);
+    cmd.env("PATH", enriched_path()).args(["chat", target, prompt]);
+    match run_command_with_timeout(cmd, CLI_TIMEOUT) {
+        Ok((true, txt, _)) if !txt.is_empty() => Ok(txt),
+        Ok((_, _, err)) => Err(sanitize_backend_error("maritime", &err)),
+        Err(e) => Err(sanitize_backend_error("maritime", &e)),
     }
 }
 
@@ -597,20 +886,15 @@ fn call_custom_cmd(agent_id: &str, cmd_tpl: &str, prompt: &str) -> Result<String
         return Err("Configura el comando custom de este agente en Agentes y Patio.".into());
     }
     // Pass prompt via env var AI_BUDDY_PROMPT (never interpolated into shell syntax).
-    let out = Command::new("/bin/zsh")
-        .env("PATH", enriched_path())
+    let mut c = Command::new("/bin/zsh");
+    c.env("PATH", enriched_path())
         .args(["-lc", cmd])
         .env("AI_BUDDY_PROMPT", prompt)
-        .env("AI_BUDDY_AGENT", agent_id)
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Error ejecutando comando custom: {e}"))?;
-    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !txt.is_empty() {
-        Ok(txt)
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(format!("Comando custom falló: {}", err.chars().take(120).collect::<String>()))
+        .env("AI_BUDDY_AGENT", agent_id);
+    match run_command_with_timeout(c, CLI_TIMEOUT) {
+        Ok((true, txt, _)) if !txt.is_empty() => Ok(txt),
+        Ok((_, _, err)) => Err(sanitize_backend_error("custom_cmd", &err)),
+        Err(e) => Err(sanitize_backend_error("custom_cmd", &e)),
     }
 }
 
@@ -790,6 +1074,14 @@ pub fn agent_router_send_message(
     Ok(res)
 }
 
+#[tauri::command]
+pub fn agent_router_probe_backend(
+    st: State<'_, AgentRouterState>,
+    agent_id: String,
+) -> BackendProbeResult {
+    probe_backend(&st, &agent_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,5 +1112,43 @@ mod tests {
             strip_markdown_for_speech("## Hola **Ignacio**\n- todo `listo`"),
             "Hola Ignacio todo listo"
         );
+    }
+
+    #[test]
+    fn sanitizes_backend_errors_and_handles_timeout() {
+        let e1 = sanitize_backend_error("claude_cli", "[claude-code:unrecognized_model] bad model");
+        assert!(e1.contains("model configuration error"));
+        assert!(!e1.contains("[claude-code:"));
+        let e2 = sanitize_backend_error("codex_cli", "Backend timed out after 45s");
+        assert!(e2.contains("timed out"));
+        let mut fast = Command::new("/bin/echo");
+        fast.arg("hello");
+        let (ok, out, _) = run_command_with_timeout(fast, Duration::from_secs(2)).unwrap();
+        assert!(ok);
+        assert_eq!(out, "hello");
+        let mut slow = Command::new("/bin/sleep");
+        slow.arg("3");
+        let timed = run_command_with_timeout(slow, Duration::from_millis(120));
+        assert!(timed.is_err());
+    }
+
+    #[test]
+    fn seeds_history_only_when_empty_and_summarizes_health() {
+        let hub = AgentRouterHub {
+            active_voice_agent: Mutex::new("xiaozhi".into()),
+            routes: Mutex::new(default_routes_map()),
+            history: Mutex::new(HashMap::new()),
+            claude_sessions: Mutex::new(HashMap::new()),
+        };
+        seed_history_if_empty(&hub, "hermes", &[("user".into(), "hi".into()), ("assistant".into(), "hey".into())]);
+        assert_eq!(hub.history.lock().unwrap()["hermes_pana"].len(), 2);
+        seed_history_if_empty(&hub, "hermes", &[("user".into(), "overwrite?".into())]);
+        assert_eq!(hub.history.lock().unwrap()["hermes_pana"].len(), 2);
+        let (kind, model, ok, _) = route_health_summary(&hub, "hermes", true, true, false);
+        assert_eq!(kind, "omniroute");
+        assert_eq!(model, "auto/smart");
+        assert!(ok);
+        let (_, _, ok_off, _) = route_health_summary(&hub, "hermes", false, true, false);
+        assert!(!ok_off);
     }
 }
