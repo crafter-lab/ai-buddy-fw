@@ -21,6 +21,9 @@
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
 #include "ab_ota.h"
+#if AB_PATIO_FEED
+#include "ab_patio_feed.h"
+#endif
 #include "ab_lockscreen.hpp"
 #if AB_V6_FLOW
 #include "ab_imu.h"
@@ -346,7 +349,18 @@ void SettingsApp::refreshWifiStatus()
     case WifiState::CONNECTED:
         if (sys::wifi_connected_ssid(ss, sizeof(ss))) {
             if (_cur == Page::MENU) { snprintf(txt, sizeof(txt), "%s", ss); }
-            else if (sys::wifi_ip(ip, sizeof(ip))) { snprintf(txt, sizeof(txt), tr(T_WF_CONNECTED_TO_SIG), ss, bars(sys::wifi_rssi())); }
+            else if (sys::wifi_ip(ip, sizeof(ip))) {
+#if AB_PATIO_FEED && defined(ESP_PLATFORM)
+                ab_patio_status_t pst;
+                if (ab_patio_status_snapshot(&pst) && pst.token_set) {
+                    snprintf(txt, sizeof(txt), "%s · %s · Hub:%s", ss, ip, ab_patio_health_name(pst.health));
+                } else {
+                    snprintf(txt, sizeof(txt), "%s · %s", ss, ip);
+                }
+#else
+                snprintf(txt, sizeof(txt), "%s · %s", ss, ip);
+#endif
+            }
             else { snprintf(txt, sizeof(txt), tr(T_WF_CONNECTED_TO), ss); }
         } else { snprintf(txt, sizeof(txt), "%s", tr(T_WF_CONNECTED)); }
         c = kOk; break;

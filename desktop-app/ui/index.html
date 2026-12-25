@@ -895,16 +895,19 @@
 
         <!-- SECTION: PATIO & MAC BRIDGE -->
         <section class="view hidden" id="view-patio" aria-label="Patio and Mac Bridge">
-          <h2 class="section-heading">Mac Bridge Relay (Firmware 0.8.7)</h2>
+          <h2 class="section-heading">Mac Bridge Relay (Firmware 0.9.2)</h2>
           <div class="group">
             <div class="row">
               <div class="row-stack">
                 <div class="row-title" id="patioBridgeTitle">Patio Mac Bridge (:7435)</div>
                 <div class="row-sub mono" id="patioBridgeUrls">LAN: detecting... · Tailscale: detecting...</div>
+                <div class="row-sub mono" id="patioHotspotUrls">Hotspot / LAN IPs: scanning...</div>
               </div>
               <div class="row-actions">
                 <span class="tag mono" id="patioBridgeBadge">Checking</span>
                 <span class="tag mono" id="patioTokenPrefix">Token: -</span>
+                <button class="btn" id="btnPatioCopyUrl" type="button">Copy Hub URL</button>
+                <button class="btn" id="btnPatioRefreshIps" type="button">Refresh IPs</button>
               </div>
             </div>
             <div class="row">
@@ -921,6 +924,24 @@
             </div>
             <div class="row">
               <pre class="serial-pre" id="patioSerialOut">No serial check run yet. Connect AI Buddy via USB and click Provision ESP32 (USB).</pre>
+            </div>
+          </div>
+          <h2 class="section-heading">Universal Physical Approval (#22 · :7435)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-stack">
+                <div class="row-title">Watch Approval Overlay (Fail-safe)</div>
+                <div class="row-sub" id="patioApprovalStatus">Send a live approval card to the watch. Only physical touch approves; timeout expires safely.</div>
+              </div>
+              <div class="row-actions">
+                <span class="tag mono" id="patioApprovalPendingTag">0 pending</span>
+                <button class="btn btn-primary" id="btnPatioApprovalTest" type="button">Send test approval to watch</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-stack" id="patioApprovalList">
+                <div class="row-sub">No watch approvals in this session yet.</div>
+              </div>
             </div>
           </div>
           <h2 class="section-heading">Integrated Patio Micro-App</h2>

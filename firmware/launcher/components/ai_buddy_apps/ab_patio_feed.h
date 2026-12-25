@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "ab_patio_approval.h"
+#include "ab_patio_tts.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -110,6 +112,7 @@ typedef struct {
     uint8_t sender;
     bool truncated;
     bool via_voice;
+    bool tts_ready;
 } ab_patio_dm_msg_t;
 
 typedef struct {
@@ -184,6 +187,10 @@ void ab_patio_voice_stop(void);
 void ab_patio_voice_cancel(void);
 void ab_patio_voice_snapshot(ab_patio_voice_status_t *out);
 void ab_patio_refresh(void);
+bool ab_patio_status_snapshot(ab_patio_status_t *out);
+bool ab_patio_approval_snapshot(ab_patio_approval_t *out);
+bool ab_patio_approval_resolve(const char *id, bool approve);
+bool ab_patio_tts_request(const char *agent, const char *msg_id);
 bool ab_patio_dm_snapshot(ab_patio_dm_t *out, ab_patio_status_t *status);
 const char *ab_patio_health_name(ab_patio_health_t health);
 

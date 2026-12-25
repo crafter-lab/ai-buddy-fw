@@ -83,6 +83,8 @@ pub struct PatioBridgeStatus {
     pub listening: bool,
     pub port: u16,
     pub lan_ip: String,
+    pub lan_ips: Vec<String>,
+    pub hotspot_urls: Vec<String>,
     pub tailscale_ip: String,
     pub bridge_url: String,
     pub tailscale_url: String,
@@ -172,6 +174,8 @@ pub struct PatioBridgeHub {
     last_error: Mutex<HashMap<String, String>>,
     in_flight_agents: Arc<AtomicUsize>,
     in_flight_voice: Arc<AtomicUsize>,
+    approvals: Mutex<crate::patio_092::ApprovalQueue>,
+    tts_cache: Mutex<crate::patio_092::TtsCache>,
 }
 
 pub type PatioBridgeState = Arc<PatioBridgeHub>;
@@ -677,6 +681,8 @@ pub fn new_state() -> PatioBridgeState {
         last_error: Mutex::new(HashMap::new()),
         in_flight_agents: Arc::new(AtomicUsize::new(0)),
         in_flight_voice: Arc::new(AtomicUsize::new(0)),
+        approvals: crate::patio_092::new_approval_mutex(),
+        tts_cache: crate::patio_092::new_tts_cache_mutex(),
     })
 }
 
@@ -684,6 +690,8 @@ pub fn status_snapshot(hub: &PatioBridgeHub) -> PatioBridgeStatus {
     let cfg = hub.config.lock().unwrap().clone();
     let tok = hub.token.lock().unwrap().clone();
     let lan_ip = detect_lan_ip();
+    let lan_ips = crate::patio_092::detect_all_lan_ips(&lan_ip);
+    let hotspot_urls: Vec<String> = lan_ips.iter().map(|ip| format!("http://{}:{}", ip, cfg.port)).collect();
     let ts_ip = detect_tailscale_ip();
     let bridge_url = if cfg.prefer_tailscale && !ts_ip.is_empty() {
         format!("http://{}:{}", ts_ip, cfg.port)
@@ -708,6 +716,8 @@ pub fn status_snapshot(hub: &PatioBridgeHub) -> PatioBridgeStatus {
         listening: hub.listening.load(Ordering::SeqCst),
         port: cfg.port,
         lan_ip,
+        lan_ips,
+        hotspot_urls,
         tailscale_ip: ts_ip,
         bridge_url,
         tailscale_url,
@@ -826,6 +836,7 @@ pub fn build_dm_get_json_with_router(
                             "client_msg_id": m.client_msg_id,
                             "truncated": m.truncated || trunc,
                             "via": via,
+                            "tts_ready": m.sender == "agent",
                         })
                     })
                     .collect();
@@ -1408,6 +1419,177 @@ pub fn start_server(
                     continue;
                 }
 
+                if method == "GET" && path == "/api/device/approvals" {
+                    let now_u = crate::patio_092::now_unix_secs();
+                    let now_iso = now_iso8601_utc();
+                    let snap = hub.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+                    let body = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
+                    let _ = req.respond(json_response(200, body, false));
+                    continue;
+                }
+
+                if method == "POST" && path == "/api/device/approvals" {
+                    let mut raw = String::new();
+                    let mut limited = req.as_reader().take(8192);
+                    if limited.read_to_string(&mut raw).is_err() {
+                        let body = json!({"ok":false,"error":{"code":"bad_body","retryable":false}}).to_string();
+                        let _ = req.respond(json_response(400, body, false));
+                        continue;
+                    }
+                    let parsed: Result<crate::patio_092::ApprovalCreateInput, _> = serde_json::from_str(&raw);
+                    match parsed {
+                        Ok(input) => {
+                            let now_u = crate::patio_092::now_unix_secs();
+                            let now_iso = now_iso8601_utc();
+                            let fallback_id = generate_uuid_v4();
+                            let res = hub.approvals.lock().unwrap().create(input, now_u, &now_iso, fallback_id);
+                            match res {
+                                Ok(item) => {
+                                    let snap = hub.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+                                    let _ = app.emit("patio-bridge-approvals", &snap);
+                                    let body = json!({"ok":true,"approval":item}).to_string();
+                                    let _ = req.respond(json_response(201, body, false));
+                                }
+                                Err(code) => {
+                                    let body = json!({"ok":false,"error":{"code":code,"retryable":false}}).to_string();
+                                    let _ = req.respond(json_response(400, body, false));
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            let body = json!({"ok":false,"error":{"code":"invalid_json","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(400, body, false));
+                        }
+                    }
+                    continue;
+                }
+
+                if method == "POST" && path.starts_with("/api/device/approvals/") && path.ends_with("/resolve") {
+                    let id_part = &path["/api/device/approvals/".len()..path.len() - "/resolve".len()];
+                    let mut raw = String::new();
+                    let mut limited = req.as_reader().take(4096);
+                    if id_part.is_empty() || id_part.contains('/') || limited.read_to_string(&mut raw).is_err() {
+                        let body = json!({"ok":false,"error":{"code":"bad_request","retryable":false}}).to_string();
+                        let _ = req.respond(json_response(400, body, false));
+                        continue;
+                    }
+                    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                    let decision = v.get("decision").and_then(|x| x.as_str()).unwrap_or("");
+                    let source = v.get("source").and_then(|x| x.as_str()).unwrap_or("");
+                    let now_u = crate::patio_092::now_unix_secs();
+                    let now_iso = now_iso8601_utc();
+                    let outcome = hub.approvals.lock().unwrap().resolve(id_part, decision, source, now_u, &now_iso);
+                    let snap = hub.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+                    let _ = app.emit("patio-bridge-approvals", &snap);
+                    match outcome {
+                        crate::patio_092::ResolveOutcome::Approved => {
+                            let body = json!({"ok":true,"status":"approved","id":id_part}).to_string();
+                            let _ = req.respond(json_response(200, body, false));
+                        }
+                        crate::patio_092::ResolveOutcome::Denied => {
+                            let body = json!({"ok":true,"status":"denied","id":id_part}).to_string();
+                            let _ = req.respond(json_response(200, body, false));
+                        }
+                        crate::patio_092::ResolveOutcome::VoiceCannotApprove => {
+                            let body = json!({"ok":false,"error":{"code":"voice_cannot_approve","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(403, body, false));
+                        }
+                        crate::patio_092::ResolveOutcome::Expired => {
+                            let body = json!({"ok":false,"error":{"code":"expired","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(410, body, false));
+                        }
+                        crate::patio_092::ResolveOutcome::InvalidDecision => {
+                            let body = json!({"ok":false,"error":{"code":"invalid_decision","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(400, body, false));
+                        }
+                        crate::patio_092::ResolveOutcome::NotFound => {
+                            let body = json!({"ok":false,"error":{"code":"not_found","retryable":false}}).to_string();
+                            let _ = req.respond(json_response(404, body, false));
+                        }
+                    }
+                    continue;
+                }
+
+                if (method == "GET" || method == "POST") && path == "/api/device/dm/tts" {
+                    let mut thread_id = params
+                        .get("agent")
+                        .or_else(|| params.get("thread_id"))
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut msg_id = params.get("msg_id").cloned().unwrap_or_default();
+                    let mut direct_text = String::new();
+                    if method == "POST" {
+                        let mut raw = String::new();
+                        let mut limited = req.as_reader().take(4096);
+                        if limited.read_to_string(&mut raw).is_ok() {
+                            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                                if thread_id.is_empty() {
+                                    thread_id = v.get("agent").or_else(|| v.get("thread_id")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                }
+                                if msg_id.is_empty() {
+                                    msg_id = v.get("msg_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                }
+                                if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                                    direct_text = t.to_string();
+                                }
+                            }
+                        }
+                    }
+                    let text_to_speak = if !direct_text.trim().is_empty() {
+                        Some(direct_text)
+                    } else if !thread_id.is_empty() {
+                        let canonical = crate::agent_router::normalize_agent_id(&thread_id);
+                        let dms = hub.dms.lock().unwrap();
+                        dms.threads.get(&canonical).and_then(|t| {
+                            if !msg_id.is_empty() {
+                                t.messages.iter().find(|m| m.id == msg_id).map(|m| m.body.clone())
+                            } else {
+                                t.messages.iter().rev().find(|m| m.sender == "agent").map(|m| m.body.clone())
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let Some(speak_text) = text_to_speak else {
+                        let body = json!({"ok":false,"error":{"code":"tts_message_not_found","retryable":false}}).to_string();
+                        let _ = req.respond(json_response(404, body, false));
+                        continue;
+                    };
+                    let cache_key = if !msg_id.is_empty() {
+                        format!("msg:{}", msg_id)
+                    } else {
+                        format!("txt:{}", crate::patio_092::sanitize_tts_text(&speak_text))
+                    };
+                    let cached = hub.tts_cache.lock().unwrap().get(&cache_key);
+                    let wav_res = match cached {
+                        Some(bytes) => Ok(bytes),
+                        None => {
+                            let res = crate::patio_092::synthesize_wav_16k_mono(&speak_text);
+                            if let Ok(ref bytes) = res {
+                                hub.tts_cache.lock().unwrap().insert(cache_key, bytes.clone());
+                            }
+                            res
+                        }
+                    };
+                    match wav_res {
+                        Ok(wav) => {
+                            let mut resp = tiny_http::Response::from_data(wav);
+                            if let Ok(h) = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"audio/wav"[..]) {
+                                resp.add_header(h);
+                            }
+                            if let Ok(h) = tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]) {
+                                resp.add_header(h);
+                            }
+                            let _ = req.respond(resp);
+                        }
+                        Err(err) => {
+                            let body = json!({"ok":false,"error":{"code":"tts_failed","message":err,"retryable":true}}).to_string();
+                            let _ = req.respond(json_response(503, body, false));
+                        }
+                    }
+                    continue;
+                }
+
                 if method == "GET" && path == "/api/device/ota/manifest" {
                     match build_ota_manifest(&hub) {
                         Ok((manifest, _)) => {
@@ -1910,6 +2092,61 @@ pub fn patio_bridge_dm_clear(
     DmThread::default()
 }
 
+
+#[tauri::command]
+pub fn patio_bridge_approvals_status(
+    st: State<'_, PatioBridgeState>,
+) -> crate::patio_092::ApprovalSnapshot {
+    let now_u = crate::patio_092::now_unix_secs();
+    let now_iso = now_iso8601_utc();
+    st.approvals.lock().unwrap().snapshot(now_u, &now_iso)
+}
+
+#[tauri::command]
+pub fn patio_bridge_approvals_create_test(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    agent_id: Option<String>,
+    action: Option<String>,
+    summary: Option<String>,
+    risk: Option<String>,
+    ttl_sec: Option<u64>,
+) -> Result<crate::patio_092::ApprovalSnapshot, String> {
+    let now_u = crate::patio_092::now_unix_secs();
+    let now_iso = now_iso8601_utc();
+    let fallback_id = generate_uuid_v4();
+    let input = crate::patio_092::ApprovalCreateInput {
+        id: None,
+        agent_id: agent_id.unwrap_or_else(|| "codex".into()),
+        action: action.unwrap_or_else(|| "Demo permission check".into()),
+        summary: summary.unwrap_or_else(|| "Approve live demo action on AI Buddy watch".into()),
+        risk: Some(risk.unwrap_or_else(|| "medium".into())),
+        ttl_sec: Some(ttl_sec.unwrap_or(60)),
+    };
+    st.approvals
+        .lock()
+        .unwrap()
+        .create(input, now_u, &now_iso, fallback_id)
+        .map_err(|e| e.to_string())?;
+    let snap = st.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+    let _ = app.emit("patio-bridge-approvals", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn patio_bridge_approvals_cancel(
+    app: AppHandle,
+    st: State<'_, PatioBridgeState>,
+    id: String,
+) -> crate::patio_092::ApprovalSnapshot {
+    let now_u = crate::patio_092::now_unix_secs();
+    let now_iso = now_iso8601_utc();
+    st.approvals.lock().unwrap().cancel(&id, now_u, &now_iso);
+    let snap = st.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+    let _ = app.emit("patio-bridge-approvals", &snap);
+    snap
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1962,6 +2199,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         });
         let cid = generate_uuid_v4();
         match accept_dm_post(&hub, "claude_code", "Status?", Some(&cid)) {
@@ -1997,6 +2236,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         });
         let agents = crate::agents::new_state();
         let feed = build_feed_json(&hub, &agents);
@@ -2039,6 +2280,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         });
         assert!(build_ota_manifest(&hub).is_err());
 
@@ -2089,6 +2332,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         });
 
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -2201,6 +2446,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         };
         // Invalid agent / empty / oversize
         assert!(matches!(process_voice_dm_audio(&hub, "_bad", &[0u8; 4000], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_agent")));
@@ -2251,6 +2498,8 @@ mod tests {
             last_error: Mutex::new(HashMap::new()),
             in_flight_agents: Arc::new(AtomicUsize::new(0)),
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
+            approvals: crate::patio_092::new_approval_mutex(),
+            tts_cache: crate::patio_092::new_tts_cache_mutex(),
         });
         assert!(try_acquire_slot(&hub.in_flight_agents, 1));
         assert!(!try_acquire_slot(&hub.in_flight_agents, 1));

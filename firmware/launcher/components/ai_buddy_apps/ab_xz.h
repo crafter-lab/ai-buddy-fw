@@ -30,7 +30,9 @@ int ab_xz_level(void);   /* mic level 0..100, fast attack / slow release; 0 when
 bool ab_xz_poll(ab_xz_event_t *ev);
 const char *ab_xz_activation_code(void);
 void ab_xz_set_volume(int pct);
-void *ab_xz_speaker(void);         /* shared speaker codec handle (esp_codec_dev), created once; used by Música when voice is off */
+void *ab_xz_speaker(void);
+bool ab_xz_speaker_acquire(uint32_t timeout_ms);
+void ab_xz_speaker_release(void);         /* shared speaker codec handle (esp_codec_dev), created once; used by Música when voice is off */
 int ab_xz_codec_open(void *dev, int sample_rate);   /* 0.4.9: mutex-guarded esp_codec_dev_open suppressing harmless i2s_channel_disable noise */
 int ab_xz_codec_close(void *dev);                   /* 0.5.0: mutex-guarded esp_codec_dev_close */
 bool ab_xz_is_speaking(void);                       /* 0.5.0: true while TTS audio is playing (buddy_tts mark) */

@@ -1,4 +1,5 @@
 #include "ab_sfx.h"
+#include "ab_patio_tts.h"
 #include "ab_sfx_synth.h"
 #include "ab_music.h"
 #include "ab_audio_cap.h"
@@ -272,11 +273,13 @@ static bool audio_open(void)
     if (s_audio_open) return true;
     if (!s_spk) s_spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!s_spk) return false;
+    if (!ab_xz_speaker_acquire(1100)) { ESP_LOGW(TAG, "speaker busy"); return false; }
     int spk_ret = ab_xz_codec_open(s_spk, RATE);
-    if (spk_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "speaker open failed (%d)", spk_ret); return false; }
+    if (spk_ret != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "speaker open failed (%d)", spk_ret); ab_xz_speaker_release(); return false; }
     if (!ab_audio_cap_acquire(AB_CAP_USER_XIAOZHI)) {
         ESP_LOGW(TAG, "shared mic acquire failed");
         ab_xz_codec_close(s_spk);
+        ab_xz_speaker_release();
         return false;
     }
     ab_xz_apply_volume(s_spk);
@@ -291,12 +294,33 @@ static bool audio_open(void)
         esp_opus_dec_cfg_t dc = {.sample_rate = RATE, .channel = ESP_AUDIO_MONO, .frame_duration = ESP_OPUS_DEC_FRAME_DURATION_60_MS, .self_delimited = false};
         if (esp_opus_dec_open(&dc, sizeof dc, &s_dec) != ESP_AUDIO_ERR_OK) s_dec = NULL;
     }
-    if (!s_enc || !s_dec) { ESP_LOGW(TAG, "opus open failed (enc %d, dec %d)", s_enc != NULL, s_dec != NULL); ab_audio_cap_release(AB_CAP_USER_XIAOZHI); ab_xz_codec_close(s_spk); return false; }
+    if (!s_enc || !s_dec) { ESP_LOGW(TAG, "opus open failed (enc %d, dec %d)", s_enc != NULL, s_dec != NULL); ab_audio_cap_release(AB_CAP_USER_XIAOZHI); ab_xz_codec_close(s_spk); ab_xz_speaker_release(); return false; }
     s_audio_open = true;
     return true;
 }
 static SemaphoreHandle_t s_codec_mx;
 static portMUX_TYPE s_codec_init_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t s_spk_owner;
+static void ensure_spk_owner(void)
+{
+    if (!s_spk_owner) {
+        SemaphoreHandle_t b = xSemaphoreCreateBinary();
+        if (b) { xSemaphoreGive(b); }
+        taskENTER_CRITICAL(&s_codec_init_mux);
+        if (!s_spk_owner) { s_spk_owner = b; b = NULL; }
+        taskEXIT_CRITICAL(&s_codec_init_mux);
+        if (b) vSemaphoreDelete(b);
+    }
+}
+bool ab_xz_speaker_acquire(uint32_t timeout_ms)
+{
+    ensure_spk_owner();
+    return s_spk_owner && xSemaphoreTake(s_spk_owner, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+void ab_xz_speaker_release(void)
+{
+    if (s_spk_owner) { xSemaphoreGive(s_spk_owner); }
+}
 static void ensure_codec_mx(void)
 {
     if (!s_codec_mx) {
@@ -344,6 +368,7 @@ static void audio_close(void)
     ab_audio_cap_release(AB_CAP_USER_XIAOZHI);
     vTaskDelay(pdMS_TO_TICKS(80));   /* let the player loop leave the speaker codec */
     ab_xz_codec_close(s_spk);
+    ab_xz_speaker_release();
 }
 
 static void mic_task(void *arg)
@@ -540,7 +565,8 @@ static void ctl_task(void *arg)
                 if (!s_ota_done) { int r = ota_check(); if (r == 1) { fail(AB_XZ_ERR_ACTIVATE); break; } if (r == 0) s_ota_done = true; }
                 if (!s_url) { fail(AB_XZ_ERR_CONNECT); break; }
             }
-            if (!audio_open()) { fail(AB_XZ_ERR_AUDIO); break; }
+            ab_patio_tts_stop();
+            if (ab_patio_tts_busy() || !audio_open()) { fail(AB_XZ_ERR_AUDIO); break; }
             s_session[0] = 0; s_st_frames = s_st_fail = s_st_peak = s_st_rx_audio = 0;
             ps_off();
             /* 0.4.5: up to 3 tries (backoff 1.5 s, 3 s), only inside a conversation the user opened; never on its own */
@@ -667,6 +693,7 @@ void ab_xz_start_agent(const char *agent_id)
 {
     snprintf(s_agent_id, sizeof s_agent_id, "%s", (agent_id && agent_id[0]) ? agent_id : "xiaozhi");
     ab_music_yield_to_voice();   /* 0.5.7: pause (resumes after the conversation); 0.4.9: USB "xz start" also yields the speaker */
+    ab_patio_tts_stop(); /* 0.9.2: one speaker, cut any Patio TTS before voice session */
     ab_sfx_stop();     /* 0.4.8: one speaker, the conversation cuts any system sound at once */
     ensure_queue();
     if (!ensure_tasks()) { fail(AB_XZ_ERR_MEMORY); return; }

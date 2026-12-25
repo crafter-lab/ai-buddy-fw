@@ -388,6 +388,12 @@ static bool message(reader *r, ab_patio_dm_msg_t *m)
                 return false;
             }
             m->via_voice = !strcmp(via, "voice");
+        } else if (!strcmp(k, "tts_ready")) {
+            bit = 128;
+            m->tts_ready = literal(r, "true");
+            if (!m->tts_ready && !literal(r, "false")) {
+                return false;
+            }
         } else if (!skip(r, 0)) {
             return false;
         }

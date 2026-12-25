@@ -16,6 +16,7 @@ mod link;
 mod mac_controls;
 mod mcp_apps;
 mod notify;
+mod patio_092;
 mod patio_bridge;
 mod platform;
 mod pointer;
@@ -727,6 +728,9 @@ pub fn run() {
             patio_bridge::patio_bridge_agents_status,
             patio_bridge::patio_bridge_dm_retry,
             patio_bridge::patio_bridge_dm_clear,
+            patio_bridge::patio_bridge_approvals_status,
+            patio_bridge::patio_bridge_approvals_create_test,
+            patio_bridge::patio_bridge_approvals_cancel,
             patio_bridge::patio_open_window
         ]);
 

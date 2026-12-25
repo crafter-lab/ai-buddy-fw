@@ -370,13 +370,15 @@ static void patio_draw(void)
 #ifdef AB_PATIO_FEED
 /* The ring still receives chip taps. Only the thread captures vertical drags.
  * Its 352 px width fits even at y=108, the narrowest point of this band. */
-static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty;
+static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty, *s_tts_btn, *s_tts_btn_l;
 static lv_obj_t *s_reply[6], *s_reply_l[6], *s_bubbles[AB_PATIO_DM_LIMIT];
 static const char *const replies[] = {"Voz", "Status?", "Next", "OK", "Ping", "Refresh"};
 static const char *s_agent;
 static ab_patio_dm_t *s_dm;
 static uint32_t s_revision, s_chat_tick, s_rejected;
-static bool s_first;
+static bool s_first, s_auto_tts_pending;
+static char s_last_tts_msg_id[AB_PATIO_DM_ID_MAX];
+static char s_latest_agent_msg_id[AB_PATIO_DM_ID_MAX];
 
 static void chat_init(void)
 {
@@ -394,6 +396,12 @@ static void chat_init(void)
     lv_label_set_long_mode(s_chat_name, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_chat_name, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_chat_name, LV_ALIGN_TOP_MID, 0, 8);
+    s_tts_btn = mk_box(s_chat, 44, 32, 0x134E4A, 16);
+    lv_obj_set_pos(s_tts_btn, 354, 8);
+    s_tts_btn_l = mk_label(s_tts_btn, &ab_font_hanken_16, 0x8FFFE0);
+    lv_label_set_text(s_tts_btn_l, LV_SYMBOL_VOLUME_MAX);
+    lv_obj_center(s_tts_btn_l);
+    hide(s_tts_btn, true);
     s_chat_dot = mk_box(s_chat, 10, 10, kAmber, 5);
     s_health = mk_label(s_chat, &ab_font_hanken_16, 0xD1DEE7);
     lv_obj_align(s_health, LV_ALIGN_TOP_MID, 7, 40);
@@ -436,6 +444,31 @@ static void chat_paint(void)
     }
     ab_patio_voice_status_t vst;
     ab_patio_voice_snapshot(&vst);
+    ab_patio_tts_status_t tst;
+    ab_patio_tts_get_status(&tst);
+    bool tts_active = tst.state == AB_PATIO_TTS_FETCHING || tst.state == AB_PATIO_TTS_PLAYING;
+    if (vst.state == AB_PATIO_VOICE_DONE) {
+        s_auto_tts_pending = true;
+    }
+    /* Find latest agent message id for replay & auto-play */
+    s_latest_agent_msg_id[0] = 0;
+    for (int i = s_dm->n - 1; i >= 0; i--) {
+        if (s_dm->msg[i].sender == AB_PATIO_DM_AGENT && s_dm->msg[i].id[0]) {
+            snprintf(s_latest_agent_msg_id, sizeof s_latest_agent_msg_id, "%s", s_dm->msg[i].id);
+            break;
+        }
+    }
+    if (s_auto_tts_pending && s_latest_agent_msg_id[0] && strcmp(s_latest_agent_msg_id, s_last_tts_msg_id) != 0 && !s_dm->thinking) {
+        snprintf(s_last_tts_msg_id, sizeof s_last_tts_msg_id, "%s", s_latest_agent_msg_id);
+        s_auto_tts_pending = false;
+        ab_patio_tts_request(s_agent, s_latest_agent_msg_id);
+    }
+    if (s_tts_btn && s_tts_btn_l) {
+        bool show_tts = tts_active || s_latest_agent_msg_id[0] != 0;
+        hide(s_tts_btn, !show_tts);
+        lv_obj_set_style_bg_color(s_tts_btn, lv_color_hex(tts_active ? 0x991B1B : 0x134E4A), 0);
+        lv_label_set_text(s_tts_btn_l, tts_active ? LV_SYMBOL_STOP : LV_SYMBOL_VOLUME_MAX);
+    }
     bool vrec = vst.state == AB_PATIO_VOICE_RECORDING;
     bool vup = vst.state == AB_PATIO_VOICE_UPLOADING;
     bool has_err = st.send_failed || s_dm->last_error[0] != 0 || vst.state == AB_PATIO_VOICE_ERROR;
@@ -466,6 +499,12 @@ static void chat_paint(void)
     } else if (vup) {
         snprintf(line, sizeof line, "Transcribiendo...");
         dot_rgb = kAmber;
+    } else if (tst.state == AB_PATIO_TTS_FETCHING) {
+        snprintf(line, sizeof line, "Preparando voz...");
+        dot_rgb = kAmber;
+    } else if (tst.state == AB_PATIO_TTS_PLAYING) {
+        snprintf(line, sizeof line, "Hablando · Toca Stop");
+        dot_rgb = 0x2EE6A6;
     } else if (vst.state == AB_PATIO_VOICE_ERROR && vst.error[0]) {
         snprintf(line, sizeof line, "Voz: %.24s", vst.error);
         dot_rgb = 0xEF4444;
@@ -1194,6 +1233,18 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
     }
 #ifdef AB_PATIO_FEED
     case AB_WUI_CHAT: {
+        if (s_tts_btn && !lv_obj_has_flag(s_tts_btn, LV_OBJ_FLAG_HIDDEN) && in_obj(s_tts_btn, x, y, 8)) {
+            ab_patio_tts_status_t tst;
+            ab_patio_tts_get_status(&tst);
+            if (tst.state == AB_PATIO_TTS_FETCHING || tst.state == AB_PATIO_TTS_PLAYING) {
+                ab_patio_tts_stop();
+            } else if (s_latest_agent_msg_id[0]) {
+                snprintf(s_last_tts_msg_id, sizeof s_last_tts_msg_id, "%s", s_latest_agent_msg_id);
+                ab_patio_tts_request(s_agent, s_latest_agent_msg_id);
+            }
+            chat_paint();
+            return AB_WUI_ACT_NONE;
+        }
         ab_patio_voice_status_t vst;
         ab_patio_voice_snapshot(&vst);
         bool vrec = vst.state == AB_PATIO_VOICE_RECORDING;

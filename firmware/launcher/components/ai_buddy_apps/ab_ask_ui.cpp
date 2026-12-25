@@ -19,6 +19,9 @@
 #include "ab_alarm_ui.hpp"
 #include "ab_focus_ui.hpp"
 #include "ab_escuchar_store.h"
+#if AB_PATIO_FEED
+#include "ab_patio_feed.h"
+#endif
 
 LV_FONT_DECLARE(ab_font_hanken_14)
 LV_FONT_DECLARE(ab_font_hanken_16)
@@ -32,13 +35,16 @@ static constexpr float kStepDeg = 24.0f;
 static constexpr uint32_t kTimeoutMs = 60000, kResultMs = 1200;
 static constexpr uint32_t kGreen = 0x2EE6A6, kRed = 0xF0525B, kAmber = 0xF59E0B, kDim = 0x9CA3AF;
 
-static lv_obj_t *s_root, *s_arc, *s_hdr, *s_box, *s_title, *s_body, *s_big, *s_hint, *s_mark;
+static lv_obj_t *s_root, *s_arc, *s_hdr, *s_risk, *s_timer_l, *s_box, *s_title, *s_body, *s_big, *s_hint, *s_mark, *s_btn_ok, *s_btn_no;
 static lv_timer_t *s_poll;
 static ab_hub_ask_t s_cur;
 static int s_st = ASK;
 static int s_pct = 1000; static uint32_t s_arc_col = 0x34D399;   /* countdown ring, drawn by hand (no lv_arc in this build) */
 static bool s_live;          /* a request is waiting for the user's answer */
-static uint32_t s_t0, s_done_at;
+static uint32_t s_t0, s_done_at, s_timeout_ms = kTimeoutMs;
+static bool s_is_patio;
+static char s_patio_id[48];
+static char s_patio_risk[12];
 static lv_point_t s_p0; static uint32_t s_pt0;
 static bool s_bezel, s_bezel_moved; static float s_ang_last, s_ang_acc;
 
@@ -74,6 +80,24 @@ static void paint()
     lv_label_set_text(s_hint, tr(hint));
     s_arc_col = col; lv_obj_invalidate(s_arc);
     lv_obj_set_style_border_color(s_box, lv_color_hex(s_st == DENY ? kRed : 0x334155), 0);
+    if (s_risk) {
+        const char *rk = s_patio_risk[0] ? s_patio_risk : "medium";
+        const uint32_t rcol = !strcmp(rk, "high") ? kRed : !strcmp(rk, "low") ? kGreen : kAmber;
+        lv_label_set_text(s_risk, !strcmp(rk, "high") ? "HIGH RISK" : !strcmp(rk, "low") ? "LOW RISK" : "MEDIUM");
+        lv_obj_set_style_bg_color(s_risk, lv_color_hex(rcol), 0);
+        lv_obj_set_style_text_color(s_risk, lv_color_hex(!strcmp(rk, "high") ? 0xFFFFFF : 0x0B1018), 0);
+    }
+    if (s_btn_ok && s_btn_no) {
+        if (done) {
+            lv_obj_add_flag(s_btn_ok, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_big, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(s_btn_ok, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_big, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     if (done) { lv_obj_remove_flag(s_mark, LV_OBJ_FLAG_HIDDEN); } else { lv_obj_add_flag(s_mark, LV_OBJ_FLAG_HIDDEN); }
     lv_obj_set_style_border_color(s_mark, lv_color_hex(col), 0);
     lv_obj_set_style_bg_color(s_mark, lv_color_hex(col), 0);
@@ -83,9 +107,17 @@ static void finish(int st)
 {
     const bool answer = s_live && (st == DONE_OK || st == DONE_NO || st == TIMEOUT);
     if (answer) {
-        const ab_hub_ops_t *ops = ab_hub_ops();
-        if (ops && ops->answer) { ops->answer(s_cur.id, st == DONE_OK ? 1 : 0); }
-        ESP_UTILS_LOGI("ask: %s", st == DONE_OK ? "allowed (tap)" : st == DONE_NO ? "denied (tap)" : "timed out (denied)");
+        if (s_is_patio) {
+#if AB_PATIO_FEED && defined(ESP_PLATFORM)
+            if (st == DONE_OK || st == DONE_NO) {
+                ab_patio_approval_resolve(s_patio_id, st == DONE_OK);
+            }
+#endif
+        } else {
+            const ab_hub_ops_t *ops = ab_hub_ops();
+            if (ops && ops->answer) { ops->answer(s_cur.id, st == DONE_OK ? 1 : 0); }
+        }
+        ESP_UTILS_LOGI("ask: %s", st == DONE_OK ? "allowed (touch)" : st == DONE_NO ? "denied (touch)" : "timed out (expired)");
     }
     s_live = false;
     s_st = st; s_done_at = lv_tick_get();
@@ -98,7 +130,7 @@ static void show(const ab_hub_ask_t &a)
 {
     if (!s_root) { return; }
     if (s_live) { finish(DONE_NO); }   /* a new request replaces an unanswered one: the old one is denied, never allowed */
-    s_cur = a; s_st = ASK; s_live = true; s_t0 = lv_tick_get(); s_done_at = 0;
+    s_cur = a; s_st = ASK; s_live = true; s_t0 = lv_tick_get(); s_done_at = 0; s_is_patio = false; s_patio_id[0] = 0; snprintf(s_patio_risk, sizeof s_patio_risk, "medium"); s_timeout_ms = kTimeoutMs;
     energy::wake();
     lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_root);
@@ -107,6 +139,36 @@ static void show(const ab_hub_ask_t &a)
     ESP_UTILS_LOGI("ask: card shown");
     paint();
 }
+
+
+#if AB_PATIO_FEED && defined(ESP_PLATFORM)
+static void show_patio(const ab_patio_approval_t &apr)
+{
+    if (!s_root || !apr.valid) { return; }
+    if (s_live && s_is_patio && !strcmp(s_patio_id, apr.id)) { return; }
+    if (s_live) { finish(DONE_NO); }
+    memset(&s_cur, 0, sizeof s_cur);
+    strlcpy(s_cur.id, apr.id, sizeof s_cur.id);
+    strlcpy(s_cur.agent, apr.agent_id, sizeof s_cur.agent);
+    strlcpy(s_cur.title, apr.action, sizeof s_cur.title);
+    strlcpy(s_cur.body, apr.summary, sizeof s_cur.body);
+    strlcpy(s_patio_id, apr.id, sizeof s_patio_id);
+    strlcpy(s_patio_risk, apr.risk[0] ? apr.risk : "medium", sizeof s_patio_risk);
+    uint32_t rem_ms = apr.remaining_sec * 1000u;
+    if (rem_ms < 5000u) { rem_ms = 5000u; }
+    if (rem_ms > 300000u) { rem_ms = 300000u; }
+    s_timeout_ms = rem_ms;
+    s_is_patio = true;
+    s_st = ASK; s_live = true; s_t0 = lv_tick_get(); s_done_at = 0;
+    energy::wake();
+    lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_root);
+    s_pct = 1000; lv_obj_invalidate(s_arc);
+    ab_sfx_play(AB_SFX_CATEGORY);
+    ESP_UTILS_LOGI("ask: patio approval shown (%s)", s_patio_id);
+    paint();
+}
+#endif
 
 static void draw_ring(lv_event_t *e)
 {
@@ -215,13 +277,28 @@ static void tick(lv_timer_t *)
             }
         }
     }
+#if AB_PATIO_FEED && defined(ESP_PLATFORM)
+    {
+        ab_patio_approval_t apr;
+        if (ab_patio_approval_snapshot(&apr) && apr.valid) {
+            if (!s_live || !s_is_patio || strcmp(s_patio_id, apr.id) != 0) {
+                show_patio(apr);
+            }
+        }
+    }
+#endif
     if (!visible()) { return; }
     lv_obj_move_foreground(s_root);
     if (s_live) {
         lv_display_trigger_activity(nullptr);   /* keep the panel awake while a request waits */
         const uint32_t el = lv_tick_elaps(s_t0);
-        if (el >= kTimeoutMs) { finish(TIMEOUT); return; }
-        { const int np = (int)(1000 - el * 1000 / kTimeoutMs); if (np / 5 != s_pct / 5) { s_pct = np; lv_obj_invalidate(s_arc); } }
+        const uint32_t lim = s_timeout_ms ? s_timeout_ms : kTimeoutMs;
+        if (el >= lim) { finish(TIMEOUT); return; }
+        { const int np = (int)(1000 - el * 1000 / lim); if (np / 5 != s_pct / 5) { s_pct = np; lv_obj_invalidate(s_arc); } }
+        if (s_timer_l) {
+            unsigned rem_s = (unsigned)((lim - el + 999u) / 1000u);
+            lv_label_set_text_fmt(s_timer_l, "%us", rem_s);
+        }
     } else if (s_done_at && lv_tick_elaps(s_done_at) >= kResultMs) {
         s_done_at = 0;
         lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
@@ -277,7 +354,51 @@ void init()
     lv_obj_set_style_bg_opa(s_mark, LV_OPA_40, 0);
     lv_obj_remove_flag(s_mark, LV_OBJ_FLAG_CLICKABLE);
     s_big = label(&ab_font_hanken_30, 0xFFFFFF, 296, 0);
-    s_hint = label(&ab_font_hanken_14, kDim, 342, 300);
+    s_risk = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_risk, &ab_font_hanken_14, 0);
+    lv_obj_set_style_bg_opa(s_risk, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_risk, 10, 0);
+    lv_obj_set_style_pad_hor(s_risk, 10, 0);
+    lv_obj_set_style_pad_ver(s_risk, 3, 0);
+    lv_obj_align(s_risk, LV_ALIGN_TOP_MID, -32, 54);
+    lv_obj_remove_flag(s_risk, LV_OBJ_FLAG_CLICKABLE);
+    s_timer_l = lv_label_create(s_root);
+    lv_obj_set_style_text_font(s_timer_l, &ab_font_hanken_14, 0);
+    lv_obj_set_style_text_color(s_timer_l, lv_color_hex(kAmber), 0);
+    lv_obj_align(s_timer_l, LV_ALIGN_TOP_MID, 54, 57);
+    lv_obj_remove_flag(s_timer_l, LV_OBJ_FLAG_CLICKABLE);
+
+    s_btn_ok = lv_button_create(s_root);
+    lv_obj_set_size(s_btn_ok, 126, 48);
+    lv_obj_align(s_btn_ok, LV_ALIGN_TOP_MID, -70, 294);
+    lv_obj_set_style_radius(s_btn_ok, 24, 0);
+    lv_obj_set_style_bg_color(s_btn_ok, lv_color_hex(kGreen), 0);
+    lv_obj_set_style_border_width(s_btn_ok, 0, 0);
+    lv_obj_t *ok_l = lv_label_create(s_btn_ok);
+    lv_obj_set_style_text_font(ok_l, &ab_font_hanken_16, 0);
+    lv_obj_set_style_text_color(ok_l, lv_color_hex(0x06201A), 0);
+    lv_label_set_text(ok_l, "Approve");
+    lv_obj_center(ok_l);
+    lv_obj_add_event_cb(s_btn_ok, [](lv_event_t *) {
+        if (s_live && !energy::swallow_tap()) { finish(DONE_OK); }
+    }, LV_EVENT_CLICKED, nullptr);
+
+    s_btn_no = lv_button_create(s_root);
+    lv_obj_set_size(s_btn_no, 126, 48);
+    lv_obj_align(s_btn_no, LV_ALIGN_TOP_MID, 70, 294);
+    lv_obj_set_style_radius(s_btn_no, 24, 0);
+    lv_obj_set_style_bg_color(s_btn_no, lv_color_hex(kRed), 0);
+    lv_obj_set_style_border_width(s_btn_no, 0, 0);
+    lv_obj_t *no_l = lv_label_create(s_btn_no);
+    lv_obj_set_style_text_font(no_l, &ab_font_hanken_16, 0);
+    lv_obj_set_style_text_color(no_l, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_text(no_l, "Deny");
+    lv_obj_center(no_l);
+    lv_obj_add_event_cb(s_btn_no, [](lv_event_t *) {
+        if (s_live && !energy::swallow_tap()) { finish(DONE_NO); }
+    }, LV_EVENT_CLICKED, nullptr);
+
+    s_hint = label(&ab_font_hanken_14, kDim, 354, 300);
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
     s_poll = lv_timer_create(tick, 200, nullptr);
 }

@@ -84,6 +84,7 @@ bool ab_music_render(int i, uint32_t pos, int16_t *out, int n)
 #include "esp_log.h"
 #include "ab_xz.h"
 #include "ab_sfx.h"
+#include "ab_patio_tts.h"
 #include "ab_sfx_synth.h"
 #include "ab_audio_out.h"
 #ifndef AB_QEMU
@@ -138,10 +139,11 @@ static bool out_open(void)
 #ifdef AB_QEMU
     return true;
 #else
+    if (ab_patio_tts_busy()) { return false; }
     esp_codec_dev_handle_t spk = (esp_codec_dev_handle_t)ab_xz_speaker();
-    if (!spk) { return false; }
+    if (!spk || !ab_xz_speaker_acquire(200)) { return false; }
     int open_ret = ab_xz_codec_open(spk, RATE);
-    if (open_ret != ESP_CODEC_DEV_OK) { ESP_LOGW("AbMusic", "speaker open failed (%d)", open_ret); return false; }
+    if (open_ret != ESP_CODEC_DEV_OK) { ESP_LOGW("AbMusic", "speaker open failed (%d)", open_ret); ab_xz_speaker_release(); return false; }
     ab_xz_apply_volume(spk);
     return true;
 #endif
@@ -150,6 +152,7 @@ static void out_close(void)
 {
 #ifndef AB_QEMU
     ab_xz_codec_close(ab_xz_speaker());
+    ab_xz_speaker_release();
 #endif
 }
 static void out_write(int16_t *b, int n)
@@ -176,22 +179,22 @@ static void task(void *arg)
     TickType_t voice_off_since = 0;
     for (;;) {
         /* 0.5.7: xiaozhi speaking (or any conversation state) pauses the music instead of killing it */
-        if (s_play && ab_xz_state() != AB_XZ_OFF) { s_voice_pause = true; s_play = false; ESP_LOGI("AbMusic", "paused for xiaozhi"); }
+        if (s_play && (ab_xz_state() != AB_XZ_OFF || ab_patio_tts_busy())) { s_voice_pause = true; s_play = false; ESP_LOGI("AbMusic", "paused for voice/tts"); }
         if (s_voice_pause && !s_want_stop) {
-            if (ab_xz_state() != AB_XZ_OFF) { voice_off_since = 0; }
+            if (ab_xz_state() != AB_XZ_OFF || ab_patio_tts_busy()) { voice_off_since = 0; }
             else if (!voice_off_since) { voice_off_since = xTaskGetTickCount(); }
             else if (xTaskGetTickCount() - voice_off_since >= pdMS_TO_TICKS(800)) {   /* conversation over: resume where it was */
                 s_voice_pause = false; voice_off_since = 0; s_err = 0; s_play = true; ESP_LOGI("AbMusic", "resumed after xiaozhi");
             }
         }
         if (s_want_stop || !s_play) {
-            if (s_open) { if (ab_xz_state() == AB_XZ_OFF) { fade_tail(buf); } out_close(); s_open = false; ESP_LOGI("AbMusic", "speaker released"); }
+            if (s_open) { if (ab_xz_state() == AB_XZ_OFF && !ab_patio_tts_busy()) { fade_tail(buf); } out_close(); s_open = false; ESP_LOGI("AbMusic", "speaker released"); }
             if (s_want_stop) { s_want_stop = false; s_play = false; s_voice_pause = false; }
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(s_voice_pause ? 100 : 200));
             continue;
         }
         if (!s_open) {
-            if (ab_xz_state() != AB_XZ_OFF) { s_err = 1; s_play = false; continue; }
+            if (ab_xz_state() != AB_XZ_OFF || ab_patio_tts_busy()) { s_err = 1; s_play = false; continue; }
             if (!out_open()) { s_err = 2; s_play = false; ESP_LOGW("AbMusic", "speaker open failed"); continue; }
             s_open = true; s_err = 0;
             ab_aout_reset(&s_out); s_out_gen = ab_aout_vol_gen();
@@ -205,6 +208,7 @@ static void task(void *arg)
         const bool more = ab_music_render(s_cur, s_pos, buf, 320);
         overlay_mix(buf, 320);
         ab_aout_process(&s_out, buf, 320);
+        if (ab_xz_state() != AB_XZ_OFF || ab_patio_tts_busy()) { continue; }
         out_write(buf, 320);
         s_pos += 320;
         if (!more) { s_cur = (s_cur + 1) % K_N; s_pos = 0; }   /* autoplay the next tune */
@@ -217,10 +221,10 @@ static void ensure(void)
 }
 static void kick(void) { if (s_task) { xTaskNotifyGive(s_task); } }
 
-void ab_music_play(int i) { ab_sfx_stop(); ensure(); s_voice_pause = false; s_cur = (i % K_N + K_N) % K_N; s_reset = true; s_err = 0; s_play = true; kick(); ESP_LOGI("AbMusic", "play %d", s_cur); }
+void ab_music_play(int i) { ab_patio_tts_stop(); ab_sfx_stop(); ensure(); s_voice_pause = false; s_cur = (i % K_N + K_N) % K_N; s_reset = true; s_err = 0; s_play = true; kick(); ESP_LOGI("AbMusic", "play %d", s_cur); }
 void ab_music_toggle(void)
 {
-    ab_sfx_stop(); ensure(); s_err = 0;
+    ab_patio_tts_stop(); ab_sfx_stop(); ensure(); s_err = 0;
     if (s_voice_pause) { s_voice_pause = false; s_play = false; kick(); return; }   /* paused by xiaozhi: a tap makes the pause permanent */
     s_play = !s_play; kick();
 }

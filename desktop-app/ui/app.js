@@ -37,6 +37,7 @@
     patioBridge: { enabled: true, listening: false, port: 7435, lan_ip: "", tailscale_ip: "", bridge_url: "", tailscale_url: "", patio_web_url: "https://ai-buddy-patio.lovable.app", prefer_tailscale: false, token_set: false, token_prefix: "", serial_ports: [], total_unread_dms: 0, requests_served: 0, last_device_poll: "" },
     patioFrameLoadedUrl: "",
     patioDmThread: { unread: 0, messages: [] },
+    patioApprovals: { pending: [], history: [] },
     wizardDismissed: false,
     wizardActive: false,
     wizardStep: 1,
@@ -2600,6 +2601,9 @@
       renderListenView();
     });
 
+    listen("patio-bridge-approvals", ({ payload }) => {
+      if (payload) { appState.patioApprovals = payload; renderPatioApprovals(); }
+    });
     listen("approve", ({ payload }) => {
       if (!payload) return;
       appState.approve.pending = payload.pending || null;
@@ -2668,6 +2672,33 @@
     }
   }
 
+
+  function renderPatioApprovals() {
+    const A = appState.patioApprovals || { pending: [], history: [] };
+    const pend = Array.isArray(A.pending) ? A.pending : [];
+    const hist = Array.isArray(A.history) ? A.history : [];
+    const tag = $("patioApprovalPendingTag");
+    if (tag) {
+      tag.textContent = pend.length + " pending";
+      tag.className = "tag mono " + (pend.length > 0 ? "warn" : "ok");
+    }
+    const list = $("patioApprovalList");
+    if (!list) return;
+    if (pend.length === 0 && hist.length === 0) {
+      list.innerHTML = '<div class="row-sub">No watch approvals in this session yet.</div>';
+      return;
+    }
+    let html = "";
+    for (const p of pend) {
+      html += '<div class="row-sub mono"><strong>[PENDING · ' + escapeHtml(p.risk || "medium") + ' · ' + escapeHtml(String(p.remaining_sec || 0)) + 's]</strong> ' + escapeHtml(p.agent_id || "") + ': ' + escapeHtml(p.action || "") + ' — ' + escapeHtml(p.summary || "") + '</div>';
+    }
+    for (const h of hist.slice(0, 8)) {
+      const st = escapeHtml(h.status || "");
+      html += '<div class="row-sub mono">[' + st.toUpperCase() + ' · ' + escapeHtml(h.source || "") + '] ' + escapeHtml(h.agent_id || "") + ': ' + escapeHtml(h.action || "") + '</div>';
+    }
+    list.innerHTML = html;
+  }
+
   function renderPatioView() {
     const B = appState.patioBridge || {};
     const title = $("patioBridgeTitle");
@@ -2678,6 +2709,12 @@
       const pollPart = B.last_device_poll ? (" · Last poll: " + B.last_device_poll.slice(11, 19) + "Z") : "";
       urls.textContent = "LAN: http://" + (B.lan_ip || "127.0.0.1") + ":" + (B.port || 7435) + tsPart + pollPart;
     }
+    const hs = $("patioHotspotUrls");
+    if (hs) {
+      const hlist = Array.isArray(B.hotspot_urls) && B.hotspot_urls.length ? B.hotspot_urls : (B.bridge_url ? [B.bridge_url] : []);
+      hs.textContent = hlist.length ? ("Active LAN / Hotspot URLs: " + hlist.join("  ·  ")) : "Active LAN / Hotspot URLs: offline (connect Wi-Fi or phone hotspot)";
+    }
+    renderPatioApprovals();
     const badge = $("patioBridgeBadge");
     if (badge) {
       badge.textContent = B.listening ? "Listening" : "Stopped";
@@ -2805,6 +2842,7 @@
           }
         });
       }
+      try { appState.patioApprovals = await invoke("patio_bridge_approvals_status"); } catch (_) {}
       if (st) { Object.assign(appState.patioBridge, st); renderPatioView(); }
     } catch (_) {}
   }
@@ -2837,6 +2875,37 @@
         refreshPatioBridge();
       } catch (e) { if (out) out.textContent = "Serial status error: " + String(e); }
     });
+
+    $("btnPatioCopyUrl")?.addEventListener("click", async () => {
+      const B = appState.patioBridge || {};
+      const url = B.bridge_url || ("http://" + (B.lan_ip || "127.0.0.1") + ":" + (B.port || 7435));
+      try {
+        await navigator.clipboard.writeText(url);
+        const out = $("patioSerialOut");
+        if (out) out.textContent = "Copied Hub URL to clipboard: " + url;
+      } catch (_) {}
+    });
+    $("btnPatioRefreshIps")?.addEventListener("click", () => {
+      refreshPatioBridge();
+    });
+    $("btnPatioApprovalTest")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const stEl = $("patioApprovalStatus");
+      try {
+        const snap = await invoke("patio_bridge_approvals_create_test", {
+          agentId: "codex",
+          action: "Deploy demo build",
+          summary: "Approve live demo action on AI Buddy watch",
+          risk: "medium",
+          ttlSec: 60,
+        });
+        if (snap) { appState.patioApprovals = snap; renderPatioApprovals(); }
+        if (stEl) stEl.textContent = "Test approval queued for watch. Tap Approve or Deny on the watch screen.";
+      } catch (e) {
+        if (stEl) stEl.textContent = "Approval test error: " + String(e);
+      }
+    });
+
     $("btnPatioRotateToken")?.addEventListener("click", async () => {
       if (!invoke) return;
       try {

@@ -393,6 +393,7 @@ typedef struct {
 _Static_assert(sizeof(worker_t) + sizeof(ab_patio_dm_t) < 24 * 1024, "Patio buffers exceed PSRAM allocation");
 static worker_t *w;
 static unsigned net_event;
+static int64_t s_apr_next_ms;
 static const char *kNvsUrl = "patio_url";
 
 static void wake(void)
@@ -404,6 +405,7 @@ static void wake(void)
 }
 void ab_patio_feed_on_net(bool up)
 {
+    if (up) { s_apr_next_ms = 0; }
     __atomic_store_n(&net_event, up ? 1 : 2, __ATOMIC_RELEASE);
     wake();
 }
@@ -479,6 +481,135 @@ static int request(route_t route, const char *origin, const char *token, const c
         int error = 0, flags = 0;
         if (esp_http_client_get_and_clear_last_tls_error(h, &error, &flags) == ESP_OK && (error || flags)) {
             status = -2;
+        }
+    }
+    esp_http_client_close(h);
+    esp_http_client_cleanup(h);
+    return status;
+}
+
+
+/* 0.9.2: Universal Physical Approval (#22) + TTS fetch state (outside worker_t to preserve static assert). */
+static SemaphoreHandle_t s_apr_mx;
+static ab_patio_approval_t s_apr_cur;
+static bool s_apr_resolve_pending;
+static char s_apr_resolve_id[AB_APPROVAL_ID_MAX];
+static bool s_apr_resolve_approve;
+static char s_apr_dismissed_id[AB_APPROVAL_ID_MAX];
+
+static bool s_tts_req_pending;
+static char s_tts_req_agent[AB_PATIO_ID_MAX];
+static char s_tts_req_msg_id[AB_PATIO_TTS_MSG_MAX];
+
+static void apr_ensure_mx(void)
+{
+    if (!s_apr_mx) { s_apr_mx = xSemaphoreCreateMutex(); }
+}
+
+static int http_json_exchange(const char *url, esp_http_client_method_t method, const char *token,
+                              const char *post_body, char *out, size_t out_cap)
+{
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = method,
+        .timeout_ms = 8000,
+        .disable_auto_redirect = true,
+        .buffer_size = 1024,
+        .buffer_size_tx = 512,
+        .crt_bundle_attach = !strncmp(url, "https://", 8) ? esp_crt_bundle_attach : NULL,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) { return -1; }
+    char auth[80];
+    snprintf(auth, sizeof auth, "Bearer %s", token);
+    bool ok = esp_http_client_set_header(h, "Authorization", auth) == ESP_OK &&
+              esp_http_client_set_header(h, "Accept", "application/json") == ESP_OK &&
+              esp_http_client_set_header(h, "Accept-Encoding", "identity") == ESP_OK;
+    if (ok && post_body) {
+        ok = esp_http_client_set_header(h, "Content-Type", "application/json") == ESP_OK;
+    }
+    ab_zeroize(auth, sizeof auth);
+    int status = -1;
+    size_t body_len = post_body ? strlen(post_body) : 0;
+    if (ok && esp_http_client_open(h, (int)body_len) == ESP_OK) {
+        bool wr = true;
+        if (body_len > 0) {
+            wr = esp_http_client_write(h, post_body, (int)body_len) == (int)body_len;
+        }
+        if (wr && esp_http_client_fetch_headers(h) >= 0) {
+            status = esp_http_client_get_status_code(h);
+            size_t total = 0;
+            while (out && out_cap > 1 && total < out_cap - 1) {
+                int r = esp_http_client_read(h, out + total, (int)(out_cap - 1 - total));
+                if (r <= 0) { break; }
+                total += (size_t)r;
+            }
+            if (out && out_cap > 0) { out[total] = 0; }
+        }
+    }
+    esp_http_client_close(h);
+    esp_http_client_cleanup(h);
+    return status;
+}
+
+static int http_tts_fetch(const char *origin, const char *token, const char *agent, const char *msg_id,
+                          uint8_t **wav_out, size_t *len_out)
+{
+    *wav_out = NULL;
+    *len_out = 0;
+    char url[AB_PATIO_URL_MAX + 128];
+    if (msg_id && msg_id[0]) {
+        snprintf(url, sizeof url, "%s/api/device/dm/tts?agent=%s&msg_id=%s", origin, agent, msg_id);
+    } else {
+        snprintf(url, sizeof url, "%s/api/device/dm/tts?agent=%s", origin, agent);
+    }
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = 18000,
+        .disable_auto_redirect = true,
+        .buffer_size = 2048,
+        .buffer_size_tx = 512,
+        .crt_bundle_attach = !strncmp(origin, "https://", 8) ? esp_crt_bundle_attach : NULL,
+    };
+    esp_http_client_handle_t h = esp_http_client_init(&cfg);
+    if (!h) { return -1; }
+    char auth[80];
+    snprintf(auth, sizeof auth, "Bearer %s", token);
+    bool ok = esp_http_client_set_header(h, "Authorization", auth) == ESP_OK &&
+              esp_http_client_set_header(h, "Accept", "audio/wav") == ESP_OK &&
+              esp_http_client_set_header(h, "Accept-Encoding", "identity") == ESP_OK;
+    ab_zeroize(auth, sizeof auth);
+    int status = -1;
+    if (ok && esp_http_client_open(h, 0) == ESP_OK) {
+        int64_t clen = esp_http_client_fetch_headers(h);
+        status = esp_http_client_get_status_code(h);
+        if (status == 200) {
+            size_t cap = (clen > 44 && (size_t)clen <= AB_PATIO_TTS_MAX_BYTES) ? (size_t)clen : AB_PATIO_TTS_MAX_BYTES;
+            uint8_t *buf = (uint8_t *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (buf) {
+                size_t got = 0;
+                bool overflow = false;
+                while (got < cap) {
+                    int r = esp_http_client_read(h, (char *)buf + got, (int)(cap - got));
+                    if (r < 0) { got = 0; break; }
+                    if (r == 0) { break; }
+                    got += (size_t)r;
+                }
+                if (got == cap && clen < 0) {
+                    char extra[4];
+                    if (esp_http_client_read(h, extra, sizeof extra) > 0) { overflow = true; }
+                }
+                if (got >= 44u && !overflow) {
+                    *wav_out = buf;
+                    *len_out = got;
+                } else {
+                    free(buf);
+                    status = -3;
+                }
+            } else {
+                status = -4;
+            }
         }
     }
     esp_http_client_close(h);
@@ -724,6 +855,101 @@ static void poll_task(void *arg)
                 xSemaphoreGive(s_mx);
             }
             continue;
+        }
+        /* 0.9.2: 1) Pending approval resolution (highest priority) */
+        apr_ensure_mx();
+        bool do_apr_res = false;
+        char res_id[AB_APPROVAL_ID_MAX] = {0};
+        bool res_app = false;
+        bool do_tts = false;
+        char tts_ag[AB_PATIO_ID_MAX] = {0};
+        char tts_mid[AB_PATIO_TTS_MSG_MAX] = {0};
+        if (s_apr_mx && xSemaphoreTake(s_apr_mx, pdMS_TO_TICKS(50)) == pdTRUE) {
+            if (s_apr_resolve_pending) {
+                do_apr_res = true;
+                snprintf(res_id, sizeof res_id, "%s", s_apr_resolve_id);
+                res_app = s_apr_resolve_approve;
+                s_apr_resolve_pending = false;
+            } else if (s_tts_req_pending) {
+                do_tts = true;
+                snprintf(tts_ag, sizeof tts_ag, "%s", s_tts_req_agent);
+                snprintf(tts_mid, sizeof tts_mid, "%s", s_tts_req_msg_id);
+                s_tts_req_pending = false;
+            }
+            xSemaphoreGive(s_apr_mx);
+        }
+        if (do_apr_res) {
+            xSemaphoreTake(s_mx, portMAX_DELAY);
+            bool can_net = s->status.token_set && s->status.wifi && s->status.url[0];
+            strcpy(origin, s->status.url);
+            strcpy(token, s_token);
+            xSemaphoreGive(s_mx);
+            if (can_net && ab_patio_approval_id_ok(res_id)) {
+                char aurl[AB_PATIO_URL_MAX + 96];
+                char payload[96];
+                char resp[256] = {0};
+                snprintf(aurl, sizeof aurl, "%s/api/device/approvals/%s/resolve", origin, res_id);
+                if (ab_patio_approval_encode_resolve(res_app ? "approve" : "deny", "physical_touch", payload, sizeof payload)) {
+                    (void)http_json_exchange(aurl, HTTP_METHOD_POST, token, payload, resp, sizeof resp);
+                }
+            }
+            ab_zeroize(token, sizeof token);
+            continue;
+        }
+        if (do_tts) {
+            xSemaphoreTake(s_mx, portMAX_DELAY);
+            bool can_net = s->status.token_set && s->status.wifi && s->status.url[0];
+            strcpy(origin, s->status.url);
+            strcpy(token, s_token);
+            xSemaphoreGive(s_mx);
+            if (can_net) {
+                ab_patio_tts_set_fetching(tts_mid);
+                uint8_t *wav = NULL;
+                size_t wlen = 0;
+                int tcode = http_tts_fetch(origin, token, tts_ag, tts_mid, &wav, &wlen);
+                if (tcode == 200 && wav) {
+                    (void)ab_patio_tts_play_wav(wav, wlen, tts_mid);
+                } else {
+                    if (wav) { free(wav); }
+                    ab_patio_tts_set_error(tts_mid, tcode == 404 ? "No TTS" : "TTS failed");
+                }
+            } else {
+                ab_patio_tts_set_error(tts_mid, "Offline");
+            }
+            ab_zeroize(token, sizeof token);
+            continue;
+        }
+        /* 0.9.2: 2) Lightweight approval polling when online and awake */
+        {
+            int64_t now_ms = esp_timer_get_time() / 1000;
+            bool poll_apr = false;
+            xSemaphoreTake(s_mx, portMAX_DELAY);
+            bool can_net = s->status.token_set && s->status.wifi && s->status.url[0] &&
+                           s->status.health != AB_PATIO_AUTH_ERROR && s->status.health != AB_PATIO_CONFIG_ERROR;
+            if (can_net && now_ms >= s_apr_next_ms) {
+                poll_apr = true;
+                s_apr_next_ms = now_ms + AB_APPROVAL_POLL_MS;
+                strcpy(origin, s->status.url);
+                strcpy(token, s_token);
+            }
+            xSemaphoreGive(s_mx);
+            if (poll_apr) {
+                char aurl[AB_PATIO_URL_MAX + 40];
+                snprintf(aurl, sizeof aurl, "%s/api/device/approvals", origin);
+                int acode = http_json_exchange(aurl, HTTP_METHOD_GET, token, NULL, w->response, sizeof w->response);
+                ab_patio_approval_t parsed;
+                bool has_apr = (acode == 200) && ab_patio_approval_parse(w->response, strlen(w->response), &parsed);
+                ab_zeroize(w->response, sizeof w->response);
+                ab_zeroize(token, sizeof token);
+                if (s_apr_mx && xSemaphoreTake(s_apr_mx, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    if (has_apr && strcmp(parsed.id, s_apr_dismissed_id) != 0) {
+                        s_apr_cur = parsed;
+                    } else if (!has_apr) {
+                        memset(&s_apr_cur, 0, sizeof s_apr_cur);
+                    }
+                    xSemaphoreGive(s_apr_mx);
+                }
+            }
         }
         xSemaphoreTake(s_mx, portMAX_DELAY);
         route_t r = choose(esp_timer_get_time() / 1000, &wait);
@@ -1079,6 +1305,7 @@ static void patio_vrec_task(void *arg)
 
 bool ab_patio_voice_start(const char *agent)
 {
+    ab_patio_tts_stop();
     if (!s_v_mx || !ab_patio_agent_ok(agent)) {
         return false;
     }
@@ -1193,4 +1420,53 @@ void ab_patio_feed_serial_cmd(const char *arg)
     }
     ESP_LOGI(TAG, "patio command: %s", ok ? "ok" : "rejected");
 }
+
+bool ab_patio_status_snapshot(ab_patio_status_t *out)
+{
+    if (!out || !s_mx || !w) { return false; }
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    *out = w->state.status;
+    xSemaphoreGive(s_mx);
+    return true;
+}
+
+bool ab_patio_approval_snapshot(ab_patio_approval_t *out)
+{
+    if (!out) { return false; }
+    memset(out, 0, sizeof *out);
+    apr_ensure_mx();
+    if (!s_apr_mx || xSemaphoreTake(s_apr_mx, pdMS_TO_TICKS(20)) != pdTRUE) { return false; }
+    *out = s_apr_cur;
+    xSemaphoreGive(s_apr_mx);
+    return out->valid;
+}
+
+bool ab_patio_approval_resolve(const char *id, bool approve)
+{
+    if (!ab_patio_approval_id_ok(id)) { return false; }
+    apr_ensure_mx();
+    if (!s_apr_mx || xSemaphoreTake(s_apr_mx, pdMS_TO_TICKS(50)) != pdTRUE) { return false; }
+    snprintf(s_apr_resolve_id, sizeof s_apr_resolve_id, "%s", id);
+    snprintf(s_apr_dismissed_id, sizeof s_apr_dismissed_id, "%s", id);
+    s_apr_resolve_approve = approve;
+    s_apr_resolve_pending = true;
+    memset(&s_apr_cur, 0, sizeof s_apr_cur);
+    xSemaphoreGive(s_apr_mx);
+    wake();
+    return true;
+}
+
+bool ab_patio_tts_request(const char *agent, const char *msg_id)
+{
+    if (!ab_patio_agent_ok(agent)) { return false; }
+    apr_ensure_mx();
+    if (!s_apr_mx || xSemaphoreTake(s_apr_mx, pdMS_TO_TICKS(50)) != pdTRUE) { return false; }
+    snprintf(s_tts_req_agent, sizeof s_tts_req_agent, "%s", agent);
+    snprintf(s_tts_req_msg_id, sizeof s_tts_req_msg_id, "%s", msg_id ? msg_id : "");
+    s_tts_req_pending = true;
+    xSemaphoreGive(s_apr_mx);
+    wake();
+    return true;
+}
+
 #endif

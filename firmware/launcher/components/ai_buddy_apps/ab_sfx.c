@@ -20,6 +20,7 @@ bool ab_sfx_busy(void) { return false; }
 #include "ab_xz.h"
 #include "ab_music.h"
 #include "ab_audio_out.h"
+#include "ab_patio_tts.h"
 
 #define SFX_TICK_GAP_MS 35       /* 0.8.0: below 50 ms gyro_poll so consecutive gyro steps never drop ticks */
 #define SFX_RATE 16000
@@ -44,11 +45,12 @@ static int16_t ulaw_to_pcm(uint8_t u)
     int s = (((mant << 3) + 0x84) << exp) - 0x84;
     return (int16_t)(sign ? -s : s);
 }
-static bool voice_or_music(void) { return ab_xz_state() != AB_XZ_OFF || ab_music_playing() || ab_music_speaker_busy(); }
+static bool voice_or_music(void) { return ab_xz_state() != AB_XZ_OFF || ab_music_playing() || ab_music_speaker_busy() || ab_patio_tts_busy(); }
 static void out_close(void)
 {
     if (!s_open) { return; }
-    if (!s_abandon) { ab_xz_codec_close(ab_xz_speaker()); }   /* never close a codec voice/music already took over */
+    if (!s_abandon) { ab_xz_codec_close(ab_xz_speaker()); }
+    ab_xz_speaker_release();   /* never close a codec voice/music already took over */
     s_open = false; s_abandon = false;
     xSemaphoreGive(s_owner);
 }
@@ -58,10 +60,12 @@ static bool out_open(void)
     esp_codec_dev_handle_t spk = (esp_codec_dev_handle_t)ab_xz_speaker();
     if (!spk || xSemaphoreTake(s_owner, 0) != pdTRUE) { return false; }
     if (s_stop || voice_or_music() || (int32_t)(s_mute_until - xTaskGetTickCount()) > 0) { xSemaphoreGive(s_owner); return false; }   /* re-check under ownership: a stop() that ran meanwhile wins */
+    if (!ab_xz_speaker_acquire(0)) { xSemaphoreGive(s_owner); return false; }
     int open_ret = ab_xz_codec_open(spk, SFX_RATE);
     if (open_ret != ESP_CODEC_DEV_OK) {
         ESP_LOGW(TAG, "speaker open failed (%d)", open_ret);
         ab_xz_codec_close(spk);   /* the codec may have set its opened flags before failing: leave it closed for xiaozhi and music */
+        ab_xz_speaker_release();
         xSemaphoreGive(s_owner);
         return false;
     }
