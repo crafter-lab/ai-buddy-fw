@@ -153,6 +153,11 @@ pub struct AgentStatusItem {
     pub unread: u32,
     pub last_error: Option<String>,
     pub last_preview: String,
+    pub usage_pct: u8,
+    pub tokens_label: String,
+    pub cost_label: String,
+    pub pending_approvals: usize,
+    pub tamagotchi: crate::patio_093::TamagotchiStats,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -176,6 +181,7 @@ pub struct PatioBridgeHub {
     in_flight_voice: Arc<AtomicUsize>,
     approvals: Mutex<crate::patio_092::ApprovalQueue>,
     tts_cache: Mutex<crate::patio_092::TtsCache>,
+    telemetry: Mutex<crate::patio_093::DeviceTelemetry>,
 }
 
 pub type PatioBridgeState = Arc<PatioBridgeHub>;
@@ -683,7 +689,139 @@ pub fn new_state() -> PatioBridgeState {
         in_flight_voice: Arc::new(AtomicUsize::new(0)),
         approvals: crate::patio_092::new_approval_mutex(),
         tts_cache: crate::patio_092::new_tts_cache_mutex(),
+        telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
     })
+}
+
+#[cfg(test)]
+pub fn new_test_state() -> PatioBridgeState {
+    Arc::new(PatioBridgeHub {
+        config: Mutex::new(PatioBridgeConfig::default()),
+        listening: AtomicBool::new(false),
+        token: Mutex::new(generate_hex_token_64()),
+        dms: Mutex::new(PersistedDms::default()),
+        ota: Mutex::new(None),
+        requests_served: Mutex::new(0),
+        last_device_poll: Mutex::new(String::new()),
+        thinking: Mutex::new(HashMap::new()),
+        last_error: Mutex::new(HashMap::new()),
+        in_flight_agents: Arc::new(AtomicUsize::new(0)),
+        in_flight_voice: Arc::new(AtomicUsize::new(0)),
+        approvals: crate::patio_092::new_approval_mutex(),
+        tts_cache: crate::patio_092::new_tts_cache_mutex(),
+        telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
+    })
+}
+
+pub fn telemetry_snapshot(hub: &PatioBridgeHub) -> crate::patio_093::DeviceTelemetry {
+    hub.telemetry.lock().unwrap().clone()
+}
+
+pub fn approvals_snapshot(hub: &PatioBridgeHub) -> crate::patio_092::ApprovalSnapshot {
+    let now_u = crate::patio_092::now_unix_secs();
+    let now_iso = now_iso8601_utc();
+    hub.approvals.lock().unwrap().snapshot(now_u, &now_iso)
+}
+
+pub fn dm_thread_summaries(hub: &PatioBridgeHub) -> Vec<Value> {
+    let dms = hub.dms.lock().unwrap();
+    let mut out = Vec::new();
+    for id in crate::patio_093::CANONICAL_16_AGENT_IDS {
+        if let Some(t) = dms.threads.get(id) {
+            let preview = t.messages.last().map(|m| truncate_utf8_bytes(&m.body, 120).0).unwrap_or_default();
+            out.push(json!({
+                "agent_id": id,
+                "message_count": t.messages.len(),
+                "unread": t.unread,
+                "last_preview": preview,
+            }));
+        }
+    }
+    out
+}
+
+pub fn enqueue_approval_from_mcp(
+    hub: &PatioBridgeHub,
+    input: crate::patio_092::ApprovalCreateInput,
+    app: Option<&AppHandle>,
+) -> Result<crate::patio_092::ApprovalItem, String> {
+    let now_u = crate::patio_092::now_unix_secs();
+    let now_iso = now_iso8601_utc();
+    let item = hub.approvals.lock().unwrap().create(input, now_u, &now_iso, generate_uuid_v4()).map_err(|e| e.to_string())?;
+    if let Some(a) = app {
+        let snap = hub.approvals.lock().unwrap().snapshot(now_u, &now_iso);
+        let _ = a.emit("patio-bridge-approvals", &snap);
+    }
+    Ok(item)
+}
+
+pub struct McpDispatchSlot {
+    hub: PatioBridgeState,
+    agent_id: String,
+}
+
+impl Drop for McpDispatchSlot {
+    fn drop(&mut self) {
+        self.hub.thinking.lock().unwrap().remove(&self.agent_id);
+        self.hub.in_flight_agents.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn acquire_mcp_agent_slot(hub: &PatioBridgeState, canonical: &str) -> Option<McpDispatchSlot> {
+    if !try_acquire_slot(&hub.in_flight_agents, MAX_IN_FLIGHT_AGENTS) {
+        return None;
+    }
+    hub.last_error.lock().unwrap().remove(canonical);
+    hub.thinking.lock().unwrap().insert(canonical.to_string(), std::time::Instant::now());
+    Some(McpDispatchSlot { hub: Arc::clone(hub), agent_id: canonical.to_string() })
+}
+
+pub fn record_mcp_owner_prompt(hub: &PatioBridgeHub, canonical: &str, prompt: &str) -> DmMessage {
+    let (body, trunc) = truncate_utf8_bytes(prompt, MAX_DM_BODY_BYTES);
+    let msg = DmMessage {
+        id: generate_uuid_v4(),
+        sender: "owner".into(),
+        body,
+        created_at: now_iso8601_utc(),
+        client_msg_id: None,
+        truncated: trunc,
+        via: "mcp".into(),
+    };
+    let mut dms = hub.dms.lock().unwrap();
+    let thread = dms.threads.entry(canonical.to_string()).or_default();
+    thread.messages.push(msg.clone());
+    if thread.messages.len() > 40 {
+        let drop_n = thread.messages.len() - 40;
+        thread.messages.drain(0..drop_n);
+    }
+    save_dms(&dms);
+    msg
+}
+
+pub fn finish_mcp_agent_reply(
+    hub: &PatioBridgeHub,
+    canonical: &str,
+    res: Result<crate::agent_router::AgentReplyResult, String>,
+    app: Option<&AppHandle>,
+) -> DmMessage {
+    let (reply_text, err_opt) = match res {
+        Ok(r) => (r.reply, None),
+        Err(e) => {
+            let clean = crate::agent_router::sanitize_backend_error("agent", &e);
+            (clean.clone(), Some(clean))
+        }
+    };
+    if let Some(ref e) = err_opt {
+        hub.last_error.lock().unwrap().insert(canonical.to_string(), e.clone());
+    } else {
+        hub.last_error.lock().unwrap().remove(canonical);
+    }
+    let msg = append_agent_reply(hub, canonical, &reply_text);
+    if let Some(a) = app {
+        let _ = a.emit("patio-bridge-dm", json!({ "agent": canonical, "message": msg, "thinking": false, "last_error": err_opt, "via": "mcp" }));
+        let _ = a.emit("patio-bridge-status", status_snapshot(hub));
+    }
+    msg
 }
 
 pub fn status_snapshot(hub: &PatioBridgeHub) -> PatioBridgeStatus {
@@ -734,6 +872,16 @@ pub fn status_snapshot(hub: &PatioBridgeHub) -> PatioBridgeStatus {
 
 pub fn build_feed_json(hub: &PatioBridgeHub, agents_hub: &crate::agents::AgentsHub) -> String {
     let snap = crate::agents::snapshot(agents_hub);
+    let usage_map = crate::patio_093::usage_map_by_agent(&snap.usage);
+    let errs = hub.last_error.lock().unwrap().clone();
+    let pending_counts: HashMap<String, usize> = {
+        let apr_snap = approvals_snapshot(hub);
+        let mut m = HashMap::new();
+        for p in &apr_snap.pending {
+            *m.entry(p.agent_id.clone()).or_insert(0) += 1;
+        }
+        m
+    };
     let dms = hub.dms.lock().unwrap();
 
     let mut agents_arr = Vec::with_capacity(snap.agents.len());
@@ -766,12 +914,32 @@ pub fn build_feed_json(hub: &PatioBridgeHub, agents_hub: &crate::agents::AgentsH
                 }
             }
         }
+        let pend_apr = pending_counts.get(&a.id).copied().unwrap_or(0);
+        let urow = usage_map.get(&a.id);
+        let usage_pct = urow.map(|u| u.quota_pct).unwrap_or(a.usage_pct);
+        let tok_lbl = urow.map(|u| u.tokens_label.as_str()).unwrap_or("");
+        let cost_lbl = urow.map(|u| u.cost_label.as_str()).unwrap_or("");
+        let turns = thread.map(|t| t.messages.len()).unwrap_or(0);
+        let tg = crate::patio_093::compute_tamagotchi_stats(
+            a.configured || a.running,
+            a.running,
+            a.status == "busy",
+            errs.contains_key(&a.id),
+            usage_pct,
+            pend_apr,
+            turns,
+        );
         agents_arr.push(json!({
             "id": a.id,
             "fw_id": fw_id,
             "status": a.status,
             "last_post_at": last_post_at,
             "unread_dms_owner": unread,
+            "stats": [tg.comida, tg.animo, tg.energia, tg.orden],
+            "usage_pct": usage_pct,
+            "tok": tok_lbl,
+            "cost": cost_lbl,
+            "pend_apr": pend_apr,
         }));
     }
 
@@ -1036,12 +1204,37 @@ pub fn build_agents_status_snapshot(
             })
             .collect()
     };
+    let usage_map = crate::patio_093::usage_map_by_agent(&snap.usage);
+    let pending_counts: HashMap<String, usize> = {
+        let apr_snap = approvals_snapshot(hub);
+        let mut m = HashMap::new();
+        for p in &apr_snap.pending {
+            *m.entry(p.agent_id.clone()).or_insert(0) += 1;
+        }
+        m
+    };
     let errs = hub.last_error.lock().unwrap().clone();
     let mut items = Vec::with_capacity(snap.agents.len());
     for a in &snap.agents {
         let (backend, model, reachable, status_detail) =
             crate::agent_router::route_health_summary(router, &a.id, omni_ok, omni_key, beeper_ok);
         let (unread, last_preview) = thread_meta.get(&a.id).cloned().unwrap_or_default();
+        let thinking = is_agent_thinking(hub, &a.id);
+        let pend_apr = pending_counts.get(&a.id).copied().unwrap_or(0);
+        let urow = usage_map.get(&a.id);
+        let usage_pct = urow.map(|u| u.quota_pct).unwrap_or(a.usage_pct);
+        let tokens_label = urow.map(|u| u.tokens_label.clone()).unwrap_or_else(|| "0 tok".into());
+        let cost_label = urow.map(|u| u.cost_label.clone()).unwrap_or_else(|| "$0.00".into());
+        let has_err = errs.contains_key(&a.id);
+        let tamagotchi = crate::patio_093::compute_tamagotchi_stats(
+            reachable,
+            a.running,
+            thinking,
+            has_err,
+            usage_pct,
+            pend_apr,
+            if last_preview.is_empty() { 0 } else { 1 },
+        );
         items.push(AgentStatusItem {
             id: a.id.clone(),
             fw_id: crate::agent_router::to_fw_agent_id(&a.id).into(),
@@ -1049,10 +1242,15 @@ pub fn build_agents_status_snapshot(
             model,
             reachable,
             status_detail,
-            thinking: is_agent_thinking(hub, &a.id),
+            thinking,
             unread,
             last_error: errs.get(&a.id).cloned(),
             last_preview,
+            usage_pct,
+            tokens_label,
+            cost_label,
+            pending_approvals: pend_apr,
+            tamagotchi,
         });
     }
     AgentsStatusSnapshot {
@@ -1273,6 +1471,52 @@ pub fn start_server(
                     continue;
                 }
 
+                if method == "POST" && path == "/api/mcp" {
+                    let is_loopback = req.remote_addr().map(|addr| addr.ip().is_loopback()).unwrap_or(false);
+                    let auth_hdr = req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("authorization")).map(|h| h.value.as_str().to_string());
+                    let origin_hdr = req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("origin")).map(|h| h.value.as_str().to_string());
+                    let expected = hub.token.lock().unwrap().clone();
+                    match crate::patio_093::check_mcp_auth(is_loopback, auth_hdr.as_deref(), &expected, origin_hdr.as_deref()) {
+                        crate::patio_093::McpAuthOutcome::Allowed => {}
+                        crate::patio_093::McpAuthOutcome::ForbiddenOrigin => {
+                            let body = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Forbidden origin"}}).to_string();
+                            let _ = req.respond(json_response(403, body, false));
+                            continue;
+                        }
+                        crate::patio_093::McpAuthOutcome::Unauthorized => {
+                            let body = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Unauthorized: localhost or valid Bearer token required"}}).to_string();
+                            let _ = req.respond(json_response(401, body, true));
+                            continue;
+                        }
+                    }
+                    let ct_ok = req.headers().iter().any(|h| {
+                        h.field.as_str().as_str().eq_ignore_ascii_case("content-type")
+                            && h.value.as_str().trim().to_ascii_lowercase().starts_with("application/json")
+                    });
+                    if !ct_ok {
+                        let body = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Content-Type must be application/json"}}).to_string();
+                        let _ = req.respond(json_response(415, body, false));
+                        continue;
+                    }
+                    let mut raw_body = Vec::new();
+                    let _ = req.as_reader().take((crate::patio_093::MAX_MCP_BODY_BYTES + 1) as u64).read_to_end(&mut raw_body);
+                    if raw_body.len() > crate::patio_093::MAX_MCP_BODY_BYTES {
+                        let body = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Payload too large"}}).to_string();
+                        let _ = req.respond(json_response(413, body, false));
+                        continue;
+                    }
+                    let resp_val = crate::patio_093::handle_mcp_jsonrpc(
+                        &raw_body,
+                        &hub,
+                        &agents,
+                        &router,
+                        Some(app.clone()),
+                        |r, aid, prompt| crate::agent_router::dispatch_to_agent(r, aid, prompt),
+                    );
+                    let _ = req.respond(json_response(200, resp_val.to_string(), false));
+                    continue;
+                }
+
                 let auth_hdr = req
                     .headers()
                     .iter()
@@ -1286,9 +1530,13 @@ pub fn start_server(
                 }
 
                 {
+                    let now_iso = now_iso8601_utc();
                     let mut cnt = hub.requests_served.lock().unwrap();
                     *cnt = cnt.saturating_add(1);
-                    *hub.last_device_poll.lock().unwrap() = now_iso8601_utc();
+                    *hub.last_device_poll.lock().unwrap() = now_iso.clone();
+                    let hdr_pairs: Vec<(&str, &str)> = req.headers().iter().map(|h| (h.field.as_str().as_str(), h.value.as_str())).collect();
+                    let mut tel = hub.telemetry.lock().unwrap();
+                    let _ = crate::patio_093::apply_telemetry_headers(&mut tel, hdr_pairs, &now_iso);
                 }
 
                 if method == "GET" && path == "/api/device/feed" {
@@ -2147,6 +2395,29 @@ pub fn patio_bridge_approvals_cancel(
     snap
 }
 
+#[tauri::command]
+pub fn patio_bridge_mcp_test(
+    app: AppHandle,
+    hub: State<'_, PatioBridgeState>,
+    agents: State<'_, crate::agents::AgentsState>,
+    router: State<'_, crate::agent_router::AgentRouterState>,
+) -> Value {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "self.status", "arguments": {} }
+    }).to_string();
+    crate::patio_093::handle_mcp_jsonrpc(
+        body.as_bytes(),
+        &hub,
+        &agents,
+        &router,
+        Some(app),
+        |r, aid, prompt| crate::agent_router::dispatch_to_agent(r, aid, prompt),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2201,6 +2472,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         });
         let cid = generate_uuid_v4();
         match accept_dm_post(&hub, "claude_code", "Status?", Some(&cid)) {
@@ -2238,6 +2510,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         });
         let agents = crate::agents::new_state();
         let feed = build_feed_json(&hub, &agents);
@@ -2282,6 +2555,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         });
         assert!(build_ota_manifest(&hub).is_err());
 
@@ -2334,6 +2608,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         });
 
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
@@ -2448,6 +2723,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         };
         // Invalid agent / empty / oversize
         assert!(matches!(process_voice_dm_audio(&hub, "_bad", &[0u8; 4000], |_| Ok("hi".into())), VoiceDmOutcome::BadRequest("invalid_agent")));
@@ -2500,6 +2776,7 @@ mod tests {
             in_flight_voice: Arc::new(AtomicUsize::new(0)),
             approvals: crate::patio_092::new_approval_mutex(),
             tts_cache: crate::patio_092::new_tts_cache_mutex(),
+            telemetry: Mutex::new(crate::patio_093::DeviceTelemetry::default()),
         });
         assert!(try_acquire_slot(&hub.in_flight_agents, 1));
         assert!(!try_acquire_slot(&hub.in_flight_agents, 1));

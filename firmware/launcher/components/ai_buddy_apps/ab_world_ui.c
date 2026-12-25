@@ -49,6 +49,12 @@ static lv_obj_t *s_eat_morsel, *s_eat_crumb[3], *s_eat_pop;
 static uint32_t s_eat_start;
 static ab_pet_expr_t s_off_expr = AB_PEX_REST, s_pp_expr = AB_PEX_REST;
 static uint32_t s_off_lvl = 1, s_off_xp = 0;
+/* 0.9.3: 4-tab Agent Office mode bar (Hablar · Encargos · Uso · Aprobar) + panel card */
+static ab_office_tab_t s_off_tab = AB_OFF_TAB_HABLAR;
+static lv_obj_t *s_tab_btn[AB_OFF_TAB_COUNT], *s_tab_lbl[AB_OFF_TAB_COUNT];
+static lv_obj_t *s_tab_card, *s_tab_title, *s_tab_body, *s_tab_bar_bg, *s_tab_bar_fill;
+static lv_obj_t *s_tab_apr_ok, *s_tab_apr_no;
+static char s_tab_apr_id[48];
 #ifdef AB_PATIO_FEED
 /* Phase C: "needs you" chip (patio, under the title) and the office status dot / unread-DM badge */
 static lv_obj_t *s_needs, *s_off_dot, *s_off_dm, *s_off_dml;
@@ -223,7 +229,13 @@ static void set_pet(lv_obj_t *img, int idx, int scale, int max_px, lv_image_dsc_
 int ab_wui_pet_index(const char *id)
 {
     if (!id) { return -1; }
-    for (int i = 0; i < ab_pets_count(); i++) { const ab_pet_t *p = ab_pet(i); if (p && p->id && !strcmp(p->id, id)) { return i; } }
+    for (int i = 0; i < ab_pets_count(); i++) {
+        const ab_pet_t *p = ab_pet(i);
+        if (!p || !p->id) { continue; }
+        if (!strcmp(p->id, id)) { return i; }
+        if (!strcmp(id, "theveller") && !strcmp(p->id, "mascota")) { return i; }
+        if (!strcmp(id, "mascota") && !strcmp(p->id, "theveller")) { return i; }
+    }
     return -1;
 }
 const char *ab_wui_patio_door(int i)
@@ -684,6 +696,8 @@ static void show_only(ab_wui_scene_t sc)
     if (!of) { lv_anim_delete(s_view, NULL); lv_obj_set_style_translate_x(s_view, 0, 0); lv_anim_delete(s_off_pet, NULL); lv_obj_set_style_translate_x(s_off_pet, 0, 0); }
     hide(s_pp_pet, !pp); hide(s_pp_status, !pp); hide(s_pp_name, !pp); hide(s_pp_bowl, !(pp || of)); hide(s_pp_z, true); hide(s_pp_ball, !(pp || of)); hide(s_pp_moon, !(pp || of));
     hide(s_pp_tidy, !of); hide(s_pp_lvl, !of); hide(s_pp_xp_bg, !(of && s_stats_on));
+    for (int i = 0; i < AB_OFF_TAB_COUNT; i++) { hide(s_tab_btn[i], !of); }
+    hide(s_tab_card, true);
     hide(s_feed_btn, !(pa && !s_drift)); hide(s_patio_toast, true);
     s_feed_confirm = false; s_eat_start = 0;
     hide(s_eat_morsel, true); hide(s_eat_pop, true); for (int k = 0; k < 3; k++) { hide(s_eat_crumb[k], true); }
@@ -871,6 +885,42 @@ void ab_wui_init(lv_obj_t *parent)
     s_eat_pop = mk_pill(s_root, 0x2E1320, 235, 0xFF7AA8, 0xFF508F);
     lv_label_set_text(s_eat_pop, "+30");
 
+    /* 0.9.3: 4-tab Agent Office mode bar (Hablar · Encargos · Uso · Aprobar) */
+    static const int k_tab_w[AB_OFF_TAB_COUNT] = {66, 82, 50, 74};
+    int tx = C - 142;
+    for (int i = 0; i < AB_OFF_TAB_COUNT; i++) {
+        s_tab_btn[i] = mk_box(s_root, k_tab_w[i], 26, 0x131922, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(s_tab_btn[i], tx, 28);
+        lv_obj_set_style_border_width(s_tab_btn[i], 1, 0);
+        lv_obj_set_style_border_color(s_tab_btn[i], lv_color_hex(0x2A3240), 0);
+        s_tab_lbl[i] = mk_label(s_tab_btn[i], &ab_font_hanken_14, 0xD8E0EA);
+        lv_label_set_text(s_tab_lbl[i], ab_office_tab_label((ab_office_tab_t)i));
+        lv_obj_center(s_tab_lbl[i]);
+        tx += k_tab_w[i] + 4;
+    }
+    s_tab_card = mk_box(s_root, 324, 210, 0x0F151E, 18);
+    lv_obj_set_pos(s_tab_card, C - 162, 132);
+    lv_obj_set_style_bg_opa(s_tab_card, 240, 0);
+    lv_obj_set_style_border_width(s_tab_card, 2, 0);
+    lv_obj_set_style_border_color(s_tab_card, lv_color_hex(0x2A3240), 0);
+    s_tab_title = mk_label(s_tab_card, &ab_font_hanken_16, 0xFFFFFF);
+    lv_obj_set_pos(s_tab_title, 16, 12);
+    s_tab_body = mk_label(s_tab_card, &ab_font_hanken_14, 0xD8E0EA);
+    lv_obj_set_width(s_tab_body, 292);
+    lv_label_set_long_mode(s_tab_body, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(s_tab_body, 16, 40);
+    s_tab_bar_bg = mk_box(s_tab_card, 220, 10, 0x202733, 5);
+    lv_obj_set_pos(s_tab_bar_bg, 16, 138);
+    s_tab_bar_fill = mk_box(s_tab_bar_bg, 0, 10, 0x2EE6A6, 5);
+    s_tab_apr_ok = mk_box(s_tab_card, 124, 36, 0x16A34A, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_tab_apr_ok, 16, 158);
+    lv_obj_t *ok_l = mk_label(s_tab_apr_ok, &ab_font_hanken_14, 0xFFFFFF);
+    lv_label_set_text(ok_l, "Aprobar"); lv_obj_center(ok_l);
+    s_tab_apr_no = mk_box(s_tab_card, 124, 36, 0xDC2626, LV_RADIUS_CIRCLE);
+    lv_obj_set_pos(s_tab_apr_no, 184, 158);
+    lv_obj_t *no_l = mk_label(s_tab_apr_no, &ab_font_hanken_14, 0xFFFFFF);
+    lv_label_set_text(no_l, "Denegar"); lv_obj_center(no_l);
+
     /* shared: title pill top, hint pill bottom */
     s_title = mk_pill(s_root, 0x101114, 230, 0xFFFFFF, 0);
     s_hint = mk_pill(s_root, 0x101114, 220, 0x2EE6A6, 0);
@@ -1006,6 +1056,79 @@ static void office_stats_paint(void)
     }
     lv_obj_invalidate(s_off_arc);
 }
+static void office_tab_paint(void)
+{
+    if (!s_root || s_scene != AB_WUI_OFFICE) { return; }
+    const bool show_card = (s_off_tab != AB_OFF_TAB_HABLAR);
+    for (int i = 0; i < AB_OFF_TAB_COUNT; i++) {
+        const bool active = ((int)s_off_tab == i);
+        hide(s_tab_btn[i], false);
+        lv_obj_set_style_bg_color(s_tab_btn[i], lv_color_hex(active ? s_acc : 0x131922), 0);
+        lv_obj_set_style_border_color(s_tab_btn[i], lv_color_hex(active ? s_acc : 0x2A3240), 0);
+        lv_obj_set_style_text_color(s_tab_lbl[i], lv_color_hex(active ? 0x06100C : 0xD8E0EA), 0);
+        lv_obj_move_foreground(s_tab_btn[i]);
+    }
+    hide(s_tab_card, !show_card);
+    s_tab_apr_id[0] = 0;
+    if (!show_card) { return; }
+    const ab_pet_t *p = ab_pet(s_off_idx);
+    lv_label_set_text(s_tab_title, ab_office_tab_label(s_off_tab));
+    hide(s_tab_bar_bg, s_off_tab != AB_OFF_TAB_USO);
+    hide(s_tab_apr_ok, true);
+    hide(s_tab_apr_no, true);
+    char buf[260];
+    buf[0] = 0;
+#ifdef AB_PATIO_FEED
+    const ab_patio_feed_t *f = patio_feed_view();
+    const char *ag_id = p ? ab_patio_agent_id_for_pet(p->id) : NULL;
+    const int fi = (f && p) ? ab_patio_feed_find_pet(f, p->id) : -1;
+    if (s_off_tab == AB_OFF_TAB_ENCARGOS) {
+        int found = 0;
+        size_t pos = 0;
+        if (f && ag_id) {
+            for (int i = 0; i < f->n_posts && found < 3; i++) {
+                if (!strcmp(f->posts[i].author_agent_id, ag_id)) {
+                    int w = snprintf(buf + pos, sizeof(buf) - pos, "%s- %.58s", found ? "\n" : "", f->posts[i].body);
+                    if (w > 0 && pos + (size_t)w < sizeof(buf)) { pos += (size_t)w; }
+                    found++;
+                }
+            }
+        }
+        if (!found) { snprintf(buf, sizeof buf, f ? "Sin encargos recientes." : "Hub sin conexion (offline)."); }
+    } else if (s_off_tab == AB_OFF_TAB_USO) {
+        if (f && fi >= 0 && f->agents[fi].has_usage) {
+            const ab_patio_agent_t *ag = &f->agents[fi];
+            snprintf(buf, sizeof buf, "Cuota: %u%%\nTokens: %s\nCosto: %s",
+                     (unsigned)ag->usage_pct,
+                     ag->tokens_label[0] ? ag->tokens_label : "0 tok",
+                     ag->cost_label[0] ? ag->cost_label : "$0.00");
+            lv_obj_set_width(s_tab_bar_fill, (int32_t)(220u * (unsigned)ag->usage_pct / 100u));
+        } else {
+            snprintf(buf, sizeof buf, "Sin datos de uso (offline).\nAbre AI Buddy en tu Mac.");
+            lv_obj_set_width(s_tab_bar_fill, 0);
+        }
+    } else if (s_off_tab == AB_OFF_TAB_APROBAR) {
+        ab_patio_approval_t apr;
+        bool has_apr = ab_patio_approval_snapshot(&apr) && apr.valid &&
+                       (!ag_id || !apr.agent_id[0] || !strcmp(apr.agent_id, ag_id));
+        if (has_apr) {
+            snprintf(s_tab_apr_id, sizeof s_tab_apr_id, "%s", apr.id);
+            snprintf(buf, sizeof buf, "[%s] %s\n%.96s\nExpira: %us (solo toque)",
+                     apr.risk[0] ? apr.risk : "medium", apr.action, apr.summary, (unsigned)apr.remaining_sec);
+            hide(s_tab_apr_ok, false);
+            hide(s_tab_apr_no, false);
+        } else {
+            snprintf(buf, sizeof buf, "Sin aprobaciones pendientes.\nSolo toque fisico aprueba.");
+        }
+    }
+#else
+    snprintf(buf, sizeof buf, "Patio offline.");
+#endif
+    lv_label_set_text(s_tab_body, buf);
+    lv_obj_move_foreground(s_tab_card);
+    for (int i = 0; i < AB_OFF_TAB_COUNT; i++) { lv_obj_move_foreground(s_tab_btn[i]); }
+}
+
 void ab_wui_show_office(int idx, const char *pill, const char *sub, const int stats[4], bool alert, const char *initial)
 {
     if (!s_root) { return; }
@@ -1036,7 +1159,16 @@ void ab_wui_show_office(int idx, const char *pill, const char *sub, const int st
     lv_obj_set_pos(s_off_dm, C + 104, 190);
     hide(s_chat_entry, !s_dm || !p || !ab_patio_agent_id_for_pet(p->id));
     office_feed_paint(idx);
+    const ab_patio_feed_t *live_f = patio_feed_view();
+    if (live_f && p) {
+        const int fi = ab_patio_feed_find_pet(live_f, p->id);
+        if (fi >= 0 && ab_patio_tamagotchi_apply(&live_f->agents[fi], s_off_stats)) {
+            office_stats_paint();
+        }
+    }
 #endif
+    s_off_tab = AB_OFF_TAB_HABLAR;
+    office_tab_paint();
 }
 void ab_wui_office_care(ab_pokepet_t *pp, const char *status)
 {
@@ -1272,6 +1404,34 @@ ab_wui_act_t ab_wui_tap(int x, int y, int *arg)
     }
 #endif
     case AB_WUI_OFFICE:
+        for (int i = 0; i < AB_OFF_TAB_COUNT; i++) {
+            if (in_obj(s_tab_btn[i], x, y, 4)) {
+                s_off_tab = ab_office_tab_set(i);
+                office_tab_paint();
+                return AB_WUI_ACT_NONE;
+            }
+        }
+        if (s_off_tab != AB_OFF_TAB_HABLAR) {
+#ifdef AB_PATIO_FEED
+            if (s_off_tab == AB_OFF_TAB_APROBAR && s_tab_apr_id[0]) {
+                if (in_obj(s_tab_apr_ok, x, y, 6)) {
+                    ab_patio_approval_resolve(s_tab_apr_id, true);
+                    s_tab_apr_id[0] = 0;
+                    office_tab_paint();
+                    return AB_WUI_ACT_NONE;
+                }
+                if (in_obj(s_tab_apr_no, x, y, 6)) {
+                    ab_patio_approval_resolve(s_tab_apr_id, false);
+                    s_tab_apr_id[0] = 0;
+                    office_tab_paint();
+                    return AB_WUI_ACT_NONE;
+                }
+            }
+#endif
+            if (s_arrow[0] && in_obj(s_arrow[0], x, y, 4)) { return AB_WUI_ACT_PREV; }
+            if (s_arrow[1] && in_obj(s_arrow[1], x, y, 4)) { return AB_WUI_ACT_NEXT; }
+            return AB_WUI_ACT_NONE;
+        }
 #ifdef AB_PATIO_FEED
         if (s_dm && (in_obj(s_chat_entry, x, y, 4) || in_obj(s_off_dm, x, y, 5))) { return AB_WUI_ACT_DM; }
 #endif

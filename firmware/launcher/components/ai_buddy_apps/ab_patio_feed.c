@@ -1,3 +1,4 @@
+#include <stdio.h>
 /* The Phase C roster scanner remains intentionally tolerant. DM routing uses
  * the strict codec and the static pet map, never a truncated feed field. */
 #include "ab_patio_feed.h"
@@ -198,6 +199,47 @@ static void agent_field(scan_t *s, ab_patio_agent_t *a)
         int v;
         if (scan_int(s, &v)) { a->unread_dms_owner = v < 0 ? 0 : v; }
         else { skip_value(s); }
+    } else if (!strcmp(key, "stats")) {
+        if (eat(s, '[')) {
+            int vals[4] = {0, 0, 0, 0};
+            int got = 0;
+            while (got < 4) {
+                int v = 0;
+                if (!scan_int(s, &v)) { break; }
+                if (v < 0) { v = 0; }
+                if (v > 100) { v = 100; }
+                vals[got++] = v;
+                if (!eat(s, ',')) { break; }
+            }
+            while (s->p < s->end && !eat(s, ']')) { if (!skip_value(s)) { break; } eat(s, ','); }
+            if (got == 4) {
+                a->has_stats = true;
+                a->stat_food = (uint8_t)vals[0];
+                a->stat_mood = (uint8_t)vals[1];
+                a->stat_energy = (uint8_t)vals[2];
+                a->stat_order = (uint8_t)vals[3];
+            }
+        } else { skip_value(s); }
+    } else if (!strcmp(key, "usage_pct")) {
+        int v;
+        if (scan_int(s, &v)) {
+            if (v < 0) { v = 0; }
+            if (v > 100) { v = 100; }
+            a->usage_pct = (uint8_t)v;
+            a->has_usage = true;
+        } else { skip_value(s); }
+    } else if (!strcmp(key, "tok")) {
+        skip_ws(s);
+        if (s->p < s->end && *s->p == '"') { if (scan_string(s, a->tokens_label, sizeof a->tokens_label)) { a->has_usage = true; } }
+        else { skip_value(s); }
+    } else if (!strcmp(key, "cost")) {
+        skip_ws(s);
+        if (s->p < s->end && *s->p == '"') { if (scan_string(s, a->cost_label, sizeof a->cost_label)) { a->has_usage = true; } }
+        else { skip_value(s); }
+    } else if (!strcmp(key, "pend_apr")) {
+        int v;
+        if (scan_int(s, &v)) { a->pending_approvals = v < 0 ? 0 : (v > 16 ? 16 : v); }
+        else { skip_value(s); }
     } else { skip_value(s); }
 }
 static void post_field(scan_t *s, ab_patio_post_t *p)
@@ -359,6 +401,34 @@ bool ab_patio_token_valid(const char *tok)
     }
     return true;
 }
+
+static int clamp_pct(int v) { return v < 0 ? 0 : (v > 100 ? 100 : v); }
+
+bool ab_patio_tamagotchi_apply(const ab_patio_agent_t *ag, int out_stats[4])
+{
+    if (!ag || !out_stats || !ag->has_stats) { return false; }
+    out_stats[0] = clamp_pct((int)ag->stat_food);
+    out_stats[1] = clamp_pct((int)ag->stat_mood);
+    out_stats[2] = clamp_pct((int)ag->stat_energy);
+    out_stats[3] = clamp_pct((int)ag->stat_order);
+    return true;
+}
+
+bool ab_patio_telemetry_format(const char *fw, int batt_pct, bool charging, int rssi,
+                               const char *ip, const char *app, uint32_t free_ram,
+                               uint32_t free_psram, char *out, size_t cap)
+{
+    if (!out || cap < 32) { return false; }
+    int b = clamp_pct(batt_pct);
+    int r = rssi < -127 ? -127 : (rssi > 0 ? 0 : rssi);
+    int n = snprintf(out, cap,
+                     "fw=%s batt=%d chg=%d rssi=%d ip=%s app=%s ram=%u psram=%u",
+                     (fw && fw[0]) ? fw : "0.9.3", b, charging ? 1 : 0, r,
+                     (ip && ip[0]) ? ip : "-", (app && app[0]) ? app : "launcher",
+                     (unsigned)free_ram, (unsigned)free_psram);
+    return n > 0 && (size_t)n < cap;
+}
+
 
 uint32_t ab_patio_backoff_ms(unsigned failures, uint32_t random)
 {
@@ -527,6 +597,21 @@ static int http_json_exchange(const char *url, esp_http_client_method_t method, 
               esp_http_client_set_header(h, "Accept-Encoding", "identity") == ESP_OK;
     if (ok && post_body) {
         ok = esp_http_client_set_header(h, "Content-Type", "application/json") == ESP_OK;
+    }
+    if (ok) {
+        (void)esp_http_client_set_header(h, "X-AB-FW", "0.9.3");
+        int batt_pct = 0; bool batt_chg = false;
+        if (ab_sys_battery(&batt_pct, &batt_chg)) {
+            char nb[12];
+            snprintf(nb, sizeof nb, "%d", clamp_pct(batt_pct));
+            (void)esp_http_client_set_header(h, "X-AB-BATT", nb);
+            (void)esp_http_client_set_header(h, "X-AB-CHG", batt_chg ? "1" : "0");
+        }
+        char mem_b[16];
+        snprintf(mem_b, sizeof mem_b, "%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        (void)esp_http_client_set_header(h, "X-AB-RAM", mem_b);
+        snprintf(mem_b, sizeof mem_b, "%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        (void)esp_http_client_set_header(h, "X-AB-PSRAM", mem_b);
     }
     ab_zeroize(auth, sizeof auth);
     int status = -1;

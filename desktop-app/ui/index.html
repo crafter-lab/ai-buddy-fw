@@ -944,6 +944,25 @@
               </div>
             </div>
           </div>
+          <h2 class="section-heading">MCP &amp; Self Tools (Local)</h2>
+          <div class="group">
+            <div class="row">
+              <div class="row-copy">
+                <div class="row-title">Local MCP Endpoint (JSON-RPC 2.0)</div>
+                <div class="row-sub mono" id="patioMcpUrl">http://127.0.0.1:7435/api/mcp</div>
+                <div class="row-sub">Tools: <code>self.status</code> &middot; <code>self.agents.list</code> &middot; <code>self.patio.feed</code> &middot; <code>self.approvals.list</code> &middot; <code>self.approvals.request</code> &middot; <code>hub.ask_agent</code></div>
+              </div>
+              <div class="row-actions">
+                <span class="tag mono" id="patioMcpBadge">Ready</span>
+                <button class="btn" id="btnPatioMcpCopy" type="button">Copy MCP URL</button>
+                <button class="btn btn-primary" id="btnPatioMcpTest" type="button">Test MCP</button>
+              </div>
+            </div>
+            <div class="row">
+              <pre class="serial-pre" id="patioMcpOut">Click Test MCP to run self.status (watch telemetry, Hub URLs, and approval count). Approvals can only be resolved by physical touch on the watch.</pre>
+            </div>
+          </div>
+
           <h2 class="section-heading">Integrated Patio Micro-App</h2>
           <div class="group">
             <div class="row">

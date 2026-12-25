@@ -11,10 +11,14 @@
 
 /* Public roster (names only, docs/ROADMAP.md plantilla + the 14-agent list): placeholder art. */
 static const ab_pet_t k_roster[] = {
-    {"xiaozhi", "xiaozhi"}, {"claude", "Claude Code"}, {"grokbot", "Grok Bot"}, {"hermes", "Hermes"}, {"cue", "Cue"},
-    {"instinct", "Instinct"}, {"openbot", "OpenBot"}, {"orca", "Orca"}, {"t3code", "T3 Code"}, {"zeroclaw", "ZeroClaw"},
-    {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"}, {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"},
-    {"mascota", "Tu mascota"},
+    {"xiaozhi", "xiaozhi"}, {"grokbot", "Grok Bot"}, {"claude", "Claude Code"}, {"orca", "Orca"},
+    {"hermes", "Hermes/Pana"}, {"t3code", "T3 Code"}, {"instinct", "Instinct"}, {"cue", "Cue"},
+    {"openbot", "OpenBot"}, {"zeroclaw", "ZeroClaw"}, {"nullclaw", "NullClaw"}, {"openclaw", "OpenClaw"},
+    {"codex", "Codex"}, {"antigravity", "Antigravity"}, {"metamuse", "Meta Muse"}, {"mascota", "Tu mascota"},
+};
+static const char *const k_canonical_order[16] = {
+    "xiaozhi", "grokbot", "claude", "orca", "hermes", "t3code", "instinct", "cue",
+    "openbot", "zeroclaw", "nullclaw", "openclaw", "codex", "antigravity", "metamuse", "mascota",
 };
 /* Meta Muse was hidden in 0.4.7 until its art was approved (t1184u); approved 4-dic (t1198u), shown again in 0.4.8. Define
  * AB_PETS_HIDE_METAMUSE to hide it. */
@@ -24,10 +28,34 @@ static int s_src_n = (int)(sizeof(k_roster) / sizeof(k_roster[0]));
 static ab_pet_t s_view[AB_PETS_MAX];
 static int s_n = -1;
 
+static bool pet_id_matches(const char *a, const char *canon)
+{
+    if (!a || !canon) { return false; }
+    if (!strcmp(a, canon)) { return true; }
+    if (!strcmp(canon, "mascota") && !strcmp(a, "theveller")) { return true; }
+    return false;
+}
+
 static void build_view(void)
 {
     s_n = 0;
-    for (int i = 0; i < s_src_n && s_n < AB_PETS_MAX; i++) {
+    bool used[AB_PETS_MAX];
+    memset(used, 0, sizeof used);
+    for (int c = 0; c < 16 && s_n < AB_PETS_MAX; c++) {
+#if defined(AB_PETS_HIDE_METAMUSE)
+        if (!strcmp(k_canonical_order[c], "metamuse")) { continue; }
+#endif
+        for (int i = 0; i < s_src_n && i < AB_PETS_MAX; i++) {
+            if (used[i]) { continue; }
+            if (pet_id_matches(s_src[i].id, k_canonical_order[c])) {
+                s_view[s_n++] = s_src[i];
+                used[i] = true;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < s_src_n && i < AB_PETS_MAX && s_n < AB_PETS_MAX; i++) {
+        if (used[i]) { continue; }
 #if defined(AB_PETS_HIDE_METAMUSE)
         if (s_src[i].id && !strcmp(s_src[i].id, "metamuse")) { continue; }
 #endif
@@ -73,6 +101,7 @@ bool ab_pet_key_rgb(const ab_pet_t *p, char k, uint32_t *rgb)
     return ok;
 }
 
+#ifndef AB_HOST_NO_LVGL_RENDER
 bool ab_pet_render_ex(int idx, ab_pet_expr_t ex, int scale, int max_px, lv_image_dsc_t *dst)
 {
     const ab_pet_t *p = ab_pet(idx);
@@ -121,3 +150,5 @@ bool ab_pet_render(int idx, int scale, int max_px, lv_image_dsc_t *dst)
 {
     return ab_pet_render_ex(idx, AB_PEX_REST, scale, max_px, dst);
 }
+
+#endif

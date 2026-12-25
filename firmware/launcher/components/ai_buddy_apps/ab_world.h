@@ -42,6 +42,19 @@ int ab_world_hit_bot(int ox, int sx, int sy, uint32_t ms);
 int ab_world_hit_door(int ox, int sx, int sy);
 /* Blit a 24x24 pet (feet at wy, centred on wx) into a 240x160 RGB565 world buffer, with the sheet's soft shadow. */
 void ab_world_blit_pet(uint16_t *world, int pet_idx, int wx, int wy, bool flip);
+/* 0.9.3: 4 swipe/tap modes inside each Agent Office (Hablar · Encargos · Uso · Aprobar). */
+typedef enum {
+    AB_OFF_TAB_HABLAR = 0,
+    AB_OFF_TAB_ENCARGOS = 1,
+    AB_OFF_TAB_USO = 2,
+    AB_OFF_TAB_APROBAR = 3,
+    AB_OFF_TAB_COUNT = 4,
+} ab_office_tab_t;
+
+ab_office_tab_t ab_office_tab_next(ab_office_tab_t cur);
+ab_office_tab_t ab_office_tab_prev(ab_office_tab_t cur);
+ab_office_tab_t ab_office_tab_set(int idx);
+const char *ab_office_tab_label(ab_office_tab_t tab);
 #ifdef __cplusplus
 }
 #endif

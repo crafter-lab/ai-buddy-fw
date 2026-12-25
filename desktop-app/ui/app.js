@@ -2885,6 +2885,28 @@
         if (out) out.textContent = "Copied Hub URL to clipboard: " + url;
       } catch (_) {}
     });
+    $("btnPatioMcpCopy")?.addEventListener("click", async () => {
+      const url = $("patioMcpUrl")?.textContent?.trim() || "http://127.0.0.1:7435/api/mcp";
+      try {
+        await navigator.clipboard.writeText(url);
+        if ($("patioMcpBadge")) $("patioMcpBadge").textContent = "Copied";
+      } catch (_) {}
+    });
+    $("btnPatioMcpTest")?.addEventListener("click", async () => {
+      if (!invoke) return;
+      const outEl = $("patioMcpOut");
+      const badgeEl = $("patioMcpBadge");
+      try {
+        if (badgeEl) badgeEl.textContent = "Running...";
+        const res = await invoke("patio_bridge_mcp_test");
+        const sc = res?.result?.structuredContent || res;
+        if (outEl) outEl.textContent = JSON.stringify(sc, null, 2);
+        if (badgeEl) badgeEl.textContent = res?.error ? "Error" : "OK";
+      } catch (err) {
+        if (outEl) outEl.textContent = String(err);
+        if (badgeEl) badgeEl.textContent = "Error";
+      }
+    });
     $("btnPatioRefreshIps")?.addEventListener("click", () => {
       refreshPatioBridge();
     });

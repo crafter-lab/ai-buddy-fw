@@ -31,6 +31,17 @@ typedef struct {
     bool has_last_post;
     char last_post_at[AB_PATIO_TS_MAX];
     int unread_dms_owner;
+    /* 0.9.3: live Tamagotchi stats, per-agent usage, and pending approvals count from Hub */
+    bool has_stats;
+    uint8_t stat_food;
+    uint8_t stat_mood;
+    uint8_t stat_energy;
+    uint8_t stat_order;
+    bool has_usage;
+    uint8_t usage_pct;
+    char tokens_label[20];
+    char cost_label[16];
+    int pending_approvals;
 } ab_patio_agent_t;
 
 typedef struct {
@@ -68,6 +79,12 @@ int ab_patio_feed_find_pet(const ab_patio_feed_t *f, const char *pet_id);
 uint32_t ab_patio_status_rgb(ab_patio_presence_t st);
 /* A device token is exactly 64 hex chars (32 random bytes, hex encoded by the web Me page). */
 bool ab_patio_token_valid(const char *tok);
+/* 0.9.3: apply live Hub Tamagotchi stats [food, mood, energy, order] clamped 0..100. False if offline/absent. */
+bool ab_patio_tamagotchi_apply(const ab_patio_agent_t *ag, int out_stats[4]);
+/* 0.9.3: format compact device telemetry summary for self.status diagnostics & host tests. */
+bool ab_patio_telemetry_format(const char *fw, int batt_pct, bool charging, int rssi,
+                               const char *ip, const char *app, uint32_t free_ram,
+                               uint32_t free_psram, char *out, size_t cap);
 
 #define AB_PATIO_URL_MAX        128
 #define AB_PATIO_DM_LIMIT       6

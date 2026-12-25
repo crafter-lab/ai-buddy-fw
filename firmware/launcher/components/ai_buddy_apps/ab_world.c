@@ -8,16 +8,28 @@ static const ab_world_pack_t *s_pack;
 void ab_world_register(const ab_world_pack_t *p) { s_pack = p; }
 const ab_world_pack_t *ab_world_pack(void) { return s_pack; }
 
+static bool world_id_eq(const char *a, const char *b)
+{
+    if (!a || !b) { return false; }
+    if (!strcmp(a, b)) { return true; }
+    if (!strcmp(a, "mascota") && !strcmp(b, "theveller")) { return true; }
+    if (!strcmp(a, "theveller") && !strcmp(b, "mascota")) { return true; }
+    return false;
+}
 const ab_world_img_t *ab_world_office(const char *id)
 {
     if (!s_pack || !id) { return NULL; }
-    for (int i = 0; i < s_pack->n_offices; i++) { if (!strcmp(s_pack->offices[i].id, id)) { return &s_pack->offices[i]; } }
+    for (int i = 0; i < s_pack->n_offices; i++) {
+        if (world_id_eq(s_pack->offices[i].id, id)) { return &s_pack->offices[i]; }
+    }
     return NULL;
 }
 const char *ab_world_office_name(const char *id)
 {
     if (!s_pack || !id || !s_pack->office_names) { return NULL; }
-    for (int i = 0; i < s_pack->n_offices; i++) { if (!strcmp(s_pack->offices[i].id, id)) { return s_pack->office_names[i]; } }
+    for (int i = 0; i < s_pack->n_offices; i++) {
+        if (world_id_eq(s_pack->offices[i].id, id)) { return s_pack->office_names[i]; }
+    }
     return NULL;
 }
 
@@ -108,5 +120,33 @@ void ab_world_blit_pet(uint16_t *w, int idx, int wx, int wy, bool flip)
             const int x = wx - 12 + (flip ? 23 - c : c); if (x < 0 || x >= AB_PATIO_W) { continue; }
             w[y * AB_PATIO_W + x] = rgb565(rgb);
         }
+    }
+}
+
+ab_office_tab_t ab_office_tab_next(ab_office_tab_t cur)
+{
+    int v = (int)cur;
+    if (v < 0 || v >= AB_OFF_TAB_COUNT) { return AB_OFF_TAB_HABLAR; }
+    return (ab_office_tab_t)((v + 1) % AB_OFF_TAB_COUNT);
+}
+ab_office_tab_t ab_office_tab_prev(ab_office_tab_t cur)
+{
+    int v = (int)cur;
+    if (v < 0 || v >= AB_OFF_TAB_COUNT) { return AB_OFF_TAB_HABLAR; }
+    return (ab_office_tab_t)((v + AB_OFF_TAB_COUNT - 1) % AB_OFF_TAB_COUNT);
+}
+ab_office_tab_t ab_office_tab_set(int idx)
+{
+    if (idx < 0 || idx >= AB_OFF_TAB_COUNT) { return AB_OFF_TAB_HABLAR; }
+    return (ab_office_tab_t)idx;
+}
+const char *ab_office_tab_label(ab_office_tab_t tab)
+{
+    switch (tab) {
+    case AB_OFF_TAB_HABLAR:   return "Hablar";
+    case AB_OFF_TAB_ENCARGOS: return "Encargos";
+    case AB_OFF_TAB_USO:      return "Uso";
+    case AB_OFF_TAB_APROBAR:  return "Aprobar";
+    default:                  return "Hablar";
     }
 }
