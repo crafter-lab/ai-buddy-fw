@@ -1457,6 +1457,16 @@ pub fn tunnel_beeper_sync(
     st: State<'_, TunnelAppsState>,
     link: State<'_, crate::link::LinkState>,
 ) -> Result<TunnelAppsSnapshot, String> {
+    beeper_sync_readonly(&app, &st, &link)
+}
+
+/// 1.4.8: read-only Beeper sync shared by the manual "Leer chats" button and the startup auto-sync.
+/// Only calls the read tools search_chats and list_messages; it never calls send_message.
+fn beeper_sync_readonly(
+    app: &AppHandle,
+    st: &TunnelAppsState,
+    link: &crate::link::LinkState,
+) -> Result<TunnelAppsSnapshot, String> {
     let Some(tok) = beeper_token() else {
         let mut c = st.chat.lock().unwrap();
         c.beeper_live = false;
@@ -1520,6 +1530,77 @@ pub fn tunnel_beeper_sync(
             Err(e)
         }
     }
+}
+
+/// 1.4.8: pure decision for the startup auto-sync (host-testable, no I/O).
+pub fn beeper_autosync_should_run(token_saved: bool, port_listening: bool, already_live: bool) -> bool {
+    token_saved && port_listening && !already_live
+}
+
+/// 1.4.8: Hub module state for Beeper. "ready" only when the MCP port answers and the Keychain token exists.
+pub fn beeper_hub_state(token_saved: bool, port_listening: bool, live: bool) -> (&'static str, String) {
+    if live && token_saved && port_listening {
+        ("ready", "Beeper MCP live (:23373) · chats synced read-only".into())
+    } else if token_saved && port_listening {
+        ("ready", "Beeper MCP reachable (:23373) · token in Keychain · read-only auto-sync pending".into())
+    } else if !port_listening && token_saved {
+        ("offline", "Beeper token saved · Beeper Desktop API (:23373) not running".into())
+    } else if port_listening {
+        ("offline", "Beeper Desktop API (:23373) detected · Access Token not saved".into())
+    } else {
+        ("planned", "Beeper Desktop API (:23373) not running · token not saved".into())
+    }
+}
+
+pub fn beeper_live_now(st: &TunnelAppsState) -> bool {
+    st.chat.lock().map(|c| c.beeper_live).unwrap_or(false)
+}
+
+pub fn beeper_port_listening_public() -> bool {
+    beeper_port_listening()
+}
+
+/// 1.4.8: background read-only auto-sync. Runs at startup and keeps retrying (every 30 s while not live,
+/// every 5 min once live) so beeper_live becomes true without a manual click when the Keychain token
+/// com.aibuddy.hub.beeper exists and 127.0.0.1:23373 is listening. Never sends a Beeper message.
+pub fn start_beeper_autosync(app: AppHandle, st: TunnelAppsState, link: crate::link::LinkState) {
+    std::thread::Builder::new()
+        .name("beeper-autosync".into())
+        .spawn(move || {
+            // Give the window a moment to load before the first probe.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut ticks: u64 = 0;
+            loop {
+                let live = beeper_live_now(&st);
+                let token_saved = beeper_token().is_some();
+                let listening = token_saved && beeper_port_listening();
+                // Not live yet: sync as soon as token + port allow it. Already live: refresh read-only
+                // every 5 min (10 ticks of 30 s) so chats do not stay frozen after the first success.
+                ticks += 1;
+                let refresh_due = live && token_saved && listening && ticks % 10 == 0;
+                if beeper_autosync_should_run(token_saved, listening, live) || refresh_due {
+                    match beeper_sync_readonly(&app, &st, &link) {
+                        Ok(_) => eprintln!("beeper: read-only auto-sync ok"),
+                        Err(e) => eprintln!("beeper: read-only auto-sync failed: {e}"),
+                    }
+                } else if live && (!token_saved || !listening) {
+                    // Beeper Desktop closed or token removed: reflect it instead of staying "live".
+                    if let Ok(mut c) = st.chat.lock() {
+                        c.beeper_live = false;
+                        c.beeper_token_saved = token_saved;
+                        c.beeper_note = if !token_saved {
+                            "Pega tu Access Token de Beeper Desktop (Settings > Integrations > +).".into()
+                        } else {
+                            "Abre Beeper Desktop y activa Beeper Desktop API (:23373)".into()
+                        };
+                    }
+                    let _ = app.emit("tunnel_apps", snapshot(&st));
+                }
+                // Always tick every 30 s so a closed Beeper Desktop or removed token clears "live" promptly.
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+        })
+        .ok();
 }
 
 #[tauri::command]
@@ -1970,6 +2051,26 @@ pub fn tunnel_home_toggle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beeper_autosync_only_when_token_and_port_and_not_live() {
+        assert!(beeper_autosync_should_run(true, true, false));
+        assert!(!beeper_autosync_should_run(false, true, false));
+        assert!(!beeper_autosync_should_run(true, false, false));
+        assert!(!beeper_autosync_should_run(true, true, true));
+    }
+
+    #[test]
+    fn beeper_hub_state_reflects_live_reachability() {
+        assert_eq!(beeper_hub_state(true, true, true).0, "ready");
+        assert_eq!(beeper_hub_state(true, true, false).0, "ready");
+        assert_eq!(beeper_hub_state(true, false, false).0, "offline");
+        assert_eq!(beeper_hub_state(false, true, false).0, "offline");
+        assert_eq!(beeper_hub_state(false, false, false).0, "planned");
+        // A stale live flag without token or port must not report ready.
+        assert_ne!(beeper_hub_state(false, true, true).0, "ready");
+        assert_ne!(beeper_hub_state(true, false, true).0, "ready");
+    }
 
     #[test]
     fn terminal_grid_caps_at_32x16_and_reader_paginates() {

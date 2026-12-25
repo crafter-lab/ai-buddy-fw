@@ -283,6 +283,30 @@ static const MenuItem kMenu[] = {
     {LV_SYMBOL_LIST, T_ABOUT, SettingsApp::Page::ABOUT},
 };
 
+/* 0.9.4: procedural download glyph (arrow into a tray) for Ajustes > Actualizacion, drawn with lv_line primitives. */
+static lv_obj_t *download_icon(lv_obj_t *p, uint32_t c)
+{
+    lv_obj_t *box = lv_obj_create(p);
+    lv_obj_remove_style_all(box);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(box, 24, 24);
+    static const lv_point_precise_t kStem[] = {{12, 2}, {12, 14}};
+    static const lv_point_precise_t kHead[] = {{6, 9}, {12, 15}, {18, 9}};
+    static const lv_point_precise_t kTray[] = {{3, 17}, {3, 21}, {21, 21}, {21, 17}};
+    const lv_point_precise_t *pts[] = {kStem, kHead, kTray};
+    const uint32_t cnt[] = {2, 3, 4};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *l = lv_line_create(box);
+        lv_line_set_points(l, pts[i], cnt[i]);
+        lv_obj_set_style_line_width(l, 3, 0);
+        lv_obj_set_style_line_color(l, lv_color_hex(c), 0);
+        lv_obj_set_style_line_rounded(l, true, 0);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    }
+    return box;
+}
+
 void SettingsApp::buildMenu()
 {
     title(_page, tr(T_SETTINGS), this, false);
@@ -292,7 +316,12 @@ void SettingsApp::buildMenu()
 #endif
     for (const auto &m : kMenu) {
         lv_obj_t *r = row(col, 320, 56);
-        lv_obj_t *s = sym(r, m.symbol, kAccent);
+        lv_obj_t *s;
+        if (m.page == Page::UPDATE) {   /* 0.9.4: LV_SYMBOL_DOWNLOAD (U+F019) is not in the Montserrat 22 subset, so the row drew a blank box */
+            s = download_icon(r, kAccent);
+        } else {
+            s = sym(r, m.symbol, kAccent);
+        }
         lv_obj_align(s, LV_ALIGN_LEFT_MID, 22, 0);
         lv_obj_t *l = label(r, tr(m.text), &ab_font_hanken_22, kText);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 62, 0);

@@ -1148,4 +1148,6 @@ void ab_sys_flash_call_c(void (*fn)(void *), void *arg)
     ai_buddy::sys::flash_call([&] { fn(arg); });
 }
 
+void ab_sys_set_face_style(int style) { ai_buddy::sys::set_face_style(style); }
+
 } // extern "C"

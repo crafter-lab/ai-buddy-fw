@@ -9,6 +9,8 @@
 #include "ab_world.h"
 #include "ab_pets.h"
 #include "ab_sys_c.h"
+#include "ab_auto_face.h"
+#include "ab_lockface.h"
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #endif
@@ -382,7 +384,7 @@ static void patio_draw(void)
 #ifdef AB_PATIO_FEED
 /* The ring still receives chip taps. Only the thread captures vertical drags.
  * Its 352 px width fits even at y=108, the narrowest point of this band. */
-static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty, *s_tts_btn, *s_tts_btn_l;
+static lv_obj_t *s_chat, *s_chat_entry, *s_chat_name, *s_chat_dot, *s_health, *s_thread, *s_empty, *s_tts_btn, *s_tts_spk, *s_tts_stop;
 static lv_obj_t *s_reply[6], *s_reply_l[6], *s_bubbles[AB_PATIO_DM_LIMIT];
 static const char *const replies[] = {"Voz", "Status?", "Next", "OK", "Ping", "Refresh"};
 static const char *s_agent;
@@ -392,14 +394,55 @@ static bool s_first, s_auto_tts_pending;
 static char s_last_tts_msg_id[AB_PATIO_DM_ID_MAX];
 static char s_latest_agent_msg_id[AB_PATIO_DM_ID_MAX];
 
+/* 0.9.4: procedural speech-bubble glyph (rounded body, tail, three dots) built from LVGL boxes. No bitmap arrays. */
+static void bubble_icon(lv_obj_t *parent, uint32_t rgb, int x, int y)
+{
+    lv_obj_t *body = mk_box(parent, 18, 13, rgb, 5);
+    lv_obj_set_pos(body, x, y);
+    lv_obj_t *tail = mk_box(parent, 5, 5, rgb, 1);
+    lv_obj_set_pos(tail, x + 3, y + 10);
+    for (int k = 0; k < 3; k++) {
+        lv_obj_t *dot = mk_box(body, 3, 3, 0x0B1412, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(dot, 3 + k * 5, 5);
+    }
+}
+
+/* 0.9.4: the chat TTS button drew LV_SYMBOL_VOLUME_MAX / LV_SYMBOL_STOP with the Hanken 16 font, which has no
+ * FontAwesome symbol glyphs, so it showed a blank box. Procedural speaker (play) and square (stop), no bitmaps. */
+static lv_obj_t *tts_speaker_icon(lv_obj_t *parent, uint32_t rgb)
+{
+    lv_obj_t *box = mk_box(parent, 22, 16, rgb, 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    lv_obj_center(box);
+    lv_obj_t *base = mk_box(box, 4, 6, rgb, 1);
+    lv_obj_set_pos(base, 1, 5);
+    static const lv_point_precise_t kCone[] = {{5, 5}, {10, 1}, {10, 15}, {5, 11}, {5, 5}};
+    static const lv_point_precise_t kWave1[] = {{13, 5}, {15, 8}, {13, 11}};
+    static const lv_point_precise_t kWave2[] = {{17, 2}, {20, 8}, {17, 14}};
+    const lv_point_precise_t *pts[] = {kCone, kWave1, kWave2};
+    const uint32_t cnt[] = {5, 3, 3};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *l = lv_line_create(box);
+        lv_line_set_points(l, pts[i], cnt[i]);
+        lv_obj_set_style_line_width(l, 2, 0);
+        lv_obj_set_style_line_color(l, lv_color_hex(rgb), 0);
+        lv_obj_set_style_line_rounded(l, true, 0);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    }
+    return box;
+}
+
 static void chat_init(void)
 {
     s_dm = big_alloc(sizeof *s_dm);
     s_chat_entry = mk_box(s_root, 70, 34, 0x103C34, 17);
     lv_obj_set_pos(s_chat_entry, 324, 144);
+    lv_obj_set_width(s_chat_entry, 84);
+    lv_obj_set_pos(s_chat_entry, 312, 144);
     lv_obj_t *label = mk_label(s_chat_entry, &ab_font_hanken_16, 0x74FAD1);
     lv_label_set_text(label, "Chat");
-    lv_obj_center(label);
+    lv_obj_align(label, LV_ALIGN_RIGHT_MID, -9, 0);
+    bubble_icon(s_chat_entry, 0x74FAD1, 8, 11);   /* 0.9.4: chat / Beeper bubble glyph (was text only) */
 
     s_chat = mk_box(s_root, S, 390, 0, 0);
     lv_obj_set_pos(s_chat, 0, 40);
@@ -410,9 +453,10 @@ static void chat_init(void)
     lv_obj_align(s_chat_name, LV_ALIGN_TOP_MID, 0, 8);
     s_tts_btn = mk_box(s_chat, 44, 32, 0x134E4A, 16);
     lv_obj_set_pos(s_tts_btn, 354, 8);
-    s_tts_btn_l = mk_label(s_tts_btn, &ab_font_hanken_16, 0x8FFFE0);
-    lv_label_set_text(s_tts_btn_l, LV_SYMBOL_VOLUME_MAX);
-    lv_obj_center(s_tts_btn_l);
+    s_tts_spk = tts_speaker_icon(s_tts_btn, 0x8FFFE0);
+    s_tts_stop = mk_box(s_tts_btn, 11, 11, 0xFFFFFF, 2);
+    lv_obj_center(s_tts_stop);
+    hide(s_tts_stop, true);
     hide(s_tts_btn, true);
     s_chat_dot = mk_box(s_chat, 10, 10, kAmber, 5);
     s_health = mk_label(s_chat, &ab_font_hanken_16, 0xD1DEE7);
@@ -475,11 +519,12 @@ static void chat_paint(void)
         s_auto_tts_pending = false;
         ab_patio_tts_request(s_agent, s_latest_agent_msg_id);
     }
-    if (s_tts_btn && s_tts_btn_l) {
+    if (s_tts_btn && s_tts_spk && s_tts_stop) {
         bool show_tts = tts_active || s_latest_agent_msg_id[0] != 0;
         hide(s_tts_btn, !show_tts);
         lv_obj_set_style_bg_color(s_tts_btn, lv_color_hex(tts_active ? 0x991B1B : 0x134E4A), 0);
-        lv_label_set_text(s_tts_btn_l, tts_active ? LV_SYMBOL_STOP : LV_SYMBOL_VOLUME_MAX);
+        hide(s_tts_spk, tts_active);    /* 0.9.4: speaker while idle, square while reading aloud */
+        hide(s_tts_stop, !tts_active);
     }
     bool vrec = vst.state == AB_PATIO_VOICE_RECORDING;
     bool vup = vst.state == AB_PATIO_VOICE_UPLOADING;
@@ -801,6 +846,12 @@ void ab_wui_init(lv_obj_t *parent)
         }
         lv_label_set_text(s_btn_l[i], kBtnT[i]);
         lv_obj_center(s_btn_l[i]);
+#ifdef AB_PATIO_FEED
+        if (i == 2) {   /* 0.9.4: the Talk button showed a bare "..." that read as a missing icon */
+            lv_label_set_text(s_btn_l[i], "");
+            bubble_icon(s_btn[i], 0xE5E7EB, 12, 13);
+        }
+#endif
     }
 
     /* 0.6.0-b (Ignacio t422u): office edge arrows, 44 px tap targets, sheet-11 dark chip + amber glyph */
@@ -886,17 +937,19 @@ void ab_wui_init(lv_obj_t *parent)
     lv_label_set_text(s_eat_pop, "+30");
 
     /* 0.9.3: 4-tab Agent Office mode bar (Hablar · Encargos · Uso · Aprobar) */
-    static const int k_tab_w[AB_OFF_TAB_COUNT] = {66, 82, 50, 74};
-    int tx = C - 142;
+    /* 0.9.4: the 284 px bar at y 28..54 ran past the round bezel (half chord at y 28 is ~111 px, so x < 122 or > 344
+     * is clipped). Narrower pills, 3 px gaps, y 36..62: half chord at y 36 is ~124 px, bar spans x 113..356 (right edge distance to centre ~232 px < 233 px radius). */
+    static const int k_tab_w[AB_OFF_TAB_COUNT] = {56, 72, 42, 64};
+    int tx = C - 120;
     for (int i = 0; i < AB_OFF_TAB_COUNT; i++) {
         s_tab_btn[i] = mk_box(s_root, k_tab_w[i], 26, 0x131922, LV_RADIUS_CIRCLE);
-        lv_obj_set_pos(s_tab_btn[i], tx, 28);
+        lv_obj_set_pos(s_tab_btn[i], tx, 36);
         lv_obj_set_style_border_width(s_tab_btn[i], 1, 0);
         lv_obj_set_style_border_color(s_tab_btn[i], lv_color_hex(0x2A3240), 0);
         s_tab_lbl[i] = mk_label(s_tab_btn[i], &ab_font_hanken_14, 0xD8E0EA);
         lv_label_set_text(s_tab_lbl[i], ab_office_tab_label((ab_office_tab_t)i));
         lv_obj_center(s_tab_lbl[i]);
-        tx += k_tab_w[i] + 4;
+        tx += k_tab_w[i] + 3;
     }
     s_tab_card = mk_box(s_root, 324, 210, 0x0F151E, 18);
     lv_obj_set_pos(s_tab_card, C - 162, 132);
@@ -1316,6 +1369,15 @@ void ab_wui_show_chat(int idx, const char *name)
     s_rejected = 0;
     if (ab_patio_dm_open(s_agent)) { chat_paint(); }
     else { lv_label_set_text(s_health, "Unavailable"); }
+    /* 0.9.4: opening an agent's chat also switches the watch face to that agent's face. */
+    {
+        const int code = ab_auto_face_style_for_agent(p ? p->id : s_agent);
+        if (code >= 0) {
+            ab_sys_set_face_style(code);
+            if (code >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, code - 3); }
+            else { ab_lockface_set_style((ab_face_style_t)code, -1); }
+        }
+    }
 }
 #endif
 

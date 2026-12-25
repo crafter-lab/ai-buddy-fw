@@ -1136,6 +1136,16 @@
     if (beepSub && C.beeper_note) {
       beepSub.textContent = C.beeper_note + (C.beeper_token_saved ? " · token en Llavero" : "");
     }
+    // 1.4.8: live tag reflects the read-only auto-sync state (no manual click needed).
+    const liveTxt = C.beeper_live ? "Beeper en vivo" : C.beeper_token_saved ? "Token guardado · sin sync" : "Sin vincular";
+    const liveCls = "tag mono " + (C.beeper_live ? "ok" : C.beeper_token_saved ? "warn" : "");
+    for (const id of ["beeperLiveTag", "inspBeeperLiveTag"]) {
+      const el = $(id);
+      if (!el) continue;
+      el.textContent = liveTxt;
+      el.className = liveCls;
+      el.classList.remove("hidden");
+    }
     const roToggle = $("beeperReadOnlyToggle");
     if (roToggle) roToggle.checked = C.read_only !== false;
     const replyRow = $("beeperReplyRow");
@@ -1409,7 +1419,7 @@
     for (const m of S.modules || []) {
       const span = document.createElement("span");
       span.className = "tag " + (m.state === "ready" ? "ok" : "");
-      span.textContent = m.name + (m.state === "ready" ? " · activo" : " · plan");
+      span.textContent = m.name + (m.state === "ready" ? " · activo" : m.state === "offline" ? " · sin conexión" : " · plan");
       span.title = m.summary || "";
       modsEl.appendChild(span);
     }
