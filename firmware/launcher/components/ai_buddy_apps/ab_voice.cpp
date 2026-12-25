@@ -10,6 +10,7 @@
 #include "ab_music_ui.hpp"
 #include "ab_escuchar_ui.hpp"
 #include "ab_lockface.h"
+#include "ab_auto_face.h"
 #include "ab_lockscreen.hpp"
 #include "ab_system.hpp"
 #include "ab_i18n.hpp"
@@ -183,6 +184,18 @@ void init()
     s_poll = lv_timer_create(poll_cb, 50, nullptr);
 }
 
+/* 0.9.4: talking to an agent switches the watch face (the Cara) to that agent's face and persists it,
+ * exactly like choosing it in the Caras ring. Unknown ids leave the current face untouched. */
+static void apply_agent_face(const char *id)
+{
+    const int code = ab_auto_face_style_for_agent(id);
+    if (code < 0) { return; }
+    sys::set_face_style(code);
+    if (code >= 3) { ab_lockface_set_style(AB_STYLE_SKIN, code - 3); }
+    else { ab_lockface_set_style((ab_face_style_t)code, -1); }
+    ESP_UTILS_LOGI("voice: auto face for %s -> style %d", id ? id : "", code);
+}
+
 void start_agent(Origin from, const char *id, const char *label)
 {
     set_agent(id, label);
@@ -203,6 +216,7 @@ void start(Origin from)
     s_from = from; s_active = true; s_mood = AB_MOOD_HAPPY;
     ESP_UTILS_LOGI("voice: start with %s (from %s)", home_agent(), from == FROM_RING ? "ring" : "lock");
     lock::show_screen(sys::LOCK_FACE);          /* the Cara is the face of the conversation */
+    apply_agent_face(home_agent());            /* 0.9.4: the Cara becomes this agent's face */
     if (s_agent_lbl) {
         if (strcmp(home_agent(), "xiaozhi") != 0) {
             lv_label_set_text(s_agent_lbl, s_agent_name[0] ? s_agent_name : home_agent());

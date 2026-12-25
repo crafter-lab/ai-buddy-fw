@@ -414,7 +414,22 @@ fn hub_snapshot(app: AppHandle, state: State<'_, HubState>) -> HubSnapshot {
         ble_status,
         autostart_enabled,
         notion_approved: false, // Siempre deshabilitado (dry-run) hasta el sí explícito de Ignacio
-        modules: state.registry.statuses(),
+        modules: {
+            // 1.4.8: the Beeper module reports its real state (live / reachable / offline) instead of a static entry.
+            let mut mods = state.registry.statuses();
+            if let Some(tun) = app.try_state::<tunnel_apps::TunnelAppsState>() {
+                let token_saved = tunnel_apps::beeper_token_saved_public();
+                let listening = tunnel_apps::beeper_port_listening_public();
+                let live = tunnel_apps::beeper_live_now(&tun);
+                let (st, summary) = tunnel_apps::beeper_hub_state(token_saved, listening, live);
+                for m in mods.iter_mut().filter(|m| m.id == "beeper") {
+                    m.state = st.into();
+                    m.summary = summary.clone();
+                    m.metrics = serde_json::json!({ "token_saved": token_saved, "port_listening": listening, "live": live });
+                }
+            }
+            mods
+        },
         sessions,
     }
 }
@@ -794,6 +809,12 @@ pub fn run() {
                 island::ensure_window(app.handle(), true);
             }
             laser::ensure_window(app.handle());
+            // 1.4.8: read-only Beeper auto-sync (never sends messages).
+            tunnel_apps::start_beeper_autosync(
+                app.handle().clone(),
+                app.state::<tunnel_apps::TunnelAppsState>().inner().clone(),
+                Arc::clone(&link_for_setup),
+            );
             #[cfg(desktop)]
             {
                 // Activa Login Item de forma segura al iniciar (si falla en dev, no bloquea la app).

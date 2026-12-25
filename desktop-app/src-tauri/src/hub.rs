@@ -146,6 +146,7 @@ impl HubRegistry {
                 Box::new(EscucharModule),
                 Box::new(PlannedModule::new("terminal", "Terminal", "PTY en host + grilla ANSI en AI Buddy", &["wss"])),
                 Box::new(PlannedModule::new("lector", "Lector", "Artículos limpios (texto + máx 1 imagen)", &["wss"])),
+                // 1.4.8: starts as planned; lib.rs hub_snapshot overrides it with the live Beeper MCP state.
                 Box::new(PlannedModule::new("beeper", "Beeper", "Chats texto; envío solo con toque físico", &["wss"])),
                 Box::new(PlannedModule::new("iot", "IoT / Home Assistant", "Control local; acciones sensibles con toque", &["wss"])),
                 Box::new(PlannedModule::new("mcp", "MCP Gateway", "Pasarela MCP compartida + self.* del aparato", &["wss", "mcp"])),
